@@ -1,14 +1,21 @@
+import type { DtrackRuleSyncState } from './dtrackRules'
 import type { InternalDtrackInstance, InternalDtrackOrganization } from './internalDtrack'
 import type { LicensePolicySyncState } from './licensePolicy'
 
 // Which organizations use which internal Dependency-Track: what System Settings says about it, and what each change
-// does, for the confirmation a global administrator reads before it.
+// does, for the confirmation a global administrator reads before it. Package rules follow an assignment as the license policy
+// does; an edition without them (packageRules is false) says nothing about them.
 
-export const INSTANCES_HINT = 'Instances are created in the deployment configuration (the Helm values or the Compose overlay), '
+const INSTANCES_COST = 'Instances are created in the deployment configuration (the Helm values or the Compose overlay), '
     + 'not here. One more instance is one more Dependency-Track API server (about 2 GB of memory and 4 cores) with its own '
     + 'database (4 GB or more) and its own copy of the vulnerability data. An instance is used by one organization, or, when '
-    + 'you set it to shared, by several: they then share its capacity and one license policy, which the administrators of each '
-    + 'of these organizations can change.'
+    + 'you set it to shared, by several: they then share its capacity'
+
+export function instancesHint (packageRules: boolean): string {
+    return INSTANCES_COST + (packageRules ? ', one license policy and one set of package rules' : ' and one license policy')
+        + ', which the administrators of each of these organizations can change.'
+}
+
 export const AUTOMATIC_NOTE = '(assigned automatically: the only organization)'
 export const NO_ORGANIZATION_TO_OFFER = 'No organization can be listed here.'
 
@@ -103,14 +110,62 @@ function assignedPolicyText (org: string, to: InternalDtrackInstance, from: Inte
         : `Its license policy moves to ${b} and is removed from ${a}.`
 }
 
+/** The same for an edition with package rules: they go where the license policy goes. */
+function assignedPolicyAndRulesText (org: string, to: InternalDtrackInstance, from: InternalDtrackInstance | undefined): string {
+    const b = to.name
+    const shared = to.sharing === 'SHARED'
+    // true also for an organization that does not use its instance yet
+    const newViolations = `Once ${org} is scanned by ${b}, its releases can show new violations, and release rules that read them can act on them.`
+    if (!from) {
+        return shared
+            ? `The license policy and package rules of ${b} apply to it. Its administrators can change both, for every organization on ${b}. `
+                + `Any license policy and package rules kept for ${org} from earlier are removed. ${newViolations}`
+            : 'It starts with the license policy and package rules it had when it last used an internal Dependency-Track, if any; its '
+                + 'administrators can change them.'
+    }
+    const a = from.name
+    if (from.sharing === 'SHARED') {
+        return (shared
+            ? `The license policy and package rules of ${b} will apply to it instead of those of ${a}. ${newViolations}`
+            : `It starts on ${b} with a copy of the license policy and package rules of ${a}, which its administrators can then change.`)
+            + rulesLeftBehindText(org, from)
+    }
+    return shared
+        ? `The license policy and package rules of ${b} will apply to it. Its administrators can change both, for every organization on ${b}. `
+            + `${newViolations} Its own license policy and package rules on ${a} stop applying and are removed.${copyFirstText(from)}`
+        : `Its license policy and package rules move to ${b} and are removed from ${a}.`
+}
+
+/** Nobody can read or delete what is stored for an instance that left the configuration. */
+const canOpen = (i: InternalDtrackInstance) => i.configPresence === 'CONFIGURED'
+
+function copyFirstText (from: InternalDtrackInstance): string {
+    return canOpen(from) ? ' Copy them first if they are still needed.' : ''
+}
+
+function rulesLeftBehindText (org: string, from: InternalDtrackInstance): string {
+    return ` Package rules written by administrators of ${org} stay on ${from.name}.`
+        + (canOpen(from) ? ' Delete those that hold names of internal packages first.' : '')
+}
+
+/**
+ * Whether the last change to the license policy or to the package rules is still missing in Dependency-Track. ReARM applies
+ * both together, so the state of either says it, and one of them can have none.
+ */
+export function pendingState (policy: LicensePolicySyncState | null, rules: DtrackRuleSyncState | null): 'PENDING' | 'FAILED' | null {
+    const states = [policy, rules]
+    return (['FAILED', 'PENDING'] as const).find(s => states.includes(s)) ?? null
+}
+
 /** A policy change that is not in Dependency-Track yet: the organization is then judged by what was there before. */
-function pendingPolicyText (org: string, b: string, state: LicensePolicySyncState | null): string {
-    const until = `${org} can show license violations of an earlier policy.`
+function pendingPolicyText (org: string, b: string, state: LicensePolicySyncState | null, packageRules: boolean): string {
+    const what = packageRules ? 'license policy or package rules' : 'license policy'
+    const until = `${org} can show license violations of an earlier policy${packageRules ? ', or violations of earlier package rules' : ''}.`
     if (state === 'PENDING') {
-        return ` The last change to the license policy of ${b} is not applied in its Dependency-Track yet (PENDING). Until it is, ${until}`
+        return ` The last change to the ${what} of ${b} is not applied in its Dependency-Track yet (PENDING). Until it is, ${until}`
     }
     if (state === 'FAILED') {
-        return ` The last change to the license policy of ${b} could not be applied in its Dependency-Track (FAILED); ReARM keeps `
+        return ` The last change to the ${what} of ${b} could not be applied in its Dependency-Track (FAILED); ReARM keeps `
             + `trying. Until it is applied, ${until}`
     }
     return ''
@@ -120,12 +175,13 @@ function pendingPolicyText (org: string, b: string, state: LicensePolicySyncStat
  * The confirmation before an organization is assigned to `to`.
  *
  * @param from the instance it is assigned to now; undefined for none
- * @param policyState that of the license policy of `to`; null when none is stored
+ * @param policyState that of the license policy of `to`, and with package rules what pendingState makes of both; null for none
  */
 export function assignText (org: NamedOrganization, to: InternalDtrackInstance, from: InternalDtrackInstance | undefined,
-    isExternal: boolean, policyState: LicensePolicySyncState | null): string {
+    isExternal: boolean, policyState: LicensePolicySyncState | null, packageRules: boolean): string {
     const name = organizationName(org)
-    return `${assignedScanningText(name, to, from, isExternal)} ${assignedPolicyText(name, to, from)}${pendingPolicyText(name, to.name, policyState)}`
+    const policyText = packageRules ? assignedPolicyAndRulesText : assignedPolicyText
+    return `${assignedScanningText(name, to, from, isExternal)} ${policyText(name, to, from)}${pendingPolicyText(name, to.name, policyState, packageRules)}`
 }
 
 function removedScanningText (org: string, from: InternalDtrackInstance, use: OrganizationUse): string {
@@ -143,16 +199,25 @@ function removedScanningText (org: string, from: InternalDtrackInstance, use: Or
 }
 
 /** The confirmation before an organization is removed from an instance. */
-export function removeText (org: NamedOrganization, from: InternalDtrackInstance, use: OrganizationUse): string {
+export function removeText (org: NamedOrganization, from: InternalDtrackInstance, use: OrganizationUse, packageRules: boolean): string {
     const name = organizationName(org)
     const a = from.name
-    return `${removedScanningText(name, from, use)} ` + (from.sharing === 'SHARED'
+    const scanning = removedScanningText(name, from, use)
+    if (packageRules) {
+        return `${scanning} ` + (from.sharing === 'SHARED'
+            ? `The license policy and package rules of ${a} stay for the organizations that use it. A copy of both is kept for ${name}.`
+                + rulesLeftBehindText(name, from)
+            : 'Its license policy and package rules are kept and apply again when it is assigned an instance of its own; '
+                + `${a} is left without either.`)
+    }
+    return `${scanning} ` + (from.sharing === 'SHARED'
         ? `The license policy of ${a} stays for the organizations that use it. A copy is kept for ${name}.`
         : `Its license policy is kept and applies again when it is assigned an instance of its own; ${a} is left without one.`)
 }
 
 /** The confirmation before the mode of an instance is changed to the other one. */
-export function sharingText (i: InternalDtrackInstance): string {
+export function sharingText (i: InternalDtrackInstance, packageRules: boolean): string {
+    if (packageRules) return sharingWithRulesText(i)
     const a = i.name
     if (i.sharing === 'EXCLUSIVE') {
         return `More than one organization can then use ${a}. They share its capacity and one license policy. The administrators of `
@@ -163,4 +228,22 @@ export function sharingText (i: InternalDtrackInstance): string {
     if (!i.organizations.length) return `Only one organization can then use ${a}. Its license policy is removed.`
     const org = organizationName(i.organizations[0])
     return `Only ${org} can then use ${a}. Its license policy stays and can be changed by the administrators of ${org}.`
+}
+
+function sharingWithRulesText (i: InternalDtrackInstance): string {
+    const a = i.name
+    if (i.sharing === 'EXCLUSIVE') {
+        return `More than one organization can then use ${a}. They share its capacity, one license policy and one set of package rules. `
+            + `The administrators of every organization on ${a} can then change its license policy, and change and delete all of its package `
+            + 'rules, whichever organization wrote them, and each change applies to all of them. Package rules written by one of these '
+            + `organizations are evaluated on the packages of every organization that uses ${a}, and the administrators of all of them can `
+            + `read the rules. The members of every organization on ${a} can see the license policy, and the names of package rules on `
+            + `violations. The name of this instance, ${a}, is shown to the administrators of every organization on it.`
+    }
+    if (!i.organizations.length) {
+        return `Only one organization can then use ${a}. Its license policy and package rules are removed.${copyFirstText(i)}`
+    }
+    const org = organizationName(i.organizations[0])
+    return `Only ${org} can then use ${a}. Its license policy and package rules stay, also rules that others wrote, and can be changed by `
+        + `the administrators of ${org}.`
 }
