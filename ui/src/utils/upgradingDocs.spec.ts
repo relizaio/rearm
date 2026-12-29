@@ -163,7 +163,7 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
         expect(section).not.toContain('One database migration')
         expect(section).not.toContain('neither changes data')
         const rb = item('**Rollback.**')
-        expect(rb).toContain('the column that step 3 of [the removal of URL credentials from stored data](#url-credentials-own-roots-2026-12) adds')
+        expect(rb).toContain('the column that step 3 of [the URL credential and own-root changes](#url-credentials-own-roots-2026-12) adds')
         expect(rb).not.toContain('the column of step 3')
     })
 
@@ -216,7 +216,7 @@ describe('Upgrading to the release with the Safety impact report (FDAW-493)', ()
 })
 
 describe('Upgrading to the release with URL credentials removed (FDAW-544)', () => {
-    const URL_H = '### Upgrading to the release with URL credentials removed from stored data and own SBOM roots {#url-credentials-own-roots-2026-12}'
+    const URL_H = '### Upgrading to the release with wider URL credential removal and own SBOM roots {#url-credentials-own-roots-2026-12}'
     const at = page.indexOf(URL_H)
     const after = page.slice(at + URL_H.length)
     const end = after.search(/^### /m)
@@ -240,7 +240,7 @@ describe('Upgrading to the release with URL credentials removed (FDAW-544)', () 
     })
 
     it('N2. has the ten bold leads in order', () => {
-        const leads = ['Back up first.', 'Deploy order.', 'Database and first start.', 'Logs.', 'Remove logins from stored data.',
+        const leads = ['Back up first.', 'Deploy order.', 'Database and first start.', 'Logs.', 'Data stored before.',
             'Open package drafts.', 'TEA.', 'Other changes you may notice.', 'API and CLI changes.', 'Rollback.']
         const found = [...sub.matchAll(/^\d+\. \*\*([^*]+)\*\*/gm)].map(m => m[1])
         expect(found).toEqual(leads)
@@ -252,31 +252,23 @@ describe('Upgrading to the release with URL credentials removed (FDAW-544)', () 
         expect(d).toContain('Do not deploy them all at once')
     })
 
-    it('N4. the sweep step: dry run, backup, switch, census, restore, and what it keeps', () => {
-        const s = step('**Remove logins from stored data.**')
-        for (const w of ['repairStoredUrlCredentials(org: <org>, dryRun: true)', 'rawUnreadable', 'pg_dump -Fc',
-            'stripStoredCredentials', 'RELIZAPROPS_STRIPSTOREDCREDENTIALS', 'census clean', 'pg_restore --clean',
-            "once, after this release's rebom and backend are both deployed",
-            'each current copy with the removal applied as on upload, stored under a new tag; an SPDX upload is not converted again',
-            'can stay in that copy',
-            'stored copies or snapshots that cannot be read, and stored copies whose file as uploaded cannot be read, both of which the dry run lists']) {
+    it('N4. data stored before is left as is, with what a reader may notice', () => {
+        const s = step('**Data stored before.**')
+        for (const w of ['This release does not change data stored before it', 'can block Finalize at the support check',
+            'reconcile-pending', 'Dependency-Track receives such a stored package URL as stored',
+            'change or revoke it where it was issued']) {
             expect(s, w).toContain(w)
         }
-        expect(s.indexOf('dryRun: true')).toBeLessThan(s.indexOf('pg_dump -Fc'))
-        expect(s.indexOf('pg_dump -Fc')).toBeLessThan(s.indexOf('set to `true`'))
-        for (const w of ['rebuilt from each file as uploaded', 'converted again from its stripped text', 'RO-26 for rebom',
-            'cannot be read, which the dry run lists']) {
-            expect(s, w).not.toContain(w)
-        }
+        expect(page).not.toMatch(/repairStoredUrlCredentials|stripStoredCredentials|RELIZAPROPS_STRIPSTOREDCREDENTIALS|census clean|one-time sweep|by a one-time|stored-data cleanup/)
     })
 
-    it('N5. names the statuses, the parts, the enum, the CLI schema command and record entries RO-16 to RO-27', () => {
+    it('N5. names the statuses, the parts, the enum, the CLI schema command and record entries RO-16 to RO-26', () => {
         for (const w of ['SKIPPED_RAW_CREDENTIAL', 'SKIPPED_RAW_UNREADABLE', 'MANUFACTURER_SAFETY_CLASS', 'DependencyTrackKeyCall',
             'KEY_CHECK', 'SUBMIT', 'INGEST', 'FINDINGS_RESYNC', 'rearm spec schema --kind CATALOG']) {
             expect(sub, w).toContain(w)
         }
         const named = new Set([...sub.matchAll(/RO-(\d+)/g)].map(m => Number(m[1])))
-        expect([...named].sort((a, b) => a - b)).toEqual(Array.from({ length: 12 }, (_, i) => 16 + i))
+        expect([...named].sort((a, b) => a - b)).toEqual(Array.from({ length: 11 }, (_, i) => 16 + i))
     })
 
     it('N6. links resolve to an anchor on the page or a page heading', () => {
@@ -304,7 +296,7 @@ describe('Upgrading to the release with URL credentials removed (FDAW-544)', () 
         expect(section.split('](#url-credentials-own-roots-2026-12)').length - 1).toBeGreaterThanOrEqual(4)
     })
 
-    it('N9. the SPDX uploads bullet keeps RO-26 kept list and claims no login is gone', () => {
+    it('N9. the SPDX uploads bullet keeps RO-25 kept list and claims no login is gone', () => {
         const from = sub.indexOf('- SPDX uploads:')
         expect(from).toBeGreaterThan(-1)
         const rest = sub.slice(from + 2)
@@ -313,7 +305,7 @@ describe('Upgrading to the release with URL credentials removed (FDAW-544)', () 
         for (const w of ['Removed before conversion: the login of a URL with a scheme',
             "Kept, and so still able to reach fields the converter derives from the document (such as a component's group and name)",
             'a scheme-less login in any other purl qualifier or in free text',
-            'The retained SPDX file is kept as uploaded (record entry RO-26)']) {
+            'The retained SPDX file is kept as uploaded (record entry RO-25)']) {
             expect(spdx, w).toContain(w)
         }
         expect(spdx).not.toContain('no longer carries it')
