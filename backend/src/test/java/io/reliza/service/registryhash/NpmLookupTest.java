@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 
 import io.reliza.model.RegistryHashState;
@@ -156,7 +157,7 @@ class NpmLookupTest extends LookupTestBase {
 		}
 	}
 
-	static void waitFor(java.util.function.BooleanSupplier cond, String what) {
+	static void waitFor(BooleanSupplier cond, String what) {
 		long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
 		while (!cond.getAsBoolean()) {
 			if (System.nanoTime() > end) throw new AssertionError(what);

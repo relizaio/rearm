@@ -50,11 +50,14 @@ class SafetyContextDataFetcherRecordsTest extends SafetyContextDataFetcherTestBa
 		ReflectionTestUtils.setField(admin, "globalAdmin", true);
 		Map<String, Object> view = (Map<String, Object>) ((Map<String, Object>) as(admin,
 			"query($o: ID!, $r: ID!) { getSafetyContextReleaseView(org: $o, release: $r) { release "
-			+ "inventoryComponentCount undeclaredComponentCount releaseCreatedAt } }",
+			+ "inventoryComponentCount undeclaredComponentCount selfComponentCount selfUndeclaredComponentCount "
+			+ "releaseCreatedAt } }",
 			Map.of("o", org.getUuid().toString(), "r", UUID.randomUUID().toString())).getData())
 			.get("getSafetyContextReleaseView");
 		assertNull(view.get("inventoryComponentCount"));
 		assertNull(view.get("undeclaredComponentCount"));
+		assertNull(view.get("selfComponentCount"), "SAFE-69 REQ-6902");
+		assertNull(view.get("selfUndeclaredComponentCount"), "SAFE-69 REQ-6902");
 		assertNull(view.get("releaseCreatedAt"));
 	}
 

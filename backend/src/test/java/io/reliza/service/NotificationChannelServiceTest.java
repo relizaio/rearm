@@ -20,15 +20,18 @@ import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.apache.commons.validator.routines.EmailValidator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import io.reliza.common.CommonVariables.TableName;
+import io.reliza.common.EmailAddresses;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.Integration;
@@ -521,12 +524,12 @@ class NotificationChannelServiceTest {
         Integration saved = service.upsertChannel(null, null,
                 seed(UUID.randomUUID(), "email-ops", IntegrationType.EMAIL, Boolean.TRUE),
                 null, null,
-                new EmailConfigInput(java.util.List.of(" ops@example.com "),
+                new EmailConfigInput(List.of(" ops@example.com "),
                         EmailDigestPolicy.EmailDigestMode.ROLLING, "PT12H"),
                 null, null, WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test"));
 
         Map<String, Object> params = parse(saved).getParameters();
-        assertEquals(java.util.List.of("ops@example.com"),
+        assertEquals(List.of("ops@example.com"),
                 params.get(EmailDigestPolicy.RECIPIENTS_KEY), "Recipients must be trimmed");
         assertEquals("ROLLING", params.get(EmailDigestPolicy.DIGEST_MODE_KEY));
         assertEquals("PT12H", params.get(EmailDigestPolicy.DIGEST_INTERVAL_KEY));
@@ -538,7 +541,7 @@ class NotificationChannelServiceTest {
         UUID orgUuid = UUID.randomUUID();
         UUID channelUuid = UUID.randomUUID();
         Integration existing = emailChannelWithParams(channelUuid, orgUuid, Map.of(
-                EmailDigestPolicy.RECIPIENTS_KEY, java.util.List.of("ops@example.com"),
+                EmailDigestPolicy.RECIPIENTS_KEY, List.of("ops@example.com"),
                 EmailDigestPolicy.DIGEST_INTERVAL_KEY, "PT12H"));
         when(integrationRepo.findById(channelUuid)).thenReturn(Optional.of(existing));
 
@@ -549,7 +552,7 @@ class NotificationChannelServiceTest {
                 null, null, WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test"));
 
         Map<String, Object> params = parse(saved).getParameters();
-        assertEquals(java.util.List.of("ops@example.com"),
+        assertEquals(List.of("ops@example.com"),
                 params.get(EmailDigestPolicy.RECIPIENTS_KEY),
                 "Digest-only update must not drop the recipient list");
         assertEquals("IMMEDIATE", params.get(EmailDigestPolicy.DIGEST_MODE_KEY));
@@ -563,7 +566,7 @@ class NotificationChannelServiceTest {
         UUID orgUuid = UUID.randomUUID();
         UUID channelUuid = UUID.randomUUID();
         Integration existing = emailChannelWithParams(channelUuid, orgUuid, Map.of(
-                EmailDigestPolicy.RECIPIENTS_KEY, java.util.List.of("old@example.com"),
+                EmailDigestPolicy.RECIPIENTS_KEY, List.of("old@example.com"),
                 EmailDigestPolicy.DIGEST_MODE_KEY, "IMMEDIATE",
                 EmailDigestPolicy.DIGEST_INTERVAL_KEY, "PT6H"));
         when(integrationRepo.findById(channelUuid)).thenReturn(Optional.of(existing));
@@ -571,11 +574,11 @@ class NotificationChannelServiceTest {
         Integration saved = service.upsertChannel(channelUuid, null,
                 seed(orgUuid, "email-ops", IntegrationType.EMAIL, Boolean.TRUE),
                 null, null,
-                new EmailConfigInput(java.util.List.of("new@example.com"), null, null),
+                new EmailConfigInput(List.of("new@example.com"), null, null),
                 null, null, WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test"));
 
         Map<String, Object> params = parse(saved).getParameters();
-        assertEquals(java.util.List.of("new@example.com"),
+        assertEquals(List.of("new@example.com"),
                 params.get(EmailDigestPolicy.RECIPIENTS_KEY));
         assertEquals("IMMEDIATE", params.get(EmailDigestPolicy.DIGEST_MODE_KEY),
                 "Recipients-only update must not drop the digest mode");
@@ -600,7 +603,7 @@ class NotificationChannelServiceTest {
                 service.upsertChannel(null, null,
                         seed(UUID.randomUUID(), "email-ops", IntegrationType.EMAIL, Boolean.TRUE),
                         null, null,
-                        new EmailConfigInput(java.util.List.of("ops@example.com"), null, "24 hours"),
+                        new EmailConfigInput(List.of("ops@example.com"), null, "24 hours"),
                         null, null, WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test")));
         assertTrue(ex.getMessage().contains("ISO-8601"), ex.getMessage());
     }
@@ -612,7 +615,7 @@ class NotificationChannelServiceTest {
                 service.upsertChannel(null, null,
                         seed(UUID.randomUUID(), "email-ops", IntegrationType.EMAIL, Boolean.TRUE),
                         null, null,
-                        new EmailConfigInput(java.util.List.of("ops@example.com"), null, "PT1M"),
+                        new EmailConfigInput(List.of("ops@example.com"), null, "PT1M"),
                         null, null, WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test")));
         assertTrue(ex.getMessage().contains("between"), ex.getMessage());
     }
@@ -623,7 +626,7 @@ class NotificationChannelServiceTest {
         UUID orgUuid = UUID.randomUUID();
         UUID channelUuid = UUID.randomUUID();
         Integration existing = emailChannelWithParams(channelUuid, orgUuid, Map.of(
-                EmailDigestPolicy.RECIPIENTS_KEY, java.util.List.of("ops@example.com"),
+                EmailDigestPolicy.RECIPIENTS_KEY, List.of("ops@example.com"),
                 EmailDigestPolicy.DIGEST_MODE_KEY, "ROLLING"));
         when(integrationRepo.findById(channelUuid)).thenReturn(Optional.of(existing));
 
@@ -642,14 +645,14 @@ class NotificationChannelServiceTest {
         UUID orgUuid = UUID.randomUUID();
         UUID channelUuid = UUID.randomUUID();
         Integration existing = emailChannelWithParams(channelUuid, orgUuid, Map.of(
-                EmailDigestPolicy.RECIPIENTS_KEY, java.util.List.of("ops@example.com"),
+                EmailDigestPolicy.RECIPIENTS_KEY, List.of("ops@example.com"),
                 EmailDigestPolicy.DIGEST_MODE_KEY, "ROLLING"));
         when(integrationRepo.findById(channelUuid)).thenReturn(Optional.of(existing));
 
         service.upsertChannel(channelUuid, null,
                 seed(orgUuid, "email-ops", IntegrationType.EMAIL, Boolean.TRUE),
                 null, null,
-                new EmailConfigInput(java.util.List.of("new@example.com"), null, "PT6H"),
+                new EmailConfigInput(List.of("new@example.com"), null, "PT6H"),
                 null, null, WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test"));
 
         verify(deliveryRepo, never()).releaseBatchedForChannel(any(), any());
@@ -661,7 +664,7 @@ class NotificationChannelServiceTest {
         service.upsertChannel(null, null,
                 seed(UUID.randomUUID(), "email-ops", IntegrationType.EMAIL, Boolean.TRUE),
                 null, null,
-                new EmailConfigInput(java.util.List.of("ops@example.com"),
+                new EmailConfigInput(List.of("ops@example.com"),
                         EmailDigestPolicy.EmailDigestMode.IMMEDIATE, null),
                 null, null, WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test"));
 
@@ -676,9 +679,94 @@ class NotificationChannelServiceTest {
                 service.upsertChannel(null, null,
                         seed(UUID.randomUUID(), "email-ops", IntegrationType.EMAIL, Boolean.TRUE),
                         null, null,
-                        new EmailConfigInput(java.util.List.of("not-an-email"), null, null),
+                        new EmailConfigInput(List.of("not-an-email"), null, null),
                         null, null, WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test")));
         assertTrue(ex.getMessage().contains("not a valid email"), ex.getMessage());
+    }
+
+    private static final String PAD_255 = "o\u202E" + "o".repeat(62) + "@" + "d".repeat(63) + "." + "d".repeat(63) + "." + "d".repeat(58) + ".com";
+    private static final String PAD_318 = "o\u202E" + "o".repeat(62) + "@" + "d".repeat(63) + "." + "d".repeat(63) + "." + "d".repeat(63) + "." + "d".repeat(57) + ".com";
+
+    private RelizaException refusedEmailRecipients(UUID channelUuid, List<String> recipients) {
+        return assertThrows(RelizaException.class, () ->
+                service.upsertChannel(channelUuid, null,
+                        seed(UUID.randomUUID(), "email-ops", IntegrationType.EMAIL, Boolean.TRUE),
+                        null, null,
+                        new EmailConfigInput(recipients, null, null),
+                        null, null, WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test")));
+    }
+
+    // FDAW-360 4.4 case 21
+    @Test
+    void recipientWithAHiddenCodePointIsRejectedByNumberAndNothingIsSaved() {
+        assumeProEdition();
+        String bad = "o\u202Eps@example.com";
+        RelizaException ex = refusedEmailRecipients(null, List.of("ops@example.com", bad));
+        assertEquals("Recipient 2: " + EmailAddresses.hiddenCharacterTextAnyLength(bad), ex.getMessage());
+        assertFalse(ex.getMessage().contains(bad), "the address is not echoed");
+        verify(integrationRepo, never()).save(any());
+    }
+
+    // FDAW-360 4.4 case 22: String.trim does not strip a no-break space, so it is caught
+    @Test
+    void recipientWithALeadingNoBreakSpaceIsRejected() {
+        assumeProEdition();
+        RelizaException ex = refusedEmailRecipients(null, List.of("\u00A0ops@example.com"));
+        assertEquals("Recipient 1: " + EmailAddresses.hiddenCharacterTextAnyLength("\u00A0ops@example.com"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("(U+00A0 at code point 1)"), ex.getMessage());
+        verify(integrationRepo, never()).save(any());
+    }
+
+    // FDAW-360 4.4 case 23: stored recipients are not re-judged by a digest-only update
+    @Test
+    void digestOnlyUpdateOfAChannelWithAStoredHiddenRecipientSaves() throws Exception {
+        assumeProEdition();
+        UUID orgUuid = UUID.randomUUID();
+        UUID channelUuid = UUID.randomUUID();
+        Integration existing = emailChannelWithParams(channelUuid, orgUuid, Map.of(
+                EmailDigestPolicy.RECIPIENTS_KEY, List.of("o\u200Bps@example.com"),
+                EmailDigestPolicy.DIGEST_INTERVAL_KEY, "PT12H"));
+        when(integrationRepo.findById(channelUuid)).thenReturn(Optional.of(existing));
+
+        Integration saved = service.upsertChannel(channelUuid, null,
+                seed(orgUuid, "email-ops", IntegrationType.EMAIL, Boolean.TRUE),
+                null, null,
+                new EmailConfigInput(null, EmailDigestPolicy.EmailDigestMode.IMMEDIATE, null),
+                null, null, WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test"));
+
+        assertEquals(List.of("o\u200Bps@example.com"),
+                parse(saved).getParameters().get(EmailDigestPolicy.RECIPIENTS_KEY));
+        assertEquals("IMMEDIATE", parse(saved).getParameters().get(EmailDigestPolicy.DIGEST_MODE_KEY));
+    }
+
+    // FDAW-360 4.4 case 48 (F-5): a 255 or 318 character recipient the library accepts is scanned at any length
+    @Test
+    void paddedLibraryValidRecipientsWithAHiddenCodePointAreRejected() throws Exception {
+        assumeProEdition();
+        assertTrue(EmailValidator.getInstance().isValid(PAD_318));
+        assertTrue(EmailValidator.getInstance().isValid(PAD_255));
+        RelizaException two = refusedEmailRecipients(null, List.of("ops@example.com", PAD_318));
+        assertEquals("Recipient 2: " + EmailAddresses.hiddenCharacterTextAnyLength(PAD_318), two.getMessage());
+        assertTrue(two.getMessage().contains("(U+202E at code point 2)"), two.getMessage());
+        assertFalse(two.getMessage().contains(PAD_318));
+        assertFalse(two.getMessage().startsWith("Recipient address is not a valid email: "));
+        RelizaException one = refusedEmailRecipients(null, List.of(PAD_255));
+        assertEquals("Recipient 1: " + EmailAddresses.hiddenCharacterTextAnyLength(PAD_255), one.getMessage());
+        verify(integrationRepo, never()).save(any());
+
+        UUID orgUuid = UUID.randomUUID();
+        UUID channelUuid = UUID.randomUUID();
+        Integration existing = emailChannelWithParams(channelUuid, orgUuid, Map.of(
+                EmailDigestPolicy.RECIPIENTS_KEY, List.of("old@example.com")));
+        when(integrationRepo.findById(channelUuid)).thenReturn(Optional.of(existing));
+        RelizaException upd = assertThrows(RelizaException.class, () ->
+                service.upsertChannel(channelUuid, null,
+                        seed(orgUuid, "email-ops", IntegrationType.EMAIL, Boolean.TRUE),
+                        null, null, new EmailConfigInput(List.of(PAD_255), null, null),
+                        null, null, WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test")));
+        assertEquals("Recipient 1: " + EmailAddresses.hiddenCharacterTextAnyLength(PAD_255), upd.getMessage());
+        verify(integrationRepo, never()).save(any());
+        assertEquals(List.of("old@example.com"), parse(existing).getParameters().get(EmailDigestPolicy.RECIPIENTS_KEY));
     }
 
     private static Integration emailChannelWithParams(UUID channelUuid, UUID org,

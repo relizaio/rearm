@@ -13,6 +13,8 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.AdditionalAnswers;
@@ -196,7 +198,7 @@ class TestMadeMockTrackerTest {
 		TestContext tc = new StubTestContext(ctx);
 
 		tracker.beforeTestClass(tc);
-		java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+		ExecutorService worker = Executors.newSingleThreadExecutor();
 		Service handedOver;
 		Service notHandedOver;
 		try {

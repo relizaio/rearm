@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -299,7 +300,7 @@ class AssessmentRequirementsTest {
 	@Test
 	void theGapsFollowTheEnumOrderNotTheRowOrder() {
 		List<Requirement> reversed = new ArrayList<>(AssessmentRequirements.ROWS);
-		java.util.Collections.reverse(reversed);
+		Collections.reverse(reversed);
 		assertEquals(AssessmentRequirements.gapsOf(AssessmentRequirements.ROWS, EXPLOITABLE, nothing(), true),
 				AssessmentRequirements.gapsOf(reversed, EXPLOITABLE, nothing(), true));
 	}

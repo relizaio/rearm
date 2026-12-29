@@ -77,6 +77,9 @@ public class SubmissionDraftData extends RelizaDataParent implements RelizaObjec
 	/** FDAW-230: the FDA documentation level as it stands on the draft; null = not stated. */
 	@JsonProperty
 	private FdaDocumentationLevel documentationLevel;
+	/** FDAW-399 3.3: successful builds of this draft; null on a draft started before FDAW-399. */
+	@JsonProperty
+	private Integer builds;
 
 	/** The value a Start or Discard release event names the draft by. */
 	public static String eventLabel(PackageKind kind) {

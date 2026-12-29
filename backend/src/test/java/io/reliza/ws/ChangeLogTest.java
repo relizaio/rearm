@@ -30,10 +30,10 @@ public class ChangeLogTest {
 	
 	@Test
 	public void commitRegexJiraBySomebody() {
-		String commitMsg = "fix: add arguments for nginx-entry command (RLZ-123), by [Joe Bean](mailto:joe@reliza.io)";
+		String commitMsg = "fix: add arguments for nginx-entry command (RLZ-123), by [Joe Bean](mailto:joe@example.com)";
 		var cm = new CommitMessage(commitMsg);
 		Assertions.assertEquals("RLZ-123", cm.getTicket());
-		Assertions.assertEquals("add arguments for nginx-entry command, by [Joe Bean](mailto:joe@reliza.io)", cm.getMessage());
+		Assertions.assertEquals("add arguments for nginx-entry command, by [Joe Bean](mailto:joe@example.com)", cm.getMessage());
 	}
 
 }

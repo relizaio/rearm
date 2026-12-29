@@ -58,6 +58,27 @@ class SupportBulkSelectorTest {
 				.decodedNamespace());
 	}
 
+	/**
+	 * FDAW-418 test 1: the one static decoder of the selector, the rule matcher and the gap groups. It decodes exactly
+	 * once (FDAW-381 security F-4), escapes a raw {@code +} in the namespace only, and falls back to the stored spelling.
+	 */
+	@Test
+	void theOneDecoderReadsTheStoredNamespaceOfEveryCaller() {
+		assertEquals("@babel", SupportBulkSelector.decodedNamespace("npm", "%40babel"));
+		assertEquals("%40babel", SupportBulkSelector.decodedNamespace("npm", "%2540babel"));
+		assertEquals("a+b", SupportBulkSelector.decodedNamespace("deb", "a%2Bb"));
+		assertEquals("a+b", SupportBulkSelector.decodedNamespace("deb", "a+b"));
+		assertNull(SupportBulkSelector.decodedNamespace("npm", null));
+		// the parser refuses an encoded slash, so this runs the catch: the stored spelling comes back
+		assertEquals("a%2Fb", SupportBulkSelector.decodedNamespace("npm", "a%2Fb"));
+		// a type holding + still parses: only the namespace is escaped
+		assertEquals("@acme", SupportBulkSelector.decodedNamespace("c++", "%40acme"));
+		for (String typed : new String[] { "@acme", "a b/c", "a+b", "plain" }) {
+			assertEquals(typed, SupportBulkSelector.decodedNamespace("npm",
+					SupportBulkSelector.canonicalNamespace("npm", typed)), typed);
+		}
+	}
+
 	/** A pattern character in a namespace is a literal: it is encoded, so it can only match itself. */
 	@Test
 	void aPatternCharacterInANamespaceMatchesOnlyItself() throws Exception {

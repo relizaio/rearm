@@ -40,8 +40,9 @@ class SbomComponentOverlayImmutabilityIntegrationTest extends SbomComponentOverl
 	void theAuditRepositoryOffersNoUpdateAndNoDelete() throws Exception {
 		assertTrue(Repository.class.isAssignableFrom(SbomComponentOverlayAuditRepository.class));
 		assertFalse(CrudRepository.class.isAssignableFrom(SbomComponentOverlayAuditRepository.class));
+		// FDAW-399: findByOrgAndCanonicalPurlInAndAssertedDateBetween, a read of the draft activity count
 		assertEquals(List.of("countByOrgAndCanonicalPurlInAndAssertedDateAfter",
-				"findByOrgAndCanonicalPurlOrderByRevisionAsc", "maxRevision", "save"),
+				"findByOrgAndCanonicalPurlInAndAssertedDateBetween", "findByOrgAndCanonicalPurlOrderByRevisionAsc", "maxRevision", "save"),
 				Arrays.stream(SbomComponentOverlayAuditRepository.class.getMethods()).map(Method::getName).sorted().toList());
 	}
 

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import graphql.ExecutionResult;
 import io.reliza.model.Organization;
+import io.reliza.model.RegistryHashLookupState;
 import io.reliza.model.RegistryHashOrgSettings;
 import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionScope;
@@ -48,7 +50,7 @@ class RegistryHashDataFetcherIntegrationTest extends RegistryHashIntegrationTest
 
 	private Fix fixture() throws Exception {
 		World w = componentRelease(null);
-		List<Node> nodes = new java.util.ArrayList<>();
+		List<Node> nodes = new ArrayList<>();
 		for (String s : SUFFIXES) nodes.add(hashless(npm(s)));
 		nodes.add(hashless("pkg:deb/debian/" + run + "@1"));
 		nodes.add(hashed(npm("hashed")));
@@ -134,7 +136,7 @@ class RegistryHashDataFetcherIntegrationTest extends RegistryHashIntegrationTest
 				"releaseSbomHashlessComponents"));
 		for (Map<String, Object> r : off.values()) {
 			assertEquals("OFF", r.get("state"));
-			assertEquals(RegistryHashTexts.detail("OFF"), r.get("detail"));
+			assertEquals(RegistryHashTexts.detail(RegistryHashLookupState.OFF), r.get("detail"));
 		}
 		assertEquals(RegistryHashTexts.NOT_AVAILABLE, error(asUser(f.writer(), LOOKUP, vars("h", h))),
 				"refused while the organization setting is off");
@@ -160,7 +162,7 @@ class RegistryHashDataFetcherIntegrationTest extends RegistryHashIntegrationTest
 		expected.forEach((suffix, state) -> {
 			Map<String, Object> r = of(after, suffix);
 			assertEquals(state, r.get("state"), suffix);
-			assertEquals(RegistryHashTexts.detail(state), r.get("detail"), suffix);
+			assertEquals(RegistryHashTexts.detail(RegistryHashLookupState.valueOf(state)), r.get("detail"), suffix);
 			if (!"FOUND".equals(state)) {
 				assertNull(r.get("registry"), suffix);
 				assertNull(r.get("file"), suffix);
@@ -170,7 +172,7 @@ class RegistryHashDataFetcherIntegrationTest extends RegistryHashIntegrationTest
 		Map<String, Object> found = of(after, "found");
 		assertEquals("npm", found.get("registry"));
 		assertEquals("x-1.0.0.tgz", found.get("file"));
-		assertEquals("2026-12-01T10:00:00Z", found.get("fetchedAt"));
+		assertEquals("2026-12-01T10:00:00.000Z", found.get("fetchedAt"));
 		assertEquals("Found in the package registry; rebuild the draft to add it to the SBOM", found.get("detail"));
 		assertEquals("The file the registry served did not match the digest it publishes; the hash is not used",
 				of(after, "mismatch").get("detail"));

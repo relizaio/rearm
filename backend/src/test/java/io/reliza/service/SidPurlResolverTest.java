@@ -113,12 +113,12 @@ public class SidPurlResolverTest {
 	@Test
 	void orgStrict_returnsEnabledWithOrgSegments() throws RelizaException {
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, null, null, null);
-		OrganizationData org = orgWith(SidPurlMode.ENABLED_STRICT, List.of("reliza.io"));
+		OrganizationData org = orgWith(SidPurlMode.ENABLED_STRICT, List.of("example.org"));
 
 		ResolvedSidPolicy policy = resolver.resolveForComponent(cd, org);
 
 		assertTrue(policy.enabled());
-		assertEquals(List.of("reliza.io"), policy.authoritySegments());
+		assertEquals(List.of("example.org"), policy.authoritySegments());
 		assertEquals(SidPurlSource.ORG_STRICT, policy.source());
 	}
 
@@ -127,12 +127,12 @@ public class SidPurlResolverTest {
 		// Even if a stale ENABLE/DISABLE got persisted, STRICT wins at resolve time.
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, SidPurlOverride.DISABLE,
 				List.of("override.example"), null);
-		OrganizationData org = orgWith(SidPurlMode.ENABLED_STRICT, List.of("reliza.io"));
+		OrganizationData org = orgWith(SidPurlMode.ENABLED_STRICT, List.of("example.org"));
 
 		ResolvedSidPolicy policy = resolver.resolveForComponent(cd, org);
 
 		assertTrue(policy.enabled());
-		assertEquals(List.of("reliza.io"), policy.authoritySegments());
+		assertEquals(List.of("example.org"), policy.authoritySegments());
 	}
 
 	// ---- ENABLED_FLEXIBLE: layered resolution ----
@@ -141,7 +141,7 @@ public class SidPurlResolverTest {
 	void flexibleComponentEnable_winsOverOrgDefault() throws RelizaException {
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, SidPurlOverride.ENABLE,
 				List.of("tenant.example"), null);
-		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("reliza.io"));
+		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("example.org"));
 
 		ResolvedSidPolicy policy = resolver.resolveForComponent(cd, org);
 
@@ -153,7 +153,7 @@ public class SidPurlResolverTest {
 	@Test
 	void flexibleComponentDisable_overridesOrgDefault() throws RelizaException {
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, SidPurlOverride.DISABLE, null, null);
-		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("reliza.io"));
+		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("example.org"));
 
 		ResolvedSidPolicy policy = resolver.resolveForComponent(cd, org);
 
@@ -164,7 +164,7 @@ public class SidPurlResolverTest {
 	@Test
 	void flexibleNoOverrideAnywhere_disabledByDefault() throws RelizaException {
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, null, null, null);
-		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("reliza.io"));
+		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("example.org"));
 
 		ResolvedSidPolicy policy = resolver.resolveForComponent(cd, org);
 
@@ -175,7 +175,7 @@ public class SidPurlResolverTest {
 	@Test
 	void flexiblePerspectiveEnable_winsWhenComponentInherits() throws RelizaException {
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, null, null, Set.of(UUID.randomUUID()));
-		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("reliza.io"));
+		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("example.org"));
 		when(ossPerspectiveService.resolvePerspectiveSidOverrides(any()))
 				.thenReturn(new PerspectiveSidResolution(true, null));
 
@@ -184,13 +184,13 @@ public class SidPurlResolverTest {
 		assertTrue(policy.enabled());
 		assertEquals(SidPurlSource.PERSPECTIVE_OVERRIDE, policy.source());
 		// Segments fall back to org default since the perspective didn't supply its own.
-		assertEquals(List.of("reliza.io"), policy.authoritySegments());
+		assertEquals(List.of("example.org"), policy.authoritySegments());
 	}
 
 	@Test
 	void flexiblePerspectiveSegments_overrideOrgFallback() throws RelizaException {
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, null, null, Set.of(UUID.randomUUID()));
-		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("reliza.io"));
+		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("example.org"));
 		when(ossPerspectiveService.resolvePerspectiveSidOverrides(any()))
 				.thenReturn(new PerspectiveSidResolution(true,
 						List.of("tenant.example.com", "Acme Robotics")));
@@ -209,7 +209,7 @@ public class SidPurlResolverTest {
 		// perspective segments and org fallback.
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, SidPurlOverride.ENABLE,
 				List.of("comp.example.com"), Set.of(UUID.randomUUID()));
-		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("reliza.io"));
+		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("example.org"));
 		when(ossPerspectiveService.resolvePerspectiveSidOverrides(any()))
 				.thenReturn(new PerspectiveSidResolution(true, List.of("persp.example")));
 
@@ -224,7 +224,7 @@ public class SidPurlResolverTest {
 	void perspectiveServiceConflict_propagates() throws RelizaException {
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, null, null,
 				Set.of(UUID.randomUUID(), UUID.randomUUID()));
-		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("reliza.io"));
+		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("example.org"));
 		when(ossPerspectiveService.resolvePerspectiveSidOverrides(any()))
 				.thenThrow(new RelizaException("conflicting perspective overrides"));
 
@@ -239,7 +239,7 @@ public class SidPurlResolverTest {
 		// Segments are inherited up the chain only if an upper level enables.
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, null,
 				List.of("orphan.example.com"), null);
-		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("reliza.io"));
+		OrganizationData org = orgWith(SidPurlMode.ENABLED_FLEXIBLE, List.of("example.org"));
 
 		ResolvedSidPolicy policy = resolver.resolveForComponent(cd, org);
 

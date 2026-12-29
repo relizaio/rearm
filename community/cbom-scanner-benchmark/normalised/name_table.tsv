@@ -1,0 +1,82 @@
+named	canonical	class	tools
+AES-256-GCM	AES-256-GCM	exact	cdxgen13120:2, cdxgen13110:2, depscan700:2, oqs221:1, cdxgen13120-filter:2, cdxgen13110-filter:2, depscan700-filter:2, oqs221-cdxfile:1, cryptoscan150-matched:1
+BLAKE2B-256	BLAKE2b-256	exact	cryptoscan150-matched:10
+BLAKE2B-384	BLAKE2b-384	exact	cryptoscan150-matched:9
+BLAKE2B-512	BLAKE2b-512	exact	cryptoscan150-matched:9
+BLAKE3	BLAKE3	exact	cryptoscan150:9, oqs221:9, cryptoscan150-cdxfile:9, oqs221-cdxfile:9, cryptoscan150-matched:9
+PRNG	CSPRNG	exact	cbomkit300b3:2
+crypto.randomBytes	CSPRNG	exact	qrp0620:1
+crypto/rand.Read	CSPRNG	exact	qrp0620:2
+crypto/rand.Reader	CSPRNG	exact	qrp0620:1
+java.security.SecureRandom	CSPRNG	exact	qrp0620:2
+ECDSA(P-256)	ECDSA-P256	exact	qrp0620:1
+ECDSA-P-256	ECDSA-P256	exact	qrp0620-cdxfile:1
+ECDSA(P-384)	ECDSA-P384	exact	qrp0620:1
+ECDSA-P-384	ECDSA-P384	exact	qrp0620-cdxfile:1
+ECDSA(P-521)	ECDSA-P521	exact	qrp0620:1
+ECDSA-P-521	ECDSA-P521	exact	qrp0620-cdxfile:1
+ED25519	Ed25519	exact	cryptoscan150-matched:36
+Ed25519	Ed25519	exact	cdxgen13120:3, cdxgen13110:3, depscan700:3, oqs221:36, pqaudit060:42, qrp0620:53, cdxgen13120-filter:3, cdxgen13110-filter:3, depscan700-filter:3, oqs221-cdxfile:36, qrp0620-cdxfile:34
+Ed448	Ed448	exact	qrp0620:2
+hkdfWithSha256	HKDF-SHA256	exact	cdxgen13120:1, depscan700:4, cdxgen13120-filter:1, depscan700-filter:4
+HMAC-SHA-256	HMAC-SHA256	exact	cdxgen13120:5, cdxgen13110:5, depscan700:4, cbomkit300b3:2, cdxgen13120-filter:5, cdxgen13110-filter:5, depscan700-filter:4
+HMAC-SHA256	HMAC-SHA256	exact	oqs221:18, oqs221-cdxfile:18, cryptoscan150-matched:13
+MD5	MD5	exact	cryptoscan150:9, oqs221:9, pqaudit060:9, qrp0620:7, cryptoscan150-cdxfile:9, oqs221-cdxfile:9, qrp0620-cdxfile:7, cryptoscan150-matched:9
+SHA-1	SHA-1	exact	cdxgen13110:19, cryptoscan150:23, oqs221:23, pqaudit060:21, cdxgen13110-filter:19, cryptoscan150-cdxfile:23, oqs221-cdxfile:23, cryptoscan150-matched:13
+SHA1	SHA-1	exact	qrp0620:23, qrp0620-cdxfile:20, cryptoscan150-matched:10
+SHA-256	SHA-256	exact	cdxgen13120:40, cdxgen13110:23, depscan700:40, cbomkit300b3:21, oqs221:274, pqaudit060:490, cdxgen13120-filter:40, cdxgen13110-filter:23, depscan700-filter:40, oqs221-cdxfile:274, cryptoscan150-matched:63
+SHA256	SHA-256	exact	cryptoscan150-matched:192
+SHA-384	SHA-384	exact	oqs221:11, oqs221-cdxfile:11, cryptoscan150-matched:7
+SHA384	SHA-384	exact	cryptoscan150-matched:4
+SHA-512	SHA-512	exact	cdxgen13120:1, cdxgen13110:1, depscan700:1, oqs221:17, cdxgen13120-filter:1, cdxgen13110-filter:1, depscan700-filter:1, oqs221-cdxfile:17, cryptoscan150-matched:7
+SHA512	SHA-512	exact	cryptoscan150-matched:10
+SHA3-256	SHA3-256	exact	oqs221:10, oqs221-cdxfile:10, cryptoscan150-matched:11
+SHA3-384	SHA3-384	exact	oqs221:9, oqs221-cdxfile:9, cryptoscan150-matched:10
+SHA3-512	SHA3-512	exact	oqs221:10, oqs221-cdxfile:10, cryptoscan150-matched:11
+<key or certificate item>	TLS	exact	cryptoscan150:3, cryptoscan150-matched:3
+TLS	TLS	exact	cdxgen13120:1, cdxgen13110:1, depscan700:1, cdxgen13120-filter:1, cdxgen13110-filter:1, depscan700-filter:1
+X25519	X25519	exact	qrp0620:1
+BCRYPT	bcrypt	exact	cryptoscan150-matched:1
+bcrypt	bcrypt	exact	cryptoscan150:1, oqs221:1, cryptoscan150-cdxfile:1, oqs221-cdxfile:1
+AES	AES	family	cryptoscan150:1, cryptoscan150-cdxfile:1
+AES-256	AES-256	family	pqaudit060:3
+ARGON2	Argon2	family	cryptoscan150-matched:5
+Argon2	Argon2	family	cryptoscan150:5, oqs221:5, cryptoscan150-cdxfile:5, oqs221-cdxfile:5
+BLAKE2	BLAKE2	family	cryptoscan150:31, cryptoscan150-cdxfile:31, cryptoscan150-matched:3
+BLAKE2b	BLAKE2	family	oqs221:31, oqs221-cdxfile:31
+ECC	ECC	family	cryptoscan150:49, cryptoscan150-cdxfile:49
+EC(P-256)	ECC-P256	family	qrp0620:2
+EC-P-256	ECC-P256	family	qrp0620-cdxfile:2
+ECC(P-256)	ECC-P256	family	oqs221:1
+ECC-P-256	ECC-P256	family	oqs221-cdxfile:1
+ECC-P256	ECC-P256	family	cryptoscan150-matched:1
+EC(P-384)	ECC-P384	family	qrp0620:2
+EC-P-384	ECC-P384	family	qrp0620-cdxfile:2
+ECC(P-384)	ECC-P384	family	oqs221:1
+ECC-P-384	ECC-P384	family	oqs221-cdxfile:1
+ECC-P384	ECC-P384	family	cryptoscan150-matched:1
+EC(P-521)	ECC-P521	family	qrp0620:2
+EC-P-521	ECC-P521	family	qrp0620-cdxfile:2
+ECC(P-521)	ECC-P521	family	oqs221:1
+ECC-P-521	ECC-P521	family	oqs221-cdxfile:1
+ECC-P521	ECC-P521	family	cryptoscan150-matched:1
+ECDH	ECDH	family	oqs221:3, pqaudit060:3, qrp0620:2, oqs221-cdxfile:3, qrp0620-cdxfile:2, cryptoscan150-matched:3
+ECDSA	ECDSA	family	oqs221:7, pqaudit060:18, qrp0620:7, oqs221-cdxfile:7, qrp0620-cdxfile:6, cryptoscan150-matched:7
+EdDSA	EdDSA	family	qrp0620:4, qrp0620-cdxfile:4
+HKDF	HKDF	family	cryptoscan150:2, oqs221:2, cryptoscan150-cdxfile:2, oqs221-cdxfile:2, cryptoscan150-matched:2
+HMAC-SHA2	HMAC-SHA2	family	cryptoscan150:13, cryptoscan150-cdxfile:13
+PBKDF2	PBKDF2	family	cdxgen13120:1, cdxgen13110:1, depscan700:1, cdxgen13120-filter:1, cdxgen13110-filter:1, depscan700-filter:1
+RSA	RSA	family	cryptoscan150:7, oqs221:7, pqaudit060:1, qrp0620:5, cryptoscan150-cdxfile:7, oqs221-cdxfile:7, qrp0620-cdxfile:4, cryptoscan150-matched:7
+SHA-2	SHA-2	family	cryptoscan150:302, cryptoscan150-cdxfile:302, cryptoscan150-matched:19
+SHA-3	SHA-3	family	cryptoscan150:32, oqs221:3, pqaudit060:31, cryptoscan150-cdxfile:32, oqs221-cdxfile:3
+SHA-384/512	SHA-384/512	family	pqaudit060:45
+<key or certificate item>	X509	family	cdxgen13120:2, cdxgen13110:2, depscan700:2, cryptoscan150:422, cdxgen13120-filter:2, cdxgen13110-filter:2, depscan700-filter:2, cryptoscan150-cdxfile:425, cryptoscan150-matched:422
+<key or certificate item>	NO-ALGORITHM	none	cdxgen13120:100, cdxgen13110:100, depscan700:100, cbomkit300b3:3, cryptoscan150:6, cdxgen13120-filter:2, cdxgen13110-filter:2, depscan700-filter:2, cryptoscan150-cdxfile:4, cryptoscan150-matched:6
+Ed25519/Curve25519 (mixed)	NO-ALGORITHM	none	pqaudit060:1
+Hardcoded Key Size	NO-ALGORITHM	none	cryptoscan150-cdxfile:1
+JSON Web Key (JWK)	NO-ALGORITHM	none	cryptoscan150-cdxfile:1
+RSA, ECC, AES, ML-KEM, ML-DSA	NO-ALGORITHM	none	cryptoscan150:1, cryptoscan150-cdxfile:1, cryptoscan150-matched:1
+RSA/ECDSA/DH	NO-ALGORITHM	none	pqaudit060:1
+crypto-java-message-digest	NO-ALGORITHM	none	oqs221:1
+crypto-node-create-cipheriv-ts	NO-ALGORITHM	none	oqs221:2
+library dependency	NO-ALGORITHM	none	qrp0620:8

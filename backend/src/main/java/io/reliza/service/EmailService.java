@@ -27,6 +27,7 @@ import com.sendgrid.helpers.mail.objects.Content;
 import com.sendgrid.helpers.mail.objects.Email;
 import com.sendgrid.helpers.mail.objects.Personalization;
 
+import io.reliza.common.LogSafe;
 import io.reliza.model.SystemInfoData.EmailSendType;
 import io.reliza.model.SystemInfoData.SmtpProps;
 import io.reliza.service.BrandingService.ResolvedBranding;
@@ -89,8 +90,7 @@ public class EmailService {
 			helper.setText(contentStr, "text/html".equalsIgnoreCase(contentType));
 			mailSender.send(message);
 		} catch (Exception e) {
-			log.error("Error on sending smtp email", e);
-			isSuccess = false;
+			isSuccess = smtpFailed("plain", e);
 		}
 		return isSuccess;
 	}
@@ -113,13 +113,9 @@ public class EmailService {
 			request.setEndpoint("mail/send");
 			request.setBody(mail.build());
 			Response response = sg.api(request);
-			log.info("Status = " + response.getStatusCode());
-			log.info(response.getBody());
-			log.info(response.getHeaders().toString());
-			if (response.getStatusCode() > 299) isSuccess = false;
+			isSuccess = sendgridAnswered("plain", response);
 	    } catch (IOException ex) {
-	    	log.error("IO exception when sending sendgrid email", ex);
-	    	isSuccess = false;
+	    	isSuccess = sendgridFailed("plain", ex);
 	    }
 	    return isSuccess;
 	}
@@ -178,8 +174,7 @@ public class EmailService {
 			mailSender.send(message);
 			return true;
 		} catch (Exception e) {
-			log.error("Error on sending multipart smtp email", e);
-			return false;
+			return smtpFailed("multipart", e);
 		}
 	}
 
@@ -204,16 +199,34 @@ public class EmailService {
 			request.setEndpoint("mail/send");
 			request.setBody(mail.build());
 			Response response = sg.api(request);
-			if (response.getStatusCode() > 299) {
-				log.error("SendGrid multipart returned {}: {}",
-						response.getStatusCode(), response.getBody());
-				return false;
-			}
-			return true;
+			return sendgridAnswered("multipart", response);
 		} catch (IOException ex) {
-			log.error("IO exception when sending sendgrid multipart email", ex);
+			return sendgridFailed("multipart", ex);
+		}
+	}
+
+	/** FDAW-364: logs a failed SMTP send without the exception object or any address; answers false. */
+	static boolean smtpFailed(String path, Exception e) {
+		log.error("SMTP {} send failed: {}", path, LogSafe.failure(e));
+		return false;
+	}
+
+	/** FDAW-364: logs the SendGrid answer (never the body unmasked, never the headers); answers whether it was accepted. */
+	static boolean sendgridAnswered(String path, Response response) {
+		int status = response.getStatusCode();
+		if (status > 299) {
+			log.error("SendGrid {} send returned {}: {}", path, status, LogSafe.masked(response.getBody()));
 			return false;
 		}
+		String messageId = null == response.getHeaders() ? null : response.getHeaders().get("X-Message-Id");
+		log.info("SendGrid {} send accepted: status {}, message id {}", path, status, LogSafe.text(messageId));
+		return true;
+	}
+
+	/** FDAW-364: logs a SendGrid client failure without the exception object or any address; answers false. */
+	static boolean sendgridFailed(String path, IOException e) {
+		log.error("SendGrid {} send failed: {}", path, LogSafe.failure(e));
+		return false;
 	}
 
 }

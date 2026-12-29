@@ -200,7 +200,8 @@ class SchemaParsesTest {
 				Map.entry("findingsCompared", "Boolean!"), Map.entry("findingsAdded", "[DraftDiffFinding!]!"),
 				Map.entry("findingsAddedCount", "Int!"), Map.entry("findingsRemoved", "[DraftDiffFinding!]!"),
 				Map.entry("findingsRemovedCount", "Int!"), Map.entry("valuesCompared", "Boolean!"),
-				Map.entry("valuesChanged", "[DraftDiffValueChange!]!"), Map.entry("valuesChangedCount", "Int!")),
+				Map.entry("valuesChanged", "[DraftDiffValueChange!]!"), Map.entry("valuesChangedCount", "Int!"),
+				Map.entry("summaryValuesChangedCount", "Int")),
 				fieldsOf(shared, "DraftDiff"));
 		// FDAW-21: the value change rows
 		assertEquals(Map.of("key", "String!", "field", "String!", "before", "String", "after", "String"),
@@ -271,7 +272,7 @@ class SchemaParsesTest {
 		assertEquals(Map.of("inputsFingerprint", "String!", "builtAt", "DateTime", "closure", "[ID!]!", "requestedBy",
 				"ID", "requestedByName", "String"), fieldsOf(shared, "VersionBuild"));
 		assertEquals(Map.of("added", "Int!", "removed", "Int!", "changed", "Int!", "supportChanged", "Int!",
-				"findingsChanged", "Int!"), fieldsOf(shared, "DiffSummary"));
+				"findingsChanged", "Int!", "valuesChanged", "Int"), fieldsOf(shared, "DiffSummary"));
 		assertEquals(Map.of("kind", "SubmissionActKind!", "actedAt", "DateTime", "actorName", "String"),
 				fieldsOf(shared, "SubmissionActRef"));
 		assertEquals("SubmissionActResult!", fieldsOf(user, "Mutation").get("finalizeDraft"));

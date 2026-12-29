@@ -158,6 +158,27 @@ public class SafetyContextService {
 		return proposalRepository.countPendingByOrgAndRelease(org.toString(), release.toString());
 	}
 
+	/**
+	 * The distinct component purls, as stored, of the PENDING proposals uploaded on any of {@code releases}
+	 * in {@code org} (SAFE-70 d5); null purls dropped. An empty input reads nothing.
+	 */
+	public Set<String> pendingPurlsUploadedOn(UUID org, Collection<UUID> releases) {
+		if (org == null || releases == null || releases.isEmpty()) return Set.of();
+		StringBuilder joined = new StringBuilder();
+		for (UUID r : releases) {
+			if (r == null) continue;
+			if (joined.length() > 0) joined.append(',');
+			joined.append(r);
+		}
+		if (joined.length() == 0) return Set.of();
+		Set<String> out = new HashSet<>();
+		for (String purl : proposalRepository.findPendingComponentPurlsByOrgAndReleaseIn(org.toString(),
+				joined.toString(), ProposalStatus.PENDING.name())) {
+			if (purl != null) out.add(purl);
+		}
+		return Collections.unmodifiableSet(out);
+	}
+
 	public SafetyContextProposalData saveProposal(SafetyContextProposalData d, WhoUpdated wu) {
 		SafetyContextProposal e = proposalRepository.findById(d.getUuid()).orElse(null);
 		if (e == null) {
@@ -644,6 +665,15 @@ public class SafetyContextService {
 			Math.max(0, offset)).stream().map(SafetyContextProposalData::dataFromRecord).toList();
 	}
 
+	/**
+	 * The newest PENDING proposals uploaded on {@code release}, at most {@code limit}, unpaged and unclamped (the
+	 * caller bounds {@code limit}); newest first.
+	 */
+	public List<SafetyContextProposalData> listPendingProposalsForRelease(UUID org, UUID release, int limit) {
+		return proposalRepository.findPendingByOrgAndRelease(org.toString(), release.toString(), Math.max(0, limit))
+			.stream().map(SafetyContextProposalData::dataFromRecord).toList();
+	}
+
 	public List<SafetyContextProposalData> listProposalsForArtifact(UUID org, UUID artifact, int limit, int offset) {
 		return proposalRepository.findByOrgAndSourceArtifact(org.toString(), artifact.toString(), page(limit),
 				Math.max(0, offset))
@@ -662,9 +692,15 @@ public class SafetyContextService {
 	 * @param inventorySbomPurls the non-blank purls of the release's inventory as the SBOM index holds
 	 *        them ({@code ReleaseComponentPurls.canonicalByComponent()} values), in sorted order; the
 	 *        device view counts its packages over them (SAFE-56 architecture 3.1)
+	 * @param inventoryOrg the org of the release's inventory ({@code ReleaseComponentPurls.org()}); null
+	 *        when it has none
+	 * @param inventoryCanonicalArtifacts the canonical artifacts the inventory resolved
+	 *        ({@code ReleaseComponentPurls.canonicalArtifacts()}), so the device view reads the release's own
+	 *        roots without resolving them again (SAFE-69 F-4)
 	 */
 	public record ReleaseLevels(List<AppliedLevel> levels, boolean readCapReached, boolean inventoryPending,
-			int notAnalysableBomCount, Set<String> inventorySbomPurls) {}
+			int notAnalysableBomCount, Set<String> inventorySbomPurls, UUID inventoryOrg,
+			Set<UUID> inventoryCanonicalArtifacts) {}
 
 	/** Rows of one scope chain against one inventory, unpaged; {@code carryComplete} as in {@link #appliedAt}. */
 	record AppliedAt(List<AppliedLevel> levels, boolean carryComplete) {}
@@ -703,7 +739,8 @@ public class SafetyContextService {
 			if (p != null && !p.isBlank()) sbomPurls.add(p);
 		}
 		return new ReleaseLevels(at.levels(), !at.carryComplete(), inventory.reconcilePending(),
-				inventory.notAnalysableBomCount(), Collections.unmodifiableSet(sbomPurls));
+				inventory.notAnalysableBomCount(), Collections.unmodifiableSet(sbomPurls), inventory.org(),
+				inventory.canonicalArtifacts());
 	}
 
 	/** {@link #levelsForRelease} for a known chain and inventory, as records (carried rows included). */
@@ -758,7 +795,8 @@ public class SafetyContextService {
 		return levels.stream().skip(Math.max(0, offset)).limit(page(limit)).toList();
 	}
 
-	static String canonicalOrSelf(String purl) {
+	/** The canonical form of a purl, else the purl itself on null or a failure: the key packages are joined by. */
+	public static String canonicalOrSelf(String purl) {
 		try {
 			String canonical = Utils.canonicalizePurl(purl);
 			return canonical != null ? canonical : purl;

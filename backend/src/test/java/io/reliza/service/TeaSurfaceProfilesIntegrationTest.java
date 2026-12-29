@@ -105,7 +105,7 @@ class TeaSurfaceProfilesIntegrationTest extends TeaSurfaceIntegrationTestBase {
 		UUID head = publish(w.release(), TeaPublishMode.PUBLISH).publication().getUuid();
 		TeaPublishedEntry def = entry(head, 1, "default");
 		String legacy = "legacy-1.0.0-tea-aggregate.cdx.json";
-		TeaFrozenEntries.freezeName(collectionRepository, head, 1, def.teaUuid(), legacy);
+		TeaFrozenEntries.freezeName(collectionRepository, frozenEntriesJdbc, head, 1, def.teaUuid(), legacy);
 
 		assertEquals(legacy, artifact(def.teaUuid(), 1).get("name").asString());
 		assertDownloads(entry(head, 1, "default"));

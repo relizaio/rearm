@@ -3,6 +3,7 @@
 */
 package io.reliza.service;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -612,6 +613,119 @@ public class RebomService {
     public record BomMeta (String name, String group, String version, String bomVersion, String bomDigest, String belongsTo, Boolean tldOnly, Boolean ignoreDev, String structure,
     		String notes, String stripBom, String serialNumber, EnrichmentStatus enrichmentStatus, String enrichmentTimestamp, String enrichmentError, String lastUpdatedDate) {}
     
+    /**
+     * The message graphql-js 16 gives, as a GRAPHQL_VALIDATION_FAILED error served by Apollo Server 5 with HTTP 400,
+     * when rebom does not serve {@code BomMeta.removedComponents}: a rebom without FDAW-369 (architecture 3.2, F-5).
+     */
+    public static final String REMOVED_COMPONENTS_NOT_SERVED = "Cannot query field \"removedComponents\" on type \"BomMeta\".";
+
+    private static final String REMOVED_COMPONENTS_QUERY = """
+            query bomRemovedComponents ($id: ID!, $org: ID!) {
+                bomMetadataById(id: $id, org: $org) {
+                    removedComponents {
+                        property
+                        components { group name version purl }
+                        truncated
+                    }
+                }
+            }""";
+
+    private static final Set<String> REMOVED_COMPONENT_PROPERTIES = Set.of(
+            SupportBomInjector.DEV_COMPONENTS_EXCLUDED_PROPERTY, SupportBomInjector.EXCLUDED_SCOPE_DROPPED_PROPERTY,
+            SupportBomInjector.OPTIONAL_SCOPE_DROPPED_PROPERTY);
+
+    /**
+     * The names rebom recorded of the components the merge row {@code bomId} left out, by count property, in rebom's
+     * order (FDAW-369 3.2). Each list goes through {@link ExclusionNames.NameList#of(java.util.Collection, boolean)}, so
+     * rearm-saas applies its own cuts, distinct, order and cap; a property other than the three rebom records is
+     * ignored. A null row or field answers an empty map. A rebom that does not serve the field (the exact
+     * field-undefined validation answer, {@link #REMOVED_COMPONENTS_NOT_SERVED}) is logged at warn and answers an
+     * empty map: names not recorded. Any other error, non-2xx status, unreadable body, transport failure or the read
+     * limit throws.
+     */
+    public Map<String, ExclusionNames.NameList> removedComponentsOf(UUID bomId, UUID org) {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        variables.put("id", bomId.toString());
+        variables.put("org", org.toString());
+        Map<String, Object> requestBody = new LinkedHashMap<>();
+        requestBody.put("query", REMOVED_COMPONENTS_QUERY);
+        requestBody.put("variables", variables);
+        // Read whatever the status, so a validation error's body is not lost to executeGraphQLQuery's onStatus.
+        ResponseEntity<byte[]> response;
+        try {
+            response = rebomWebClient.post()
+                    .bodyValue(requestBody)
+                    .exchangeToMono(r -> r.toEntity(byte[].class))
+                    .block();
+        } catch (RuntimeException e) {
+            if (isOverReadLimit(e)) throw new RebomResponseTooLargeException(e);
+            throw e;
+        }
+        if (null == response || null == response.getBody()) {
+            throw new RuntimeException("rebom answered no body to bomRemovedComponents for bom " + bomId);
+        }
+        JsonNode root;
+        try {
+            root = Utils.OM.readTree(response.getBody());
+        } catch (JacksonException e) {
+            throw new RuntimeException("rebom answered an unreadable body to bomRemovedComponents for bom " + bomId
+                    + " (status " + response.getStatusCode().value() + ")", e);
+        }
+        if (null == root || !root.isObject()) {
+            throw new RuntimeException("rebom answered an unreadable body to bomRemovedComponents for bom " + bomId
+                    + " (status " + response.getStatusCode().value() + ")");
+        }
+        JsonNode errors = root.get("errors");
+        if (null != errors && !errors.isNull() && (!errors.isArray() || !errors.isEmpty())) {
+            if (onlyRemovedComponentsNotServed(errors)) {
+                log.warn("rebom does not serve BomMeta.removedComponents (a rebom without FDAW-369); bom {} is read as names not recorded", bomId);
+                return Map.of();
+            }
+            throw new RuntimeException("rebom refused bomRemovedComponents for bom " + bomId + " (status "
+                    + response.getStatusCode().value() + ")");
+        }
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            throw new RuntimeException("Error: " + response.getStatusCode());
+        }
+        JsonNode row = root.path("data").path("bomMetadataById");
+        JsonNode lists = row.path("removedComponents");
+        if (!lists.isArray()) return Map.of();
+        Map<String, ExclusionNames.NameList> out = new LinkedHashMap<>();
+        for (JsonNode list : lists) {
+            String property = textOrNull(list.get("property"));
+            if (null == property || !REMOVED_COMPONENT_PROPERTIES.contains(property) || out.containsKey(property)) continue;
+            List<ExclusionNames.RemovedComponent> components = new ArrayList<>();
+            JsonNode entries = list.get("components");
+            if (null != entries && entries.isArray()) {
+                for (JsonNode c : entries) {
+                    components.add(new ExclusionNames.RemovedComponent(textOrNull(c.get("group")),
+                            textOrNull(c.get("name")), textOrNull(c.get("version")), textOrNull(c.get("purl"))));
+                }
+            }
+            JsonNode truncated = list.get("truncated");
+            out.put(property, ExclusionNames.NameList.of(components, null != truncated && truncated.asBoolean(false)));
+        }
+        return out;
+    }
+
+    /** True when every error is the field-undefined validation answer of an older rebom (F-5). */
+    private static boolean onlyRemovedComponentsNotServed(JsonNode errors) {
+        if (!errors.isArray() || errors.isEmpty()) return false;
+        for (JsonNode error : errors) {
+            String message = textOrNull(error.get("message"));
+            String code = textOrNull(error.path("extensions").get("code"));
+            if (null == message || !message.startsWith(REMOVED_COMPONENTS_NOT_SERVED)
+                    || !"GRAPHQL_VALIDATION_FAILED".equals(code)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String textOrNull(JsonNode node) {
+        return null != node && node.isString() ? node.asString() : null;
+    }
+
     public BomMeta getBomMetadataById(UUID bomId, UUID org) {
         String query = """
                 query bomMetadataById ($id: ID!, $org: ID!) {

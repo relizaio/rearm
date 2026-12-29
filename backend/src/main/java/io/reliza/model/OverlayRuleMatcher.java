@@ -8,7 +8,6 @@ import java.io.Serializable;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.github.packageurl.MalformedPackageURLException;
-import com.github.packageurl.PackageURL;
 import com.github.packageurl.PackageURLBuilder;
 
 /**
@@ -130,12 +129,7 @@ public record OverlayRuleMatcher(OverlayRuleMatcherForm form, String type, Strin
 	 * a second time ({@code %40acme} to {@code %2540acme}) and match nothing.
 	 */
 	public String decodedNamespace() {
-		if (null == namespace) return null;
-		try {
-			return new PackageURL("pkg:" + type + "/" + namespace + "/x").getNamespace();
-		} catch (MalformedPackageURLException e) {
-			return namespace;
-		}
+		return SupportBulkSelector.decodedNamespace(type, namespace);
 	}
 
 	/** {@code <form> <type>[/<namespace>][/<name>]}. */

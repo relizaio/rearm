@@ -10,55 +10,55 @@
         "type" : "application",
         "supplier" : {
           "name" : "Reliza Incorporated",
-          "url" : [ "https://reliza.io", "https://rearmhq.com" ],
+          "url" : [ "https://example.com", "https://example.org" ],
           "contact" : [ {
             "name" : "Reliza Incorporated",
-            "email" : "info@reliza.io"
+            "email" : "info@example.com"
           } ]
         },
         "authors" : [ {
           "name" : "Reliza Incorporated",
-          "email" : "info@reliza.io"
+          "email" : "info@example.com"
         } ],
         "group" : "io.reliza",
         "name" : "ReARM",
         "description" : "Release Governance Platform",
         "externalReferences" : [ {
           "type" : "website",
-          "url" : "https://rearmhq.com"
+          "url" : "https://example.org"
         }, {
           "type" : "vcs",
-          "url" : "ssh://git@github.com/relizaio/rearm.git"
+          "url" : "ssh://git@git.example.com/example/rearm.git"
         }, {
           "type" : "documentation",
-          "url" : "https://docs.rearmhq.com"
+          "url" : "https://docs.example.org"
         } ]
       }, {
         "type" : "application",
         "supplier" : {
           "name" : "Reliza Incorporated",
-          "url" : [ "https://reliza.io", "https://rearmhq.com" ],
+          "url" : [ "https://example.com", "https://example.org" ],
           "contact" : [ {
             "name" : "Reliza Incorporated",
-            "email" : "info@reliza.io"
+            "email" : "info@example.com"
           } ]
         },
         "authors" : [ {
           "name" : "Reliza Incorporated",
-          "email" : "info@reliza.io"
+          "email" : "info@example.com"
         } ],
         "group" : "io.reliza",
         "name" : "rearm-backend",
         "description" : "ReARM backend (this server)",
         "externalReferences" : [ {
           "type" : "website",
-          "url" : "https://rearmhq.com"
+          "url" : "https://example.org"
         }, {
           "type" : "vcs",
-          "url" : "ssh://git@github.com/relizaio/rearm.git"
+          "url" : "ssh://git@git.example.com/example/rearm.git"
         }, {
           "type" : "documentation",
-          "url" : "https://docs.rearmhq.com"
+          "url" : "https://docs.example.org"
         } ]
       } ]
     },

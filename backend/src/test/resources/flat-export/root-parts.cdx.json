@@ -1,0 +1,175 @@
+{
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.6",
+    "version": 1,
+    "metadata": {
+        "timestamp": "2026-12-18T00:00:00Z",
+        "authors": [
+            {
+                "name": "fx"
+            }
+        ],
+        "supplier": {
+            "name": "fx"
+        },
+        "component": {
+            "bom-ref": "app-root",
+            "type": "application",
+            "name": "app",
+            "version": "1.0.0",
+            "supplier": {
+                "name": "fx"
+            },
+            "components": [
+                {
+                    "bom-ref": "m1",
+                    "type": "library",
+                    "name": "m1",
+                    "version": "1.0.0",
+                    "purl": "pkg:npm/fx-m1@1.0.0"
+                },
+                {
+                    "bom-ref": "m2",
+                    "type": "library",
+                    "name": "m2",
+                    "version": "1.0.0",
+                    "purl": "pkg:npm/fx-m2@1.0.0"
+                }
+            ]
+        }
+    },
+    "components": [
+        {
+            "bom-ref": "D",
+            "type": "library",
+            "name": "fx-dev",
+            "version": "1.0.0",
+            "purl": "pkg:npm/fx-dev@1.0.0",
+            "supplier": {
+                "name": "fx"
+            },
+            "hashes": [
+                {
+                    "alg": "SHA-256",
+                    "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+            ],
+            "licenses": [
+                {
+                    "license": {
+                        "id": "MIT"
+                    }
+                }
+            ],
+            "components": [
+                {
+                    "bom-ref": "n1",
+                    "type": "library",
+                    "name": "fx-dev-n1",
+                    "version": "1.1.0",
+                    "purl": "pkg:npm/fx-dev-n1@1.1.0",
+                    "supplier": {
+                        "name": "fx"
+                    },
+                    "hashes": [
+                        {
+                            "alg": "SHA-256",
+                            "content": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                        }
+                    ],
+                    "licenses": [
+                        {
+                            "license": {
+                                "id": "MIT"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "bom-ref": "n2",
+                    "type": "library",
+                    "name": "fx-dev-n2",
+                    "version": "1.2.0",
+                    "purl": "pkg:npm/fx-dev-n2@1.2.0",
+                    "supplier": {
+                        "name": "fx"
+                    },
+                    "hashes": [
+                        {
+                            "alg": "SHA-256",
+                            "content": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                        }
+                    ],
+                    "licenses": [
+                        {
+                            "license": {
+                                "id": "MIT"
+                            }
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "bom-ref": "R",
+            "type": "library",
+            "name": "fx-run",
+            "version": "2.0.0",
+            "purl": "pkg:npm/fx-run@2.0.0",
+            "supplier": {
+                "name": "fx"
+            },
+            "hashes": [
+                {
+                    "alg": "SHA-256",
+                    "content": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                }
+            ],
+            "licenses": [
+                {
+                    "license": {
+                        "id": "MIT"
+                    }
+                }
+            ]
+        }
+    ],
+    "dependencies": [
+        {
+            "ref": "app-root",
+            "dependsOn": [
+                "m1",
+                "m2",
+                "D",
+                "R"
+            ]
+        },
+        {
+            "ref": "D",
+            "dependsOn": [
+                "n1",
+                "n2"
+            ]
+        },
+        {
+            "ref": "n1",
+            "dependsOn": []
+        },
+        {
+            "ref": "n2",
+            "dependsOn": []
+        },
+        {
+            "ref": "R",
+            "dependsOn": []
+        },
+        {
+            "ref": "m1",
+            "dependsOn": []
+        },
+        {
+            "ref": "m2",
+            "dependsOn": []
+        }
+    ]
+}

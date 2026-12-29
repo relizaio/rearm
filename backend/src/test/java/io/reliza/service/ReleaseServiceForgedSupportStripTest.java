@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -47,6 +48,7 @@ import io.reliza.service.SupportBomInjector.ComponentSupportFacts;
 
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -61,6 +63,7 @@ import io.reliza.service.RebomService.BomMediaType;
 import io.reliza.service.RebomService.BomStructureType;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The merged release SBOM is the device-level document a manufacturer attaches to a
@@ -166,7 +169,7 @@ class ReleaseServiceForgedSupportStripTest {
 			Optional<UUID> matchOrGenerateSingleBomForRelease(ReleaseData rd, RebomOptions rebomMergeOptions,
 					Boolean forced, UUID componentFilter, WhoUpdated wu,
 					List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes,
-					java.util.Set<ArtifactBelongsTo> sourceFilter, MergeContext ctx) {
+					Set<ArtifactBelongsTo> sourceFilter, MergeContext ctx) {
 				return Optional.of(BOM_ID);
 			}
 		};
@@ -349,6 +352,18 @@ class ReleaseServiceForgedSupportStripTest {
 		assertFalse(served.contains("forged-marker"), "forged marker survived: " + served);
 	}
 
+	/** The served document carries the mark of FDAW-385 once, in metadata.properties with the value true, and no count. */
+	private static void marked(String served) {
+		assertEquals("true", metaProperty(served, SupportBomInjector.DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY), served);
+		assertEquals(1, served.split(SupportBomInjector.DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY, -1).length - 1, served);
+		assertFalse(served.contains(SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY), served);
+		assertFalse(served.contains(SupportBomInjector.DEV_CLASSIFIED_INCLUDED_PROPERTY), served);
+	}
+
+	private static void notMarked(String served) {
+		assertFalse(served.contains(SupportBomInjector.DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY), served);
+	}
+
 	/** Value of a document-level property of a served export, or null. */
 	private static String metaProperty(String served, String name) {
 		for (JsonNode p : Utils.OM.readTree(served).get("metadata").get("properties")) {
@@ -402,13 +417,15 @@ class ReleaseServiceForgedSupportStripTest {
 				BomMediaType.JSON, UUID.randomUUID(), WhoUpdated.getAutoWhoUpdated(), null);
 
 		verify(overlays).findByOrgAndCanonicalPurlIn(any(), any());
+		marked(served);
+		assertTrue(served.contains("libforged"), served);
 		assertFalse(served.contains("vendor says so"), "the sweep did not run: " + served);
 		assertFalse(served.contains("forged-marker"), "the sweep did not run: " + served);
 		assertTrue(served.contains("derived-non-attested-current-state"), "the injection did not run: " + served);
 	}
 
 	// ---- FDAW-20 row 26 (FDAW-59, REQ-10): the classification drop shares the one overlay read, and a throw in any
-	// step leaves the build recording no fewer keys than the served bytes omit
+	// step serves the document as it was before the step, marked, and leaves the build recording no key (FDAW-385)
 
 	private static final String FORGED_KEY = "pkg:maven/ex/libforged@1.0.0";
 
@@ -532,7 +549,7 @@ class ReleaseServiceForgedSupportStripTest {
 		assertEquals(List.of(), consumed);
 		assertTrue(served.contains("libforged"), served);
 		assertFalse(served.contains("RuleCo"), served);
-		assertFalse(served.contains(SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY), served);
+		marked(served);
 		sweptAndInjected(served);
 	}
 
@@ -583,8 +600,9 @@ class ReleaseServiceForgedSupportStripTest {
 		assertEquals("1", metaProperty(served, SupportBomInjector.DEV_CLASSIFIED_INCLUDED_PROPERTY), served);
 	}
 
+	/** FDAW-385 3.1 item 4: a fill that fails after a real removal puts the removed node back and records no key. */
 	@Test
-	void aFailedFillAfterTheDropLeavesTheRemovedKeyRecorded() throws Exception {
+	void aFailedFillAfterTheDropPutsTheNodeBackAndRecordsNoKey() throws Exception {
 		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
 		SupportInjectionService spy = spiedInjector(svc, devRuleRow());
 		doThrow(new RuntimeException("fill down")).when(spy).fillOverlays(any(), any(), any(), any(), any());
@@ -593,14 +611,15 @@ class ReleaseServiceForgedSupportStripTest {
 		String served = svc.applyExportMetadata(Utils.OM.readTree(FORGED_MERGED_BOM), UUID.randomUUID(),
 				UUID.randomUUID(), ExportMetadataOptions.callerSilent(), null, consumed::add).toString();
 
-		assertEquals(List.of(List.of(FORGED_KEY)), consumed);
-		assertFalse(served.contains("libforged"), served);
-		assertTrue(served.contains(SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY), served);
+		assertEquals(List.of(List.of(FORGED_KEY), List.of()), consumed);
+		assertTrue(served.contains("libforged"), served);
+		assertFalse(served.contains("RuleCo"), served);
+		marked(served);
 		sweptAndInjected(served);
 	}
 
 	@Test
-	void aFailedRemovalLeavesThePlannedKeyRecordedAndServesTheNode() throws Exception {
+	void aFailedRemovalServesTheNodeAndRecordsNoKey() throws Exception {
 		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
 		SupportInjectionService spy = spiedInjector(svc, devRuleRow());
 		doThrow(new RuntimeException("removal down")).when(spy).excludeClassified(any(), any());
@@ -609,9 +628,178 @@ class ReleaseServiceForgedSupportStripTest {
 		String served = svc.applyExportMetadata(Utils.OM.readTree(FORGED_MERGED_BOM), UUID.randomUUID(),
 				UUID.randomUUID(), ExportMetadataOptions.callerSilent(), null, consumed::add).toString();
 
-		assertEquals(List.of(List.of(FORGED_KEY)), consumed);
+		assertEquals(List.of(List.of(FORGED_KEY), List.of()), consumed);
 		assertTrue(served.contains("libforged"), served);
+		assertFalse(served.contains("RuleCo"), served);
+		marked(served);
 		sweptAndInjected(served);
+	}
+
+	/**
+	 * FDAW-385 with FDAW-369: when the removal or the fill fails, the names consumer gets the planned names first and
+	 * an empty list last, as the keys consumer does, since nothing is then left out.
+	 */
+	@Test
+	void aFailedRemovalOrFillHandsTheNamesConsumerAnEmptyListLast() throws Exception {
+		for (String step : List.of("removal", "fill")) {
+			ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+			SupportInjectionService spy = spiedInjector(svc, devRuleRow());
+			if ("removal".equals(step)) doThrow(new RuntimeException("removal down")).when(spy).excludeClassified(any(), any());
+			else doThrow(new RuntimeException("fill down")).when(spy).fillOverlays(any(), any(), any(), any(), any());
+			List<ExclusionNames.NameList> names = new ArrayList<>();
+
+			String served = svc.applyExportMetadata(Utils.OM.readTree(FORGED_MERGED_BOM), UUID.randomUUID(),
+					UUID.randomUUID(), ExportMetadataOptions.callerSilent(), null, l -> {}, names::add).toString();
+
+			assertEquals(2, names.size(), step + ": " + names);
+			assertEquals(1, names.get(0).components().size(), step + ": " + names);
+			assertEquals(List.of(), names.get(1).components(), step + ": " + names);
+			assertFalse(names.get(1).truncated(), step);
+			assertTrue(served.contains("libforged"), step + ": " + served);
+			marked(served);
+		}
+	}
+
+	// ---- FDAW-385 (ARCHITECTURE round 5, 3.1): the mark of a document whose overlay step failed
+
+	private static final String UNAVAILABLE = SupportBomInjector.DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY;
+
+	private static SbomComponentOverlayRepository failingRead() {
+		SbomComponentOverlayRepository overlays = mock(SbomComponentOverlayRepository.class);
+		when(overlays.findByOrgAndCanonicalPurlIn(any(), any())).thenThrow(new RuntimeException("overlay read down"));
+		return overlays;
+	}
+
+	/** {@code doc} through the seam of {@code svc}, with {@code options} and no profile; every list the seam hands over. */
+	private static String seam(ReleaseService svc, JsonNode doc, ExportMetadataOptions options,
+			List<List<String>> consumed) throws Exception {
+		return svc.applyExportMetadata(doc, UUID.randomUUID(), UUID.randomUUID(), options, null, consumed::add).toString();
+	}
+
+	/** U4: a throw halfway through the removal, or halfway through the fill, serves no half-finished document. */
+	@Test
+	void aStepThatFailsHalfwayServesTheComponentsAsBeforeIt() throws Exception {
+		SbomComponentOverlay supplier = overlayRow(PLAIN_KEY, OverlayProvenance.MANUAL, new SbomComponentOverlayData(
+				"SetCo", null, null, null, null, null, null, null, null, null, null, null));
+		SbomComponentOverlay dev = overlayRow(FORGED_KEY, OverlayProvenance.RULE, new SbomComponentOverlayData("RuleCo",
+				null, null, null, null, null, null, null, null, null, null, ComponentClassification.DEV));
+		// what the seam serves when there is no overlay row at all: the components as the merge has them
+		ReleaseService clean = serviceServingWithInjection(PLAIN_UPSTREAM_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		spiedInjector(clean, overlayRows());
+		JsonNode before = Utils.OM.readTree(seam(clean, Utils.OM.readTree(PLAIN_UPSTREAM_BOM),
+				ExportMetadataOptions.callerSilent(), new ArrayList<>())).get("components");
+		assertEquals(2, before.size());
+
+		for (boolean inTheRemoval : new boolean[] { true, false }) {
+			ReleaseService svc = serviceServingWithInjection(PLAIN_UPSTREAM_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+			SupportInjectionService spy = spiedInjector(svc, overlayRows(supplier, dev));
+			org.mockito.stubbing.Answer<Object> halfway = inv -> {
+				inv.callRealMethod();
+				throw new RuntimeException("halfway");
+			};
+			if (inTheRemoval) doAnswer(halfway).when(spy).excludeClassified(any(), any());
+			else doAnswer(halfway).when(spy).fillOverlays(any(), any(), any(), any(), any());
+			List<List<String>> consumed = new ArrayList<>();
+
+			String served = seam(svc, Utils.OM.readTree(PLAIN_UPSTREAM_BOM), ExportMetadataOptions.callerSilent(), consumed);
+
+			assertEquals(before, Utils.OM.readTree(served).get("components"), "in the removal: " + inTheRemoval);
+			assertFalse(served.contains("SetCo"), served);
+			assertEquals(List.of(), consumed.get(consumed.size() - 1));
+			marked(served);
+		}
+	}
+
+	/** U5, U6: a step that worked, and an export that asked to include the DEV components, carry no mark. */
+	@Test
+	void noMarkOnSuccessNorInTheIncludeMode() throws Exception {
+		ReleaseService works = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		spiedInjector(works, devRuleRow());
+		String left = seam(works, Utils.OM.readTree(FORGED_MERGED_BOM), ExportMetadataOptions.callerSilent(), new ArrayList<>());
+		assertFalse(left.contains("libforged"), left);
+		notMarked(left);
+
+		ReleaseService fails = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		spiedInjector(fails, failingRead());
+		String included = seam(fails, Utils.OM.readTree(FORGED_MERGED_BOM),
+				ExportMetadataOptions.fromCallerInput(null, null, true), new ArrayList<>());
+		assertTrue(included.contains("libforged"), included);
+		notMarked(included);
+	}
+
+	/** {@code bom} with a copy of the mark in the document's metadata, on its first component and on a nested one. */
+	private static JsonNode withForgedMarks(String bom) {
+		ObjectNode doc = (ObjectNode) Utils.OM.readTree(bom);
+		mark((ObjectNode) doc.get("metadata"));
+		ObjectNode first = (ObjectNode) doc.get("components").get(0);
+		mark(first);
+		mark(first.putArray("components").addObject().put("type", "library").put("name", "nested"));
+		return doc;
+	}
+
+	private static void mark(ObjectNode holder) {
+		ArrayNode properties = holder.get("properties") instanceof ArrayNode a ? a : holder.putArray("properties");
+		properties.addObject().put("name", UNAVAILABLE).put("value", "true");
+	}
+
+	/** U7 (threat model T3): an uploaded mark cannot block Finalize or a TEA publication; the seam alone writes it. */
+	@Test
+	void anUploadedMarkIsNeverServed() throws Exception {
+		String keyless = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"metadata\":{},"
+				+ "\"components\":[{\"type\":\"library\",\"name\":\"no-key\"}]}";
+		ExportMetadataOptions include = ExportMetadataOptions.fromCallerInput(null, null, true);
+		record Case(String what, String bom, SbomComponentOverlayRepository overlays, ExportMetadataOptions options) {}
+		for (Case c : List.of(
+				new Case("the step works", PLAIN_UPSTREAM_BOM, devRuleRow(), ExportMetadataOptions.callerSilent()),
+				new Case("include", PLAIN_UPSTREAM_BOM, devRuleRow(), include),
+				new Case("include, the read fails", PLAIN_UPSTREAM_BOM, failingRead(), include),
+				new Case("no overlay row", PLAIN_UPSTREAM_BOM, overlayRows(), ExportMetadataOptions.callerSilent()),
+				new Case("no component key", keyless, devRuleRow(), ExportMetadataOptions.callerSilent()))) {
+			ReleaseService svc = serviceServingWithInjection(c.bom(), SupportInjectionSetting.ENABLED, FORGED_KEY);
+			spiedInjector(svc, c.overlays());
+			String served = seam(svc, withForgedMarks(c.bom()), c.options(), new ArrayList<>());
+			assertFalse(served.contains(UNAVAILABLE), c.what() + ": " + served);
+			assertTrue(served.contains("nested"), c.what() + ": " + served);
+		}
+		ReleaseService fails = serviceServingWithInjection(PLAIN_UPSTREAM_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		spiedInjector(fails, failingRead());
+		marked(seam(fails, withForgedMarks(PLAIN_UPSTREAM_BOM), ExportMetadataOptions.callerSilent(), new ArrayList<>()));
+	}
+
+	/** U8 (threat model T4): the mark is a document record, so an export without internal metadata keeps it. */
+	@Test
+	void anExportWithoutInternalMetadataKeepsTheMark() throws Exception {
+		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		spiedInjector(svc, failingRead());
+		JsonNode doc = Utils.OM.readTree(FORGED_MERGED_BOM);
+		((ArrayNode) doc.get("components").get(0).get("properties")).addObject()
+				.put("name", "reliza:containerSafeVersion").put("value", "1.0.0");
+
+		String served = seam(svc, doc, ExportMetadataOptions.fromCallerInput(null, false, null), new ArrayList<>());
+
+		assertFalse(served.contains("reliza:containerSafeVersion"), "the internal strip did not run: " + served);
+		marked(served);
+	}
+
+	/** U9: a publication's document is made and marked, never refused here, also when its request asks to include DEV. */
+	@Test
+	void aPublicationDocumentIsMarkedAndDoesNotThrow() throws Exception {
+		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		spiedInjector(svc, failingRead());
+		ReleaseData rd = mock(ReleaseData.class);
+		when(rd.getOrg()).thenReturn(UUID.randomUUID());
+		when(rd.getUuid()).thenReturn(UUID.randomUUID());
+		List<List<String>> consumed = new ArrayList<>();
+
+		JsonNode document = svc.generateMergedBomForPublication(rd, new ReleaseService.PublicationMergeRequest(
+				java.util.Set.of(), false, false, BomStructureType.FLAT, null,
+				ExportMetadataOptions.fromCallerInput(null, null, true), null), WhoUpdated.getAutoWhoUpdated(),
+				consumed::add);
+
+		assertTrue(OverlayClassificationExclusion.isUnavailable(document));
+		marked(document.toString());
+		assertTrue(document.toString().contains("libforged"), document.toString());
+		assertEquals(List.of(), consumed);
 	}
 
 	// ---- FDAW-280 S4 and S3 (read once): a publication always leaves DEV out; the include mode keeps the one read
@@ -628,7 +816,7 @@ class ReleaseServiceForgedSupportStripTest {
 		List<List<String>> consumed = new ArrayList<>();
 
 		String served = svc.generateMergedBomForPublication(rd, new ReleaseService.PublicationMergeRequest(
-				java.util.Set.of(), false, false, BomStructureType.FLAT, null,
+				Set.of(), false, false, BomStructureType.FLAT, null,
 				ExportMetadataOptions.fromCallerInput(null, null, true), null), WhoUpdated.getAutoWhoUpdated(),
 				consumed::add).toString();
 
