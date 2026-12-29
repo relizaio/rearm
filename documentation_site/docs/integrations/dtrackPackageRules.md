@@ -50,7 +50,7 @@ Global administrators [assign organizations to instances](/integrations/dtrack#a
 | comes from a shared instance | It starts with a copy of the rules of the instance it left. | The rules of the new instance apply. |
 
 - **Removed from an instance.** The rules of its own instance, or a copy of the rules of the shared instance, are kept for the organization. They apply again when it is given an instance of its own. They are not shown anywhere until then.
-- **What stays behind.** An exclusive instance that its organization left has no rules. A shared instance keeps its rules, also those that administrators of this organization wrote. They can no longer read or delete them there. Delete rules that hold names of internal packages before the organization leaves.
+- **What stays behind.** An exclusive instance that its organization left has no rules. A shared instance keeps its rules, also those that administrators of this organization wrote. They can no longer read or delete them there. If such rules hold names of internal packages, ask a global administrator to delete them on the shared instance after the organization has left. A rule that is deleted before is missing in the copy the organization gets.
 - **Sharing.** The rules stay when an instance is set to shared, and when it is set to exclusive with one organization on it. If it is set to exclusive without an organization, its rules are removed.
 
 ::: warning Removed rules cannot be brought back
