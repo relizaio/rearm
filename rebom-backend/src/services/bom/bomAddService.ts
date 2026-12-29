@@ -239,7 +239,7 @@ export interface IngestedDocument {
 
 /**
  * The processed CycloneDX document of an upload, as addCycloneDxBom stores it (FDAW-472 3.2.2): one
- * function, so the credential sweep computes a digest with the very code ingest runs. In order: a
+ * function, so every reader that needs the processed document computes it with the very code ingest runs. In order: a
  * deep clone of the upload; the credential strip (stripCredentialsForIngest); for a processable spec
  * the downgrade, processBomObj and the stamp removal, for any other spec the stamp removal alone;
  * the serialNumber check and validation; augmentation; the processed serialNumber; the digest.
@@ -392,8 +392,8 @@ async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePol
   // FDAW-510 3.3: a merge input, never stored, by any origin (the merge row's meta must not hold contexts).
   delete rebomOptions.inputContexts;
 
-  // Step 2: Strip, process, validate, augment and digest (FDAW-472 3.2.2: one function, the one the
-  // sweep computes its digest with). Fills serialNumber, bomVersion and processedSerialNumber.
+  // Step 2: Strip, process, validate, augment and digest (FDAW-472 3.2.2: one function, ingestDocumentOf).
+  // Fills serialNumber, bomVersion and processedSerialNumber.
   const ingested = await ingestDocumentOf(rawBom, rebomOptions, origin);
   const finalBom = ingested.document;
 
