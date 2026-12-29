@@ -493,7 +493,7 @@ import ReleaseReferencesPanel from './ReleaseReferencesPanel.vue'
 import { isDocumentRelease } from '@/utils/releaseReferences'
 import AutoIntegratePreviewPanel from './AutoIntegratePreviewPanel.vue'
 import PropertyPatternDrawer from './PropertyPatternDrawer.vue'
-import { AUTO_INTEGRATE_PROMPT, autoIntegratePromptNeeded, firstPatternError, isPropertyPattern, matchedByText, newPropertyPatternDraft, summaryText } from '@/utils/propertyPatterns'
+import { PatternChangeKind, autoIntegratePromptNeeded, autoIntegratePromptText, firstPatternError, isPropertyPattern, matchedByText, newPropertyPatternDraft, patternChangeKind, summaryText } from '@/utils/propertyPatterns'
 import { REPOSITORY_PROPERTY_KEYS_QUERY } from '@/utils/propertyPatternQueries'
 import commonFunctions from '../utils/commonFunctions'
 import { componentPageWritable } from '@/utils/componentWrite'
@@ -1000,19 +1000,20 @@ async function saveModifiedBranch () {
         if (wasChangedToBase && branchData.value.component) {
             await store.dispatch('fetchBranches', { componentId: branchData.value.component, forceRefresh: true })
         }
-        if (autoIntegratePromptNeeded(patternsBefore, storeResp.dependencyPatterns || [], storeResp.autoIntegrate)) {
-            await promptAutoIntegrate()
+        const patternsAfter = storeResp.dependencyPatterns || []
+        if (autoIntegratePromptNeeded(patternsBefore, patternsAfter, storeResp.autoIntegrate)) {
+            await promptAutoIntegrate(patternChangeKind(patternsBefore, patternsAfter))
         }
     } catch (err) {
         notify('error', 'Error Saving Branch', commonFunctions.extractGraphQLErrorMessage(err))
     }
 }
 
-// A newly matching component joins only at the next auto-integrate; the run stays an explicit click.
-async function promptAutoIntegrate () {
+// A pattern change takes effect at the next auto-integrate; the run stays an explicit click.
+async function promptAutoIntegrate (kind: PatternChangeKind) {
     const answer = await Swal.fire({
         titleText: 'Trigger auto-integrate?',
-        text: AUTO_INTEGRATE_PROMPT,
+        text: autoIntegratePromptText(kind),
         icon: 'question',
         showCancelButton: true,
         confirmButtonText: 'Trigger now',

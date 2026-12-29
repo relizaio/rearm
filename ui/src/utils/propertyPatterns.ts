@@ -63,8 +63,14 @@ export const SPACE_NOTE = 'Has a leading or trailing space; it matches only a pr
 export const NOT_READABLE = 'You cannot read this repository\'s properties.'
 export const NO_PROPERTIES = 'No properties.'
 export const KEYS_TRUNCATED = 'The key list is incomplete: the organization has more than 2000 key and source pairs.'
-export const AUTO_INTEGRATE_PROMPT = 'Dependency patterns changed. Components that now match join at the next ' +
-    'auto-integrate of this feature set. Trigger auto-integrate now?'
+export const AUTO_INTEGRATE_PROMPT = 'Dependency patterns changed. At the next auto-integrate of this feature set, ' +
+    'components that now match join and components that no longer match leave. Trigger auto-integrate now?'
+export const AUTO_INTEGRATE_PROMPT_REMOVED = 'Dependency patterns were removed, so no new component matches. At the ' +
+    'next auto-integrate of this feature set, components that only the removed patterns placed leave, and the others ' +
+    'follow the remaining patterns. Trigger auto-integrate now?'
+export const AUTO_INTEGRATE_PROMPT_STATUS = 'Only the requirement type of dependency patterns changed: the same ' +
+    'components match. The next auto-integrate of this feature set uses the new requirement types; components set to ' +
+    'Ignored are left out. Trigger auto-integrate now?'
 
 export const MAX_CONDITIONS = 8
 export const MAX_VALUES = 200
@@ -276,6 +282,51 @@ export function patternsChanged (before: PatternLike[], after: PatternLike[]): b
 
 export function autoIntegratePromptNeeded (before: PatternLike[], after: PatternLike[], savedAutoIntegrate: string | null | undefined): boolean {
     return patternsChanged(before, after) && savedAutoIntegrate === 'ENABLED'
+}
+
+/** What a save did to the pattern list, as far as the auto-integrate prompt text needs it. */
+export enum PatternChangeKind {
+    NONE = 'NONE',
+    CHANGED = 'CHANGED',
+    REMOVED_ONLY = 'REMOVED_ONLY',
+    STATUS_ONLY = 'STATUS_ONLY'
+}
+
+function norm (p: PatternLike): string {
+    return JSON.stringify(toPatternInput({ ...p, fallbackToBase: p.fallbackToBase ?? 'ENABLED' }))
+}
+
+function normNoStatus (p: PatternLike): string {
+    return norm({ ...p, defaultStatus: null })
+}
+
+/** True when every entry of sub appears in list, in the same order. */
+function isSubsequence (sub: string[], list: string[]): boolean {
+    let i = 0
+    for (const item of list) {
+        if (i < sub.length && sub[i] === item) i++
+    }
+    return i === sub.length
+}
+
+/**
+ * Classifies a save on pattern uuids and content, in list order: a strict in-order subsequence is a removal, the
+ * same patterns differing only in requirement type is a status change, anything else (added, edited, reordered,
+ * mixed) is CHANGED.
+ */
+export function patternChangeKind (before: PatternLike[] | null | undefined, after: PatternLike[] | null | undefined): PatternChangeKind {
+    const b = before || []
+    const a = after || []
+    if (!patternsChanged(b, a)) return PatternChangeKind.NONE
+    if (a.length < b.length && isSubsequence(a.map(norm), b.map(norm))) return PatternChangeKind.REMOVED_ONLY
+    if (a.length === b.length && b.every((p, i) => normNoStatus(p) === normNoStatus(a[i]))) return PatternChangeKind.STATUS_ONLY
+    return PatternChangeKind.CHANGED
+}
+
+export function autoIntegratePromptText (kind: PatternChangeKind): string {
+    if (kind === PatternChangeKind.REMOVED_ONLY) return AUTO_INTEGRATE_PROMPT_REMOVED
+    if (kind === PatternChangeKind.STATUS_ONLY) return AUTO_INTEGRATE_PROMPT_STATUS
+    return AUTO_INTEGRATE_PROMPT
 }
 
 /** The matched-by facts of an effective dependency or preview row, as text. */

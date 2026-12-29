@@ -265,6 +265,64 @@ describe('T-712 patternsChanged and autoIntegratePromptNeeded', () => {
     })
 })
 
+describe('T-2806 patternChangeKind', () => {
+    const withN1 = (change: (p: any) => void): any => { const p = clone(N1); change(p); return p }
+    const K = pp.PatternChangeKind
+    const bare = withP1(p => { delete p.__typename; p.propertyConditions.forEach((c: any) => delete c.__typename) })
+    const cases: [string, any, any, string][] = [
+        ['unchanged', [P1, N1], [P1, N1], K.NONE],
+        ['N1 removed', [P1, N1], [P1], K.REMOVED_ONLY],
+        ['P1 removed', [P1, N1], [N1], K.REMOVED_ONLY],
+        ['the last pattern removed', [N1], [], K.REMOVED_ONLY],
+        ['the last pattern removed, null after', [N1], null, K.REMOVED_ONLY],
+        ['P1 status to REQUIRED', [P1, N1], [withP1(p => { p.defaultStatus = 'REQUIRED' }), N1], K.STATUS_ONLY],
+        ['N1 status to IGNORED', [P1, N1], [P1, withN1(p => { p.defaultStatus = 'IGNORED' })], K.STATUS_ONLY],
+        ['N1 added', [P1], [P1, N1], K.CHANGED],
+        ['reordered', [P1, N1], [N1, P1], K.CHANGED],
+        ['P1 target branch edited', [P1, N1], [withP1(p => { p.targetBranchName = 'develop' }), N1], K.CHANGED],
+        ['removal and status', [P1, N1], [withP1(p => { p.defaultStatus = 'REQUIRED' })], K.CHANGED],
+        ['a new uuid', [N1], [withN1(p => { p.uuid = 'u9' })], K.CHANGED],
+        ['fallback null reads as ENABLED', [{ ...N1, fallbackToBase: null }], [{ ...N1, fallbackToBase: 'ENABLED' }], K.NONE],
+        ['__typename ignored', [P1], [bare], K.NONE]
+    ]
+    for (const [name, before, after, kind] of cases) {
+        it(`${name}: ${kind}, and NONE exactly when patternsChanged is false`, () => {
+            const got = pp.patternChangeKind(before, after)
+            expect(got).toBe(kind)
+            expect(got === K.NONE).toBe(!patternsChanged(before, after || []))
+        })
+    }
+})
+
+describe('T-2807 auto-integrate prompt texts', () => {
+    const K = pp.PatternChangeKind
+    it('the three texts are the fixed literals', () => {
+        expect(pp.AUTO_INTEGRATE_PROMPT).toBe('Dependency patterns changed. At the next auto-integrate of this feature set, ' +
+            'components that now match join and components that no longer match leave. Trigger auto-integrate now?')
+        expect(pp.AUTO_INTEGRATE_PROMPT_REMOVED).toBe('Dependency patterns were removed, so no new component matches. At the ' +
+            'next auto-integrate of this feature set, components that only the removed patterns placed leave, and the others ' +
+            'follow the remaining patterns. Trigger auto-integrate now?')
+        expect(pp.AUTO_INTEGRATE_PROMPT_STATUS).toBe('Only the requirement type of dependency patterns changed: the same ' +
+            'components match. The next auto-integrate of this feature set uses the new requirement types; components set to ' +
+            'Ignored are left out. Trigger auto-integrate now?')
+    })
+    it('autoIntegratePromptText picks the text by kind', () => {
+        expect(pp.autoIntegratePromptText(K.REMOVED_ONLY)).toBe(pp.AUTO_INTEGRATE_PROMPT_REMOVED)
+        expect(pp.autoIntegratePromptText(K.STATUS_ONLY)).toBe(pp.AUTO_INTEGRATE_PROMPT_STATUS)
+        expect(pp.autoIntegratePromptText(K.CHANGED)).toBe(pp.AUTO_INTEGRATE_PROMPT)
+        expect(pp.autoIntegratePromptText(K.NONE)).toBe(pp.AUTO_INTEGRATE_PROMPT)
+    })
+    it('only the general text says components join; none claims nobody joins or leaves', () => {
+        for (const text of [pp.AUTO_INTEGRATE_PROMPT_REMOVED, pp.AUTO_INTEGRATE_PROMPT_STATUS]) {
+            for (const phrase of ['now match', 'no component joins', 'joins or leaves']) expect(text).not.toContain(phrase)
+        }
+        expect(pp.AUTO_INTEGRATE_PROMPT_STATUS).toContain('Ignored are left out')
+        for (const text of [pp.AUTO_INTEGRATE_PROMPT, pp.AUTO_INTEGRATE_PROMPT_REMOVED, pp.AUTO_INTEGRATE_PROMPT_STATUS]) {
+            expect(text.endsWith('Trigger auto-integrate now?')).toBe(true)
+        }
+    })
+})
+
 describe('T-713 matchedByText', () => {
     it('renders the matched-by facts, or says the values are not shown', () => {
         expect(matchedByText({

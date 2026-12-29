@@ -15,6 +15,7 @@
             <n-collapse class="whyNot" :expanded-names="whyNotExpanded" @update:expanded-names="onWhyNotExpanded">
                 <n-collapse-item :title="WHY_NOT_TITLE" :name="WHY_NOT_NAME">
                     <p data-testid="why-not-rule">{{ WHY_NOT_RULE }}</p>
+                    <p data-testid="why-not-auto-integrate-rule">{{ WHY_NOT_AUTO_INTEGRATE_RULE }}</p>
                     <p v-if="isBranch" data-testid="why-not-branch-rule">{{ WHY_NOT_BRANCH_RULE }}</p>
                     <p v-if="rows.length === 0" data-testid="no-match">{{ noMatchText(props.mode) }}</p>
                     <div data-testid="why-not-properties">
@@ -49,7 +50,7 @@ import {
     INCLUDED_BY_MANUAL, INCLUDED_BY_NAME_PATTERN, INCLUDED_BY_PATTERN, INCLUDED_BY_PROPERTY_PATTERN, INCLUDED_BY_TITLE,
     IncludedByKind, MATCHED_HIDDEN_TEXT, MatchedByKind, NONE_PLACEHOLDER, NO_FEATURE_SETS, NO_PROPERTIES, NO_VCS,
     PARTICIPATION_LOAD_ERROR, PROPERTIES_HIDDEN, PROPERTIES_LOAD_ERROR, ParticipationMode, ParticipationRow,
-    PropertiesResult, WHY_NOT_BRANCH_RULE, WHY_NOT_NAME, WHY_NOT_RULE, WHY_NOT_TITLE, WhyNotProperties,
+    PropertiesResult, WHY_NOT_AUTO_INTEGRATE_RULE, WHY_NOT_BRANCH_RULE, WHY_NOT_NAME, WHY_NOT_RULE, WHY_NOT_TITLE, WhyNotProperties,
     WhyNotPropertiesKind, matchedByText, noMatchText, participationRows, whyNotProperties
 } from '../utils/featureSetParticipation'
 
@@ -94,13 +95,17 @@ function statusTagType (status: string): 'success' | 'info' | 'warning' | 'defau
 }
 
 const PRE_WRAP = 'white-space: pre-wrap'
+// Cells are rendered by the data table, so scoped classes do not reach them: use inline styles.
+const INCLUDED_BY_STYLE = { display: 'inline-flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }
+const MATCHED_ENTRY_STYLE = { display: 'inline-flex', gap: '4px', alignItems: 'center' }
+const MUTED_STYLE = { color: '#777' }
 
 function includedByCell (row: ParticipationRow): VNodeChild {
     const by = row.includedBy
     if (by.kind === IncludedByKind.MANUAL) return INCLUDED_BY_MANUAL
     if (by.kind === IncludedByKind.PATTERN) return INCLUDED_BY_PATTERN
     if (by.kind === IncludedByKind.NAME_PATTERN) {
-        return h('span', { class: 'includedBy' }, [
+        return h('span', { style: INCLUDED_BY_STYLE, 'data-testid': 'included-by' }, [
             h('span', null, INCLUDED_BY_NAME_PATTERN),
             h('code', { style: PRE_WRAP, 'data-testid': 'name-pattern' }, by.text)
         ])
@@ -108,18 +113,20 @@ function includedByCell (row: ParticipationRow): VNodeChild {
     const matched = by.matched
     let detail: VNodeChild
     if (matched.kind === MatchedByKind.SHOWN) {
-        detail = matched.entries.map(entry => h('span', { class: 'matchedBy' }, [
+        detail = matched.entries.map(entry => h('span', { style: MATCHED_ENTRY_STYLE, 'data-testid': 'matched-by' }, [
             h(NTag, { size: 'small' }, {
                 default: () => h('span', { style: PRE_WRAP, 'data-testid': 'matched-by-entry' }, matchedByText(entry))
             }),
             h(NTag, { size: 'small', title: entry.source }, { default: () => sourceLabel(entry.source) })
         ]))
     } else if (matched.kind === MatchedByKind.HIDDEN) {
-        detail = h('span', { class: 'muted' }, MATCHED_HIDDEN_TEXT)
+        detail = h('span', { style: MUTED_STYLE }, MATCHED_HIDDEN_TEXT)
     } else {
         detail = NONE_PLACEHOLDER
     }
-    return h('span', { class: 'includedBy' }, [h('span', null, INCLUDED_BY_PROPERTY_PATTERN), detail])
+    return h('span', { style: INCLUDED_BY_STYLE, 'data-testid': 'included-by' }, [
+        h('span', null, INCLUDED_BY_PROPERTY_PATTERN), detail
+    ])
 }
 
 const columns = computed<DataTableColumns<ParticipationRow>>(() => [
@@ -213,6 +220,4 @@ watch(() => [props.mode, props.componentUuid, props.branchUuid], load)
 }
 .muted { color: #777; }
 .whyNot { margin-top: 1rem; }
-.includedBy { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.matchedBy { display: inline-flex; gap: 2px; }
 </style>

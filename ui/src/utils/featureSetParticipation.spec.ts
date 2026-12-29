@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
     IncludedByKind, MatchedByKind, NO_MATCH_BRANCH, NO_MATCH_COMPONENT, ParticipationMode, UNKNOWN_STATUS,
-    WhyNotPropertiesKind, includedByOf, noMatchText, participationRows, whyNotProperties
+    WHY_NOT_AUTO_INTEGRATE_RULE, WhyNotPropertiesKind, includedByOf, noMatchText, participationRows, whyNotProperties
 } from './featureSetParticipation'
 import {
     F_BRANCH_DEVELOP_READER, F_COMPONENT, FS, M, PR_EMPTY_NOVCS, PR_EMPTY_VCS, PR_LIST, PR_NULL, featureSet, item
@@ -83,6 +83,20 @@ describe('whyNotProperties (T-1404)', () => {
     })
 
     it('the no-match text of each mode', () => {
+        expect(noMatchText(ParticipationMode.COMPONENT)).toBe(NO_MATCH_COMPONENT)
+        expect(noMatchText(ParticipationMode.BRANCH)).toBe(NO_MATCH_BRANCH)
+    })
+})
+
+describe('the auto-integrate rule texts (T-2801)', () => {
+    it('T-2801 the why-not sentence and both no-match texts name the auto-integrate condition', () => {
+        expect(WHY_NOT_AUTO_INTEGRATE_RULE).toBe('This list counts dependency patterns only in feature sets whose ' +
+            'auto-integrate is enabled. A feature set with auto-integrate disabled is listed here only through a manual ' +
+            'entry, even when one of its patterns matches.')
+        expect(NO_MATCH_COMPONENT).toBe('No pattern of a feature set with auto-integrate enabled matches this component, ' +
+            'and no feature set has a manual entry for it.')
+        expect(NO_MATCH_BRANCH).toBe('No feature set includes this branch: no manual entry names it and no pattern of a ' +
+            'feature set with auto-integrate enabled places the component at this branch.')
         expect(noMatchText(ParticipationMode.COMPONENT)).toBe(NO_MATCH_COMPONENT)
         expect(noMatchText(ParticipationMode.BRANCH)).toBe(NO_MATCH_BRANCH)
     })
