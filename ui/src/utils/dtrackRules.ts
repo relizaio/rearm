@@ -1,4 +1,5 @@
 import gql from 'graphql-tag'
+import type { DependencyTrackInstance, InternalDtrackSharing } from './internalDtrack'
 import { formatTime, syncErrorText, type DtrackPolicySyncError } from './licensePolicy'
 
 // The package rules of an internal Dependency-Track: expressions in Dependency-Track's own language that are true for the
@@ -37,6 +38,10 @@ export interface DtrackComponentRuleSet {
     revision: number | null
     rules: DtrackComponentRule[]
     unreadable: boolean
+    /** null when nothing is stored */
+    lastUpdated: string | null
+    /** Stands for the organization's assignment at the time of the read, and goes back with its save; absent in a read by name. */
+    assignment?: string | null
     maxRules: number
     lastError: DtrackPolicySyncError | null
     appliedAt: string | null
@@ -77,7 +82,7 @@ export interface DtrackComponentRuleSaveResult {
 }
 
 const RULE_SET_FIELDS = `
-    revision unreadable maxRules lastError appliedAt groups groupsNotJudged groupsFailing groupsAtRest dataLoading waitingSince
+    revision unreadable lastUpdated maxRules lastError appliedAt groups groupsNotJudged groupsFailing groupsAtRest dataLoading waitingSince
     usedWork maxWork usedWorkPerVulnerability maxWorkPerVulnerability
     rules { id name description expression violationType status syncState refusal followsCpe work workPerVulnerability workPart }
 `
@@ -95,6 +100,32 @@ export const SAVE_INTERNAL_DTRACK_COMPONENT_RULES = gql`
         }
     }`
 
+/**
+ * The rules of the instance an organization is assigned to, with how that instance is used. The license policy is asked for
+ * the name of the instance its assignment stands for: the rules do not say it.
+ */
+export const DEPENDENCY_TRACK_COMPONENT_RULES_QUERY = gql`
+    query dependencyTrackComponentRules($org: ID!) {
+        dependencyTrackComponentRules(org: $org) { ${RULE_SET_FIELDS} assignment }
+        dependencyTrackInstance(org: $org) { assignment mode instanceName sharing state health }
+        dependencyTrackLicensePolicyForAdmin(org: $org) { instanceName assignment }
+    }`
+
+export interface OrgComponentRulesAnswer {
+    /** null for an organization that is assigned to no instance */
+    dependencyTrackComponentRules: DtrackComponentRuleSet | null
+    dependencyTrackInstance: DependencyTrackInstance
+    dependencyTrackLicensePolicyForAdmin: { instanceName: string, assignment: string | null } | null
+}
+
+export const SAVE_DEPENDENCY_TRACK_COMPONENT_RULES = gql`
+    mutation saveDependencyTrackComponentRules($org: ID!, $assignment: String!, $rules: DtrackComponentRuleSetInput!) {
+        saveDependencyTrackComponentRules(org: $org, assignment: $assignment, rules: $rules) {
+            ruleSet { ${RULE_SET_FIELDS} assignment }
+            errors { ruleIndex field line column message }
+        }
+    }`
+
 export const VIOLATION_TYPE_TEXT: Record<DtrackRuleViolationType, string> = {
     OPERATIONAL: 'Operational', SECURITY: 'Security', LICENSE: 'License'
 }
@@ -107,6 +138,29 @@ export const FURTHER_CPE_HINT = 'This rule reads the package and its vulnerabili
 export const REFUSED_NOT_COUNTED = 'Rules that are refused are not counted here. While an active rule is refused for the work of '
     + 'the set, no rule can be added, switched on or made costlier: disable or delete the refused rule first.'
 export const TYPE_HINT = 'ReARM rules read the number of violations of a type. They cannot tell two package rules of one type apart.'
+
+/** For an organization that is assigned an instance and does not use it, or not yet. */
+export const RULES_NOT_USED_HINT = 'These rules apply when the organization uses the internal Dependency-Track.'
+
+/** What an administrator of an organization on a shared instance has to know, in paragraphs. */
+export const SHARED_RULES_HINTS: string[] = [
+    'This Dependency-Track is shared. These rules are evaluated on the packages of every organization that uses it, and their '
+        + 'results appear on the releases of all of them. Administrators of the other organizations can read and change these '
+        + 'rules too. The limit of rules and the limit of work are shared. The names of the rules appear on violations and can be '
+        + 'read by the members of all these organizations.',
+    'When a rule is switched off or deleted, or changed so that it no longer matches a package, its violations disappear from the '
+        + 'releases of all these organizations, and release rules that rely on them can pass. What a release rule did because of '
+        + 'a violation, for example a rejected release, is not taken back when the rule is changed or removed.',
+    recheckText('the packages of every organization') + ', in all organizations on this instance.'
+]
+export const OWN_RULES_HINT = recheckText('the packages of this organization') + '.'
+
+/** Without the full stop. A rule that is off is not on the instance, so nothing is checked again for it. */
+function recheckText (packages: string): string {
+    return 'When a rule that is switched on is added, deleted or gets another expression or type, and when a rule is switched on or '
+        + `off, ${packages} are checked again, which can take hours on a large installation. Until then a release with a package `
+        + 'that is scanned for the first time stays on Scan pending'
+}
 
 /** For the people who run the Dependency-Track, when a check takes long. */
 export const LONG_CHECK_ADVICE = 'Disabling or deleting a rule stops new evaluations of it. It does not end an evaluation that is '
@@ -127,7 +181,8 @@ export const RULE_HELP: string[] = [
     'The package\'s dependency graph is not sent. project, depends_on, is_dependency_of, is_exclusive_dependency_of, '
         + 'is_direct_dependency_of, version_distance and message literals are not available. replace, join and format are not '
         + 'available. Hashes, properties and scope are empty. Publication dates and latest versions are filled only when '
-        + 'Dependency-Track could look the package up.',
+        + 'Dependency-Track could look the package up, and for a new package often only after its first check, so a rule on them '
+        + 'can miss it until the package is checked again, for example after Re-analyze.',
     'component.group and component.name are those of the package URL. A group that only the SBOM states is empty. A package that '
         + 'the package exclusions of its organization cover has no publication date.',
     'This is not the language of ReARM\'s approval rules, action guards and agent policies. release, approvals, branch and the '
@@ -136,7 +191,7 @@ export const RULE_HELP: string[] = [
     'A release shows one violation per package and type. In the findings list its line names the rules that matched, after '
         + '\'Package rules:\'. A line names at most 24 rules, the first in sorted order (capital letters before small ones). When '
         + 'more rules of one type match a package the others are left out of the line; the package still counts once. Changelogs '
-        + 'and their PDF show the type and the package only; notifications give the numbers of violations; the Vulnerability '
+        + 'and their PDF show the type and the package only; notifications give the numbers of violations; the Finding '
         + 'Analysis page does not show the names.',
     'After a change Dependency-Track checks every package again; until a group of packages is checked, releases show the earlier '
         + 'result for it. A violation that begins or ends by itself in Dependency-Track, and a renamed rule, show on releases when '
@@ -155,6 +210,8 @@ export const RULE_HELP: string[] = [
         + '"CRITICAL"). Use has(...) before a field that can be missing.',
     'A rule that cannot be evaluated for a package reports nothing for it. Test the kind of package first, for example '
         + 'component.purl.startsWith("pkg:npm/") && component.matches_range("vers:npm/<4.17.21").',
+    'A rule can check the license expression once, with spdx_expr_allows or spdx_expr_requires_any: put all licenses into one '
+        + 'list. At most four rules that are switched on can do so, counted for the whole instance.',
     'A loop over vulns cannot run inside another loop. Filter first, then test: vulns.filter(v, ...).exists(v, ...).',
     'Dependency-Track can know a vulnerability under another id than the CVE, for example a GHSA id with the CVE as an alias. To '
         + 'find one by id, test both: vulns.exists(v, v.id == "CVE-2021-44228" || v.aliases.exists(a, a.id == "CVE-2021-44228")).',
@@ -299,6 +356,11 @@ export function usedWorkText (set: DtrackComponentRuleSet): string {
         + 'each of its vulnerabilities.'
 }
 
+/** Empty when nothing is stored. */
+export function rulesChangedText (set: DtrackComponentRuleSet): string {
+    return set.lastUpdated ? `Last changed ${formatTime(set.lastUpdated)}.` : ''
+}
+
 export function hasRefusedRule (set: DtrackComponentRuleSet): boolean {
     return set.rules.some(r => isActive(r) && r.syncState === 'REFUSED')
 }
@@ -326,20 +388,40 @@ export function ruleNeedsConfirmation (stored: DtrackRuleContent | undefined, ne
 
 /** @param organizations how many use the instance now */
 export function ruleConfirmText (type: DtrackRuleViolationType, organizations: number): string {
-    const kind = (VIOLATION_TYPE_TEXT[type] ?? type).toLowerCase()
     const whose = organizations === 1 ? '1 organization that uses' : `${number(organizations)} organizations that use`
     const reach = organizations > 0 ? `This rule will be evaluated for every package of the ${whose} this Dependency-Track.`
         : 'No organization uses this Dependency-Track yet; the rule will be evaluated for every package of those that will.'
-    return `${reach} ReARM cannot say beforehand how many packages it matches. Every match is ${type === 'OPERATIONAL' ? 'an' : 'a'} `
+    return reach + matchText(type) + (organizations > 1 ? NAME_IS_SEEN : '')
+}
+
+/**
+ * The same for an administrator of an organization, who is told of no number of others.
+ *
+ * @param sharing how the instance is used now; when it is not known the text speaks of every organization
+ * @param isUsed whether the organization uses the instance it is assigned to
+ */
+export function orgRuleConfirmText (type: DtrackRuleViolationType, sharing: InternalDtrackSharing | null, isUsed: boolean): string {
+    const isOwn = sharing === 'EXCLUSIVE'
+    return `This rule will be evaluated for every package of ${isOwn ? 'this organization' : 'all organizations that use this Dependency-Track'}.`
+        + matchText(type) + (isOwn ? '' : NAME_IS_SEEN)
+        + (isUsed ? '' : ' For this organization it takes effect when it uses the internal Dependency-Track.')
+}
+
+const NAME_IS_SEEN = ' Members of all these organizations can see the name of the rule.'
+
+function matchText (type: DtrackRuleViolationType): string {
+    const kind = (VIOLATION_TYPE_TEXT[type] ?? type).toLowerCase()
+    return ` ReARM cannot say beforehand how many packages it matches. Every match is ${type === 'OPERATIONAL' ? 'an' : 'a'} `
         + `${kind} violation on each release that holds the package, and releases can start to fail ReARM rules that read the number `
         + `of ${kind} violations. To look first, save the rule with a violation type that none of your ReARM rules reads, look at the `
         + 'violations it raises, then change the type.'
-        + (organizations > 1 ? ' Members of all these organizations can see the name of the rule.' : '')
 }
 
-export function deleteRuleText (rule: DtrackComponentRule): string {
+/** @param isShared whether several organizations can use the instance */
+export function deleteRuleText (rule: DtrackComponentRule, isShared = false): string {
     return rule.syncState === 'DISABLED' ? 'The rule and its expression are gone then.'
-        : 'The rule and its expression are gone then. Its violations are removed from releases as the packages are checked again, so a '
+        : 'The rule and its expression are gone then. Its violations are removed from releases '
+            + (isShared ? 'of all organizations that use this Dependency-Track ' : '') + 'as the packages are checked again, so a '
             + 'ReARM rule that reads the number of violations of this type can pass where it failed before.'
 }
 

@@ -10,7 +10,7 @@ const DOCUMENTS = Object.entries({ ...internalDtrack, ...licensePolicy, ...dtrac
     .filter((e): e is [string, DocumentNode & string] => (e[1] as any)?.kind === 'Document')
 
 describe('the documents of the internal Dependency-Track on the Pro schema', () => {
-    it('are all here', () => expect(DOCUMENTS.length).toBe(21))
+    it('are all here', () => expect(DOCUMENTS.length).toBe(23))
     it.runIf(proSchema).each(DOCUMENTS)('%s validates', (_name, document) => {
         expect(validate(proSchema!, document).map(e => e.message)).toEqual([])
     })

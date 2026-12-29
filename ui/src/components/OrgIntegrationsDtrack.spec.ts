@@ -50,6 +50,8 @@ let status: any
 let policy: any
 /** the policy as administrators of the organization read it; an Error is a refused query */
 let policyForAdmin: any
+/** the package rules as those administrators read them */
+let rules: any
 /** the organization's instance as its administrators read it; an Error is a refused query */
 let assigned: any
 /** the kinds of what is wrong with the scanning; an Error is a failed query */
@@ -96,6 +98,8 @@ beforeEach(() => {
         case 'dependencyTrackLicensePolicyForAdmin':
             if (policyForAdmin instanceof Error) throw policyForAdmin
             return { data: { dependencyTrackLicensePolicyForAdmin: policyForAdmin } }
+        case 'dependencyTrackComponentRules':
+            return { data: { dependencyTrackComponentRules: rules, dependencyTrackInstance: assigned, dependencyTrackLicensePolicyForAdmin: policyForAdmin } }
         case 'spdxLicenseCatalogue': return { data: { spdxLicenseCatalogue: ['MIT'] } }
         case 'configuredBaseIntegrations':
             return { data: { configuredBaseIntegrations: status?.mode === 'NONE' ? [] : ['DEPENDENCYTRACK'] } }
@@ -416,6 +420,41 @@ describe('the license policy for administrators of the organization', () => {
         expect(instanceLine(card)).toBe('Instance second Ready')
         expect(card().find('[data-testid="license-policy-summary"]').text()).toBe('License policy: 0 denied, 0 allowed.')
         expect(adminReads().at(-1)).toEqual({ org: 'second' })
+    })
+})
+
+describe('the package rules for administrators of the organization', () => {
+    const ASSIGNED = { assignment: 'ASSIGNED', mode: 'INTERNAL', instanceName: 'default', sharing: 'EXCLUSIVE', state: 'READY', health: 'REACHABLE' }
+    const RULES = { revision: null, rules: [], unreadable: false, lastUpdated: null, assignment: '17', maxRules: 100, lastError: null, appliedAt: null, groups: 0,
+        groupsNotJudged: 0, groupsFailing: 0, groupsAtRest: 0, dataLoading: false, waitingSince: null, usedWork: 0, maxWork: 1, usedWorkPerVulnerability: 0, maxWorkPerVulnerability: 1 }
+    const PRO = { installationType: 'MANAGED_SERVICE' }
+    const BLOCK = '[data-testid="package-rules"]'
+    const asked = () => query.mock.calls.some(c => operation(c[0]) === 'dependencyTrackComponentRules')
+    beforeEach(() => {
+        assigned = ASSIGNED
+        policyForAdmin = { instanceName: 'default', revision: null, lastError: null, attempts: 0, nextAttemptAt: null, leftoverLicenses: 0, assignment: '17', policy: null }
+        rules = RULES
+    })
+
+    it.each([['the internal', INTERNAL, 'INTERNAL', false], ['an external', { ...EXTERNAL, internalState: 'READY' }, 'EXTERNAL', true]])(
+        'stand on the card of %s Dependency-Track, below the license policy', async (_name, served, mode, isHint) => {
+            assigned = { ...ASSIGNED, mode }
+            const { card } = await mountCard(served, PRO)
+            expect(card().html().indexOf('data-testid="license-policy"')).toBeLessThan(card().html().indexOf('data-testid="package-rules"'))
+            expect(card().find('[data-testid="add-rule"]').exists()).toBe(true)
+            expect(card().find('[data-testid="package-rules-not-used"]').exists()).toBe(isHint)
+        })
+
+    it.each([
+        ['a member', () => undefined, { ...PRO, isOrgAdmin: false }],
+        ['an organization without an instance', () => { assigned = { ...ASSIGNED, assignment: 'UNASSIGNED', instanceName: null, sharing: null } }, PRO],
+        ['the Community Edition', () => undefined, { installationType: 'OSS' }]
+    ])('%s: not there and not asked for', async (_name, change, props) => {
+        change()
+        const { card } = await mountCard(INTERNAL, props)
+        expect(card().find(BLOCK).exists()).toBe(false)
+        expect(asked()).toBe(false)
+        expect(notify).not.toHaveBeenCalled()
     })
 })
 

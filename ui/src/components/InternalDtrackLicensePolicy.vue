@@ -63,6 +63,8 @@ const emit = defineEmits<{
     /** With org: it has left its instance, or uses it in another way, so the page around is to be read again. Not while the editor is open. */
     (e: 'outdated'): void
     (e: 'saved'): void
+    /** Whether the editor is open or about to open: this block has to stay on the page until it is not. */
+    (e: 'editing', isEditing: boolean): void
 }>()
 
 /** A policy, null when there is none to show, and with org the instance it belongs to. */
@@ -97,6 +99,8 @@ watch(() => outdated.value && !opening.value && !edited.value, isDue => {
     outdated.value = false
     emit('outdated')
 })
+// at once: a refusal of a read can come in the same turn as the click
+watch(() => opening.value || !!edited.value, isEditing => emit('editing', isEditing), { flush: 'sync' })
 onBeforeUnmount(() => {
     unmounted = true
     clearTimeout(timer)

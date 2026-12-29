@@ -76,23 +76,30 @@
 
 <script lang="ts" setup>
 // One package rule of an internal Dependency-Track. The save sends the whole list as it was read when the editor opened, with
-// this rule changed or added, and names that revision: a change somebody else made meanwhile is refused and not overwritten.
+// this rule changed or added, and names that revision: a change somebody else made meanwhile is refused and not overwritten. For
+// an organization it also sends back the assignment that was read, so it cannot land on another instance.
 import { computed, nextTick, reactive, ref, shallowRef } from 'vue'
 import { NAlert, NButton, NCollapse, NCollapseItem, NInput, NModal, NRadio, NRadioGroup, NSelect, NSpace } from 'naive-ui'
 import Swal from 'sweetalert2'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
-import { INTERNAL_DTRACK_INSTANCES_QUERY, type InternalDtrackInstance } from '@/utils/internalDtrack'
+import {
+    DEPENDENCY_TRACK_INSTANCE_QUERY, INTERNAL_DTRACK_INSTANCES_QUERY, type DependencyTrackInstance, type InternalDtrackInstance
+} from '@/utils/internalDtrack'
+import { NOT_ASSIGNED_TEXT } from '@/utils/licensePolicy'
+import { saveRules } from '@/utils/dtrackRulesApi'
 import DtrackRuleFieldErrors from './DtrackRuleFieldErrors.vue'
 import {
-    RULE_EXAMPLES, RULE_HELP, SAVE_INTERNAL_DTRACK_COMPONENT_RULES, STATUS_TEXT, TYPE_HINT, UNREADABLE_TEXT, VIOLATION_TYPE_TEXT,
-    ruleConfirmText, ruleErrorText, ruleNeedsConfirmation, toInput, type DtrackComponentRuleError, type DtrackComponentRuleInput,
-    type DtrackComponentRuleSaveResult, type DtrackComponentRuleSet
+    RULE_EXAMPLES, RULE_HELP, STATUS_TEXT, TYPE_HINT, UNREADABLE_TEXT, VIOLATION_TYPE_TEXT, orgRuleConfirmText, ruleConfirmText,
+    ruleErrorText, ruleNeedsConfirmation, toInput, type DtrackComponentRuleError, type DtrackComponentRuleInput,
+    type DtrackComponentRuleSet
 } from '@/utils/dtrackRules'
 
 const props = defineProps<{
     /** of the instance */
     name: string
+    /** The organization whose administrator edits; without it the instance is saved by its name. */
+    org?: string
     /** the rules as they were when the editor opened */
     initial: DtrackComponentRuleSet
     /** null for a new rule */
@@ -139,8 +146,18 @@ const otherErrors = computed(() => errors.value.filter(e => !isAtField(e)).map(e
     return other ? `Rule "${other.name}": ${ruleErrorText(e)}` : ruleErrorText(e)
 }))
 
-/** The question before the save; how many organizations use the instance can have changed since the page was opened. */
+/** The question before the save; who uses the instance can have changed since the page was opened. */
 async function question (next: DtrackComponentRuleInput): Promise<string> {
+    if (props.org) {
+        const resp = await graphqlClient.query<{ dependencyTrackInstance: DependencyTrackInstance }>({
+            query: DEPENDENCY_TRACK_INSTANCE_QUERY,
+            variables: { org: props.org },
+            fetchPolicy: 'no-cache'
+        })
+        const { assignment, sharing, mode } = resp.data!.dependencyTrackInstance
+        if (assignment !== 'ASSIGNED') throw new Error(NOT_ASSIGNED_TEXT)
+        return orgRuleConfirmText(next.violationType, sharing, mode === 'INTERNAL')
+    }
     const resp = await graphqlClient.query<{ internalDependencyTrackInstances: InternalDtrackInstance[] }>({
         query: INTERNAL_DTRACK_INSTANCES_QUERY,
         fetchPolicy: 'no-cache'
@@ -148,17 +165,6 @@ async function question (next: DtrackComponentRuleInput): Promise<string> {
     const instance = resp.data!.internalDependencyTrackInstances.find(i => i.name === props.name)
     if (!instance) throw new Error(`${props.name} is not in the deployment configuration any more.`)
     return ruleConfirmText(next.violationType, instance.organizationCount)
-}
-
-async function send (next: DtrackComponentRuleInput): Promise<DtrackComponentRuleSaveResult> {
-    const rules = initial.rules.map(toInput)
-    rules[index] = next
-    const resp = await graphqlClient.mutate<{ saveInternalDtrackComponentRules: DtrackComponentRuleSaveResult }>({
-        mutation: SAVE_INTERNAL_DTRACK_COMPONENT_RULES,
-        variables: { name: props.name, rules: { rules, expectedRevision: initial.revision } },
-        fetchPolicy: 'no-cache'
-    })
-    return resp.data!.saveInternalDtrackComponentRules
 }
 
 async function save () {
@@ -181,7 +187,9 @@ async function save () {
             if (!confirm.isConfirmed) return
         }
         sending.value = true
-        const result = await send(next)
+        const rules = initial.rules.map(toInput)
+        rules[index] = next
+        const result = await saveRules(props, initial, rules)
         if (result.ruleSet) emit('saved', result.ruleSet)
         else errors.value = result.errors
     } catch (err: any) {

@@ -411,8 +411,8 @@ const compOpOptions = [
 // ─── Docs for help popover ──────────────────────────────────────────────────
 
 // This language is not that of the package rules, and both have a variable called component.
-const PACKAGE_RULES_NOTE = 'Rules about single packages are written as Dependency-Track package rules, by an administrator of the '
-    + 'installation in System Settings.'
+const PACKAGE_RULES_NOTE = 'Rules about single packages are written as Dependency-Track package rules, by an administrator of an '
+    + 'organization that uses an internal Dependency-Track, on its Integrations page, or by a global administrator in System Settings.'
 const store = useStore()
 const isPro = computed(() => !!store?.getters.myuser && isProEdition(store.getters.myuser.installationType))
 

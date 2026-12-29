@@ -171,12 +171,21 @@ describe('the question before a save', () => {
     })
 
     it('a delete says what goes, and that violations go only for a rule that is on', () => {
-        expect(deleteRuleText(rule())).toContain('Its violations are removed')
+        expect(deleteRuleText(rule())).toContain('Its violations are removed from releases as the packages')
+        expect(deleteRuleText(rule(), true)).toContain('Its violations are removed from releases of all organizations that use this Dependency-Track as the')
         expect(deleteRuleText(rule({ syncState: 'DISABLED' }))).not.toContain('violations')
     })
 })
 
 describe('the help', () => {
+    it('says what a rule on publication dates can miss, and how often the license expression can be checked', () => {
+        const help = RULE_HELP.join('\n')
+        expect(help).toContain('for a new package often only after its first check, so a rule on them can miss it until the package is checked again')
+        expect(help).toContain('A rule can check the license expression once')
+        expect(help).toContain('the Finding Analysis page does not show the names.')
+        expect(help).not.toContain('Vulnerability Analysis')
+    })
+
     it('has texts that differ, and examples that do not read what Dependency-Track does not get', () => {
         expect(new Set(RULE_HELP).size).toBe(RULE_HELP.length)
         expect(RULE_EXAMPLES).toHaveLength(4)
