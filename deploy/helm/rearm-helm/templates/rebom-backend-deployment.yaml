@@ -82,6 +82,10 @@ spec:
         - name: LOG_LEVEL
           value: {{ $rebomLogLevel | quote }}
         {{- end }}
+        {{- if include "rearm.rebomEncryptionGenerate" . }}
+        - name: ENCRYPTION_KEY_DIR
+          value: /var/lib/rebom/encryption
+        {{- end }}
         {{- if .Values.rebom.backend.rebomPropsSecretName }}
         envFrom:
         - secretRef:
@@ -89,6 +93,12 @@ spec:
         {{- end }}
         ports:
         - containerPort: 4000
+        {{- if include "rearm.rebomEncryptionGenerate" . }}
+        volumeMounts:
+        - mountPath: /var/lib/rebom/encryption
+          name: rebom-encryption
+          readOnly: true
+        {{- end }}
       initContainers:
       - name: rebom-backend-init
         image: {{ .Values.image.rebomBackend }}
@@ -115,3 +125,9 @@ spec:
       volumes:
         - name: migrations-sql
           emptyDir: {}
+        {{- if include "rearm.rebomEncryptionGenerate" . }}
+        - name: rebom-encryption
+          secret:
+            secretName: {{ include "rearm.rebomEncryptionSecretName" . }}
+            defaultMode: 0444
+        {{- end }}

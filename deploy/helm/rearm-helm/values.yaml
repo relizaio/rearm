@@ -324,6 +324,18 @@ rebom:
     # by rebom.backend.logLevel, not by this value.
     nodeEnv: "production"
     rebomPropsSecretName: ""
+    # Encryption password and salt of rebom, which encrypts the integration keys
+    # it stores (README, "Encryption key of rebom"). generate: true (the
+    # default): the chart creates Secret <release>-rebom-encryption holding a
+    # generated password and salt and mounts it into rebom (ENCRYPTION_KEY_DIR);
+    # an upgrade keeps the existing Secret, and an uninstall leaves it in place.
+    # false, an empty value or generate: false turns it off. Turn it off only
+    # when you provide both ENCRYPTION_PASSWORD and ENCRYPTION_SALT through
+    # rebomPropsSecretName, or when you render with `helm template` (GitOps
+    # tools such as Argo CD): there the chart cannot look the existing Secret up
+    # and would generate a new pair on every render.
+    encryption:
+      generate: true
     # Extra environment variable names that rebom passes on to the tools it
     # runs (the rearm CLI, cyclonedx-cli, ssh-keygen, gpg). Those tools get a
     # short fixed list of variables and nothing else of the pod environment.
