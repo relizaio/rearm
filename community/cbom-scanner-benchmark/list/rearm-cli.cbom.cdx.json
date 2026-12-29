@@ -1,0 +1,1096 @@
+{
+ "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.6",
+ "serialNumber": "urn:uuid:36db6a31-4c2f-4de1-a99b-434f97e40b53",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-29T00:00:00Z",
+  "component": {
+   "type": "application",
+   "bom-ref": "curated/root-rearm-cli",
+   "name": "rearm-cli",
+   "version": "commit 75d7170",
+   "description": "Hand-made CBOM: cryptography the component uses while it runs, or that ships with it. Made from the benchmark list by AI analysts; not yet checked by a person. Key and credential values are out of scope."
+  },
+  "properties": [
+   {
+    "name": "cdx:rearm:cbom:curated",
+    "value": "true"
+   }
+  ]
+ },
+ "components": [
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/blake2b-256",
+   "name": "BLAKE2b-256",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineDownload.go",
+      "additionalContext": "library: verify artifact checksums (tea-client-go) [supported, not normally used]",
+      "line": 363
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "hash",
+     "parameterSetIdentifier": "256",
+     "cryptoFunctions": [
+      "digest"
+     ]
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/blake2b-384",
+   "name": "BLAKE2b-384",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineDownload.go",
+      "additionalContext": "library: verify artifact checksums (tea-client-go) [supported, not normally used]",
+      "line": 363
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "hash",
+     "parameterSetIdentifier": "384",
+     "cryptoFunctions": [
+      "digest"
+     ]
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/blake2b-512",
+   "name": "BLAKE2b-512",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineDownload.go",
+      "additionalContext": "library: verify artifact checksums (tea-client-go) [supported, not normally used]",
+      "line": 363
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "hash",
+     "parameterSetIdentifier": "512",
+     "cryptoFunctions": [
+      "digest"
+     ]
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/csprng",
+   "name": "CSPRNG",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/importSummary.go",
+      "additionalContext": "direct: random import check tag",
+      "line": 354
+     },
+     {
+      "location": "cmd/merge_boms.go",
+      "additionalContext": "direct: random serial number bytes",
+      "line": 284
+     },
+     {
+      "location": "cmd/spdx_helpers.go",
+      "additionalContext": "direct: random UUID or id bytes",
+      "line": 458
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "drbg",
+     "cryptoFunctions": [
+      "generate"
+     ]
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "DIRECT"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/ecdh-p256",
+   "name": "ECDH-P256",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineGuard.go",
+      "additionalContext": "protocol: TLS client of tea machine mode, Go defaults [supported, not normally used]",
+      "line": 384
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "key-agree",
+     "curve": "P-256"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "PROTOCOL"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/ecdh-p384",
+   "name": "ECDH-P384",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineGuard.go",
+      "additionalContext": "protocol: TLS client of tea machine mode, Go defaults",
+      "line": 384
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "key-agree",
+     "curve": "P-384"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "PROTOCOL"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/ecdh-p521",
+   "name": "ECDH-P521",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineGuard.go",
+      "additionalContext": "protocol: TLS client of tea machine mode, Go defaults [supported, not normally used]",
+      "line": 384
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "key-agree",
+     "curve": "P-521"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "PROTOCOL"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/ecdsa-p256",
+   "name": "ECDSA-P256",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "internal/bomscore/signature.go",
+      "additionalContext": "direct: verify JSF signature [supported, not normally used]",
+      "line": 497
+     },
+     {
+      "location": "internal/bomscore/signature_key.go",
+      "additionalContext": "direct: public key from JWK point [supported, not normally used]",
+      "line": 251
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "signature",
+     "curve": "P-256"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "DIRECT"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/ecdsa-p384",
+   "name": "ECDSA-P384",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "internal/bomscore/signature.go",
+      "additionalContext": "direct: verify JSF signature [supported, not normally used]",
+      "line": 497
+     },
+     {
+      "location": "internal/bomscore/signature_key.go",
+      "additionalContext": "direct: public key from JWK point [supported, not normally used]",
+      "line": 251
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "signature",
+     "curve": "P-384"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "DIRECT"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/ecdsa-p521",
+   "name": "ECDSA-P521",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "internal/bomscore/signature.go",
+      "additionalContext": "direct: verify JSF signature [supported, not normally used]",
+      "line": 497
+     },
+     {
+      "location": "internal/bomscore/signature_key.go",
+      "additionalContext": "direct: public key from JWK point [supported, not normally used]",
+      "line": 251
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "signature",
+     "curve": "P-521"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "DIRECT"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/ed25519",
+   "name": "Ed25519",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "internal/bomscore/signature.go",
+      "additionalContext": "direct: verify JSF signature",
+      "line": 492
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "signature",
+     "curve": "Ed25519"
+    },
+    "oid": "1.3.101.112"
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "DIRECT"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/hmac-sha256",
+   "name": "HMAC-SHA256",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/tokenCache.go",
+      "additionalContext": "direct: token cache entry key",
+      "line": 127
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "mac",
+     "cryptoFunctions": [
+      "tag"
+     ]
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "DIRECT"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/pgp",
+   "name": "OpenPGP signature",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/agentEnrollkey.go",
+      "additionalContext": "subprocess: read PGP key (gpg)",
+      "line": 120
+     },
+     {
+      "location": "cmd/agentGit.go",
+      "additionalContext": "subprocess: signed git commit",
+      "line": 374
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "signature"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "SUBPROCESS"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/sha-1",
+   "name": "SHA-1",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/agentEnrollkey.go",
+      "additionalContext": "subprocess: gpg v4 key fingerprint",
+      "line": 120
+     },
+     {
+      "location": "cmd/teaMachineDownload.go",
+      "additionalContext": "library: verify artifact checksums (tea-client-go) [supported, not normally used]",
+      "line": 363
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "hash",
+     "parameterSetIdentifier": "160",
+     "cryptoFunctions": [
+      "digest"
+     ]
+    },
+    "oid": "1.3.14.3.2.26"
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "SUBPROCESS"
+    },
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/sha-256",
+   "name": "SHA-256",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/agentCurrentSession.go",
+      "additionalContext": "direct: state file key",
+      "line": 153
+     },
+     {
+      "location": "cmd/agentDoc.go",
+      "additionalContext": "direct: document hash",
+      "line": 91
+     },
+     {
+      "location": "cmd/agentEnrollkey.go",
+      "additionalContext": "subprocess: SSH key fingerprint (ssh-keygen)",
+      "line": 108
+     },
+     {
+      "location": "cmd/agentTaskPush.go",
+      "additionalContext": "direct: content hash",
+      "line": 269
+     },
+     {
+      "location": "cmd/checkimages.go",
+      "additionalContext": "direct: digest",
+      "line": 210
+     },
+     {
+      "location": "cmd/instevent.go",
+      "additionalContext": "direct: event fingerprint (non-security)",
+      "line": 130
+     },
+     {
+      "location": "cmd/teaMachineDownload.go",
+      "additionalContext": "library: verify artifact checksums (tea-client-go)",
+      "line": 363
+     },
+     {
+      "location": "internal/bomscore/report.go",
+      "additionalContext": "direct: input document digest",
+      "line": 133
+     },
+     {
+      "location": "internal/bomscore/signature.go",
+      "additionalContext": "direct: message digest for ECDSA verification [supported, not normally used]",
+      "line": 466
+     },
+     {
+      "location": "internal/elements/elements.go",
+      "additionalContext": "direct: element content hash",
+      "line": 363
+     },
+     {
+      "location": "internal/elements/elements.go",
+      "additionalContext": "direct: element content hash",
+      "line": 541
+     },
+     {
+      "location": "internal/elements/elements.go",
+      "additionalContext": "direct: element content hash",
+      "line": 596
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "hash",
+     "parameterSetIdentifier": "256",
+     "cryptoFunctions": [
+      "digest"
+     ]
+    },
+    "oid": "2.16.840.1.101.3.4.2.1"
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "DIRECT"
+    },
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "SUBPROCESS"
+    },
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/sha-384",
+   "name": "SHA-384",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineDownload.go",
+      "additionalContext": "library: verify artifact checksums (tea-client-go) [supported, not normally used]",
+      "line": 363
+     },
+     {
+      "location": "internal/bomscore/signature.go",
+      "additionalContext": "direct: message digest for ECDSA verification [supported, not normally used]",
+      "line": 467
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "hash",
+     "parameterSetIdentifier": "384",
+     "cryptoFunctions": [
+      "digest"
+     ]
+    },
+    "oid": "2.16.840.1.101.3.4.2.2"
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    },
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "DIRECT"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/sha-512",
+   "name": "SHA-512",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineDownload.go",
+      "additionalContext": "library: verify artifact checksums (tea-client-go) [supported, not normally used]",
+      "line": 363
+     },
+     {
+      "location": "internal/bomscore/signature.go",
+      "additionalContext": "direct: message digest for ECDSA verification [supported, not normally used]",
+      "line": 468
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "hash",
+     "parameterSetIdentifier": "512",
+     "cryptoFunctions": [
+      "digest"
+     ]
+    },
+    "oid": "2.16.840.1.101.3.4.2.3"
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    },
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "DIRECT"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/sha3-256",
+   "name": "SHA3-256",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineDownload.go",
+      "additionalContext": "library: verify artifact checksums (tea-client-go) [supported, not normally used]",
+      "line": 363
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "hash",
+     "parameterSetIdentifier": "256",
+     "cryptoFunctions": [
+      "digest"
+     ]
+    },
+    "oid": "2.16.840.1.101.3.4.2.8"
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/sha3-384",
+   "name": "SHA3-384",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineDownload.go",
+      "additionalContext": "library: verify artifact checksums (tea-client-go) [supported, not normally used]",
+      "line": 363
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "hash",
+     "parameterSetIdentifier": "384",
+     "cryptoFunctions": [
+      "digest"
+     ]
+    },
+    "oid": "2.16.840.1.101.3.4.2.9"
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/sha3-512",
+   "name": "SHA3-512",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineDownload.go",
+      "additionalContext": "library: verify artifact checksums (tea-client-go) [supported, not normally used]",
+      "line": 363
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "hash",
+     "parameterSetIdentifier": "512",
+     "cryptoFunctions": [
+      "digest"
+     ]
+    },
+    "oid": "2.16.840.1.101.3.4.2.10"
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/ssh-sig",
+   "name": "SSH signature (SSHSIG)",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/agentGit.go",
+      "additionalContext": "config: commit signing format passed to git",
+      "line": 200
+     },
+     {
+      "location": "cmd/agentGit.go",
+      "additionalContext": "subprocess: signed git commit",
+      "line": 374
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "signature"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "CONFIG"
+    },
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "SUBPROCESS"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/secp256r1mlkem768",
+   "name": "SecP256r1MLKEM768",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineGuard.go",
+      "additionalContext": "protocol: TLS client of tea machine mode, Go defaults [supported, not normally used]",
+      "line": 384
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "kem",
+     "parameterSetIdentifier": "768"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "PROTOCOL"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/secp384r1mlkem1024",
+   "name": "SecP384r1MLKEM1024",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineGuard.go",
+      "additionalContext": "protocol: TLS client of tea machine mode, Go defaults [supported, not normally used]",
+      "line": 384
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "kem",
+     "parameterSetIdentifier": "1024"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "PROTOCOL"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/x25519",
+   "name": "X25519",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineGuard.go",
+      "additionalContext": "protocol: TLS client of tea machine mode, Go defaults [supported, not normally used]",
+      "line": 384
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "key-agree",
+     "curve": "X25519"
+    },
+    "oid": "1.3.101.110"
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "PROTOCOL"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/x25519mlkem768",
+   "name": "X25519MLKEM768",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/teaMachineGuard.go",
+      "additionalContext": "protocol: TLS client of tea machine mode, Go defaults",
+      "line": 384
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "primitive": "kem",
+     "parameterSetIdentifier": "768"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "PROTOCOL"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/x509-cert",
+   "name": "CA certificates (trust store)",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "Dockerfile",
+      "additionalContext": "config: CA bundle of the scratch image",
+      "line": 90
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "certificate",
+    "certificateProperties": {
+     "certificateFormat": "X.509"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "CONFIG"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/unknown-git-transport",
+   "name": "Git transport (HTTPS or SSH, by remote URL)",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/agentDocRepo.go",
+      "additionalContext": "subprocess: git remote access, HTTPS or SSH by remote URL",
+      "line": 77
+     },
+     {
+      "location": "cmd/agentTaskPush.go",
+      "additionalContext": "subprocess: git remote access, HTTPS or SSH by remote URL",
+      "line": 46
+     },
+     {
+      "location": "cmd/agentTaskVerify.go",
+      "additionalContext": "subprocess: git remote access, HTTPS or SSH by remote URL",
+      "line": 591
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "protocol",
+    "protocolProperties": {
+     "type": "unknown"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "SUBPROCESS"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/tls1.2",
+   "name": "TLS 1.2",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/agentOrientation.go",
+      "additionalContext": "library: fetch agent orientation over HTTPS (net/http)",
+      "line": 72
+     },
+     {
+      "location": "cmd/plainsecret.go",
+      "additionalContext": "subprocess: kubectl apply to cluster API",
+      "line": 28
+     },
+     {
+      "location": "cmd/tea.go",
+      "additionalContext": "library: HTTPS client defaults (tea-client-go)",
+      "line": 344
+     },
+     {
+      "location": "cmd/teaMachineGuard.go",
+      "additionalContext": "protocol: TLS client of tea machine mode, Go defaults",
+      "line": 384
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "protocol",
+    "protocolProperties": {
+     "type": "tls",
+     "version": "1.2"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    },
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "SUBPROCESS"
+    },
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "PROTOCOL"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/tls1.3",
+   "name": "TLS 1.3",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "cmd/agentOrientation.go",
+      "additionalContext": "library: fetch agent orientation over HTTPS (net/http)",
+      "line": 72
+     },
+     {
+      "location": "cmd/plainsecret.go",
+      "additionalContext": "subprocess: kubectl apply to cluster API",
+      "line": 28
+     },
+     {
+      "location": "cmd/tea.go",
+      "additionalContext": "library: HTTPS client defaults (tea-client-go)",
+      "line": 344
+     },
+     {
+      "location": "cmd/teaMachineGuard.go",
+      "additionalContext": "protocol: TLS client of tea machine mode, Go defaults",
+      "line": 384
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "protocol",
+    "protocolProperties": {
+     "type": "tls",
+     "version": "1.3"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "LIBRARY"
+    },
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "SUBPROCESS"
+    },
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "PROTOCOL"
+    }
+   ]
+  },
+  {
+   "type": "cryptographic-asset",
+   "bom-ref": "curated/x509-spki",
+   "name": "Public key (X.509 SubjectPublicKeyInfo)",
+   "evidence": {
+    "occurrences": [
+     {
+      "location": "internal/bomscore/signature_key.go",
+      "additionalContext": "direct: parse PEM public key",
+      "line": 164
+     }
+    ]
+   },
+   "cryptoProperties": {
+    "assetType": "related-crypto-material",
+    "relatedCryptoMaterialProperties": {
+     "type": "public-key",
+     "format": "X.509"
+    }
+   },
+   "properties": [
+    {
+     "name": "cdx:rearm:cbom:usage",
+     "value": "DIRECT"
+    }
+   ]
+  }
+ ],
+ "dependencies": [
+  {
+   "ref": "curated/root-rearm-cli",
+   "provides": [
+    "curated/blake2b-256",
+    "curated/blake2b-384",
+    "curated/blake2b-512",
+    "curated/csprng",
+    "curated/ecdh-p256",
+    "curated/ecdh-p384",
+    "curated/ecdh-p521",
+    "curated/ecdsa-p256",
+    "curated/ecdsa-p384",
+    "curated/ecdsa-p521",
+    "curated/ed25519",
+    "curated/hmac-sha256",
+    "curated/pgp",
+    "curated/secp256r1mlkem768",
+    "curated/secp384r1mlkem1024",
+    "curated/sha-1",
+    "curated/sha-256",
+    "curated/sha-384",
+    "curated/sha-512",
+    "curated/sha3-256",
+    "curated/sha3-384",
+    "curated/sha3-512",
+    "curated/ssh-sig",
+    "curated/tls1.2",
+    "curated/tls1.3",
+    "curated/unknown-git-transport",
+    "curated/x25519",
+    "curated/x25519mlkem768",
+    "curated/x509-cert",
+    "curated/x509-spki"
+   ]
+  }
+ ]
+}
