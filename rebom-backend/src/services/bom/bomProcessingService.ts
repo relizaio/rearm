@@ -3042,6 +3042,15 @@ export function repairDoubleEncodedRoot(bom: any): any {
   }
 }
 
+/** The percent-decoded `text`; the whole `text` unchanged when it is no valid percent-encoding, as `app-100%`. */
+export function decodedOrAsWritten(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
 export function computeRootDepIndex(bom: any): number {
   const rootComponentPurl: string = bom.metadata?.component?.["bom-ref"]
   if (!rootComponentPurl) {
@@ -3053,9 +3062,9 @@ export function computeRootDepIndex(bom: any): number {
     return dep.ref === rootComponentPurl
   })
   if (rootdepIndex < 0) {
-    const decodedRootPurl = decodeURIComponent(rootComponentPurl)
+    const decodedRootPurl = decodedOrAsWritten(rootComponentPurl)
     rootdepIndex = bom.dependencies?.findIndex((dep: any) => {
-      return decodeURIComponent(dep.ref) === decodedRootPurl
+      return decodedOrAsWritten(dep.ref) === decodedRootPurl
     })
   }
   if (rootdepIndex < 0) {
