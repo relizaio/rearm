@@ -5,6 +5,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { NCollapse } from 'naive-ui'
+import { readFileSync } from 'fs'
+import { fileURLToPath, URL as NodeURL } from 'url'
+import { parse as parseSfc } from '@vue/compiler-sfc'
 
 const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query: (...a: any[]) => query(...a), mutate: vi.fn() } }))
@@ -140,8 +143,10 @@ describe('nothing includes the item (T-1408)', () => {
         expect(w.text()).toContain('No feature sets include this item.')
         expect(w.findComponent(NCollapse).props('expandedNames')).toEqual(['why-not'])
         expect(w.text()).toContain(T.WHY_NOT_RULE)
-        expect(w.text()).toContain('No pattern matches this component, and no feature set has a manual entry for it.')
-        expect(T.NO_MATCH_COMPONENT).toBe('No pattern matches this component, and no feature set has a manual entry for it.')
+        expect(w.text()).toContain('No pattern of a feature set with auto-integrate enabled matches this component, ' +
+            'and no feature set has a manual entry for it.')
+        expect(T.NO_MATCH_COMPONENT).toBe('No pattern of a feature set with auto-integrate enabled matches this component, ' +
+            'and no feature set has a manual entry for it.')
         const table = w.findComponent(RepositoryPropertiesTable)
         expect(table.exists()).toBe(true)
         expect(table.props('properties')).toEqual(F.PR_LIST().properties)
@@ -161,6 +166,36 @@ describe('nothing includes the item (T-1408)', () => {
         const w = await mountView({ mode: 'branch', branchUuid: 'br-dev' })
         expect(w.text()).toContain(T.NO_MATCH_BRANCH)
         expect(w.text()).not.toContain(T.NO_MATCH_COMPONENT)
+    })
+})
+
+describe('the auto-integrate rule (T-2802, T-2803)', () => {
+    it('T-2802 branch mode, nothing listed (world L): the section open, the rule and the new no-match text, two reads', async () => {
+        answer([], F.PR_NULL())
+        const w = await mountView({ mode: 'branch', branchUuid: 'br-dev' })
+        expect(w.findComponent(NCollapse).props('expandedNames')).toEqual(['why-not'])
+        const section = w.find('.whyNot').text()
+        expect(section).toContain(T.WHY_NOT_AUTO_INTEGRATE_RULE)
+        expect(section).toContain(T.NO_MATCH_BRANCH)
+        expect(section).not.toContain('and no pattern places the component at this branch.')
+        const calls = callsOf()
+        expect(calls).toHaveLength(2)
+        expect(calls.map(c => c.query)).toEqual(expect.arrayContaining([
+            graphqlQueries.FeatureSetParticipationOfBranchGql, graphqlQueries.ParticipationPropertiesOfBranchGql
+        ]))
+        for (const c of calls) expect(c.variables).toEqual({ branchUuid: 'br-dev' })
+    })
+
+    it('T-2803 component mode with rows: collapsed, then the rule right after the general rule, no no-match text', async () => {
+        answer(F.F_COMPONENT(), F.PR_LIST())
+        const w = await mountView({ mode: 'component', componentUuid: 'comp-a' })
+        await expandWhyNot(w)
+        const rules = w.findAll('[data-testid="why-not-auto-integrate-rule"]')
+        expect(rules).toHaveLength(1)
+        expect(rules[0].text()).toBe(T.WHY_NOT_AUTO_INTEGRATE_RULE)
+        expect(w.find('[data-testid="why-not-rule"]').element.nextElementSibling).toBe(rules[0].element)
+        expect(w.find('[data-testid="no-match"]').exists()).toBe(false)
+        expect(callsOf()).toHaveLength(2)
     })
 })
 
@@ -244,6 +279,76 @@ describe('hostile text (T-1412)', () => {
             expect(href).not.toContain('evil.example')
             expect(href).not.toContain('javascript:')
         }
+    })
+})
+
+describe('the Included-by cell (T-2804, T-2805)', () => {
+    it('T-2804 every multi-part cell is a flex container of separate parts, styled inline (world C)', async () => {
+        const FS1x = { ...F.FS[1], matchedBy: [F.M, { key: 'tier', value: '1', source: 'CI_KEY' }] }
+        const FS7h = { ...F.FS[7], matchedBy: null }
+        const FSp = { ...F.FS[6], source: 'PATTERN', sourcePattern: null }
+        const FSn = { ...F.FS[5], sourcePattern: F.P, matchedBy: [] }
+        answer([FS1x, F.FS[2], F.FS[3], FS7h, FSp, FSn], F.PR_LIST())
+        const w = await mountView({ mode: 'component', componentUuid: 'comp-a' })
+        const trs = w.findAll('tbody tr').filter((tr: any) => tr.attributes('data-testid') !== 'property-row')
+        expect(trs.map((tr: any) => tr.findAll('td')[1].text())).toEqual(['FS1', 'FS2', 'FS3', 'FS5', 'FS6', 'FS7'])
+        const cells = trs.map((tr: any) => tr.findAll('td')[4])
+        const [fs1, fs2, fs3, fs5, fs6, fs7] = cells
+
+        expect(fs2.text()).toBe('Manual entry')
+        expect(fs6.text()).toBe('Pattern')
+        for (const c of [fs2, fs6]) expect(c.find('[data-testid="included-by"]').exists()).toBe(false)
+
+        const containerOf = (cell: any, label: string): Element => {
+            const found = cell.findAll('[data-testid="included-by"]')
+            expect(found).toHaveLength(1)
+            const style = found[0].attributes('style')
+            for (const part of ['display: inline-flex', 'flex-wrap: wrap', 'gap: 4px', 'align-items: center']) {
+                expect(style).toContain(part)
+            }
+            const el = found[0].element as Element
+            expect(el.firstElementChild!.tagName).toBe('SPAN')
+            expect(el.firstElementChild!.textContent).toBe(label)
+            return el
+        }
+
+        const c3 = containerOf(fs3, 'Name pattern')
+        expect(c3.children[1].tagName).toBe('CODE')
+        expect(c3.children[1].textContent).toBe('^payments-api$')
+
+        containerOf(fs1, 'Property pattern')
+        const matched = fs1.findAll('[data-testid="matched-by"]')
+        expect(matched).toHaveLength(2)
+        for (const m of matched) {
+            expect(m.attributes('style')).toContain('display: inline-flex')
+            expect(m.attributes('style')).toContain('gap: 4px')
+            expect(m.findAll('.n-tag')).toHaveLength(2)
+        }
+        expect(fs1.findAll('[data-testid="matched-by-entry"]').map((e: any) => e.text())).toEqual(['team = payments', 'tier = 1'])
+
+        const c7 = containerOf(fs7, 'Property pattern')
+        const hidden = c7.children[1]
+        expect(hidden.tagName).toBe('SPAN')
+        expect(hidden.textContent).toBe('Matched properties are hidden: they need read access to this component.')
+        const hiddenStyle = hidden.getAttribute('style') ?? ''
+        expect(hiddenStyle.includes('color: #777') || hiddenStyle.includes('rgb(119, 119, 119)')).toBe(true)
+
+        const c5 = containerOf(fs5, 'Property pattern')
+        expect(c5.textContent).toBe('Property pattern-')
+        expect(c5.children).toHaveLength(1)
+    })
+
+    it('T-2805 the script builds no element with a class, and the scoped style has no cell selectors', () => {
+        const sfc = parseSfc(readFileSync(fileURLToPath(new NodeURL('./FeatureSetParticipation.vue', import.meta.url)), 'utf8')).descriptor
+        const setup = (sfc.scriptSetup?.content ?? '')
+            .replace(/\/\*[\s\S]*?\*\//g, '')
+            .replace(/(^|[^:])\/\/.*$/gm, '$1')
+        expect(setup.length).toBeGreaterThan(0)
+        for (const k of ['class:', "'class'", '"class"']) expect(setup).not.toContain(k)
+        const scoped = sfc.styles.filter(s => s.scoped).map(s => s.content).join('\n')
+        expect(scoped).toContain('.whyNot')
+        expect(scoped).not.toContain('.includedBy')
+        expect(scoped).not.toContain('.matchedBy')
     })
 })
 

@@ -147,18 +147,29 @@ describe('T-722 BranchView: property pattern wiring', () => {
         expect(guard).toContain('propertyKeysAllowed')
     })
 
+    // T-2808: the prompt text follows the change kind; the dialog stays text-only and Trigger stays a click.
     it('a pattern change offers auto-integrate, which runs only on confirm, through a text-only dialog', () => {
-        const save = textOf(definition('saveModifiedBranch'))
+        const saveNode = definition('saveModifiedBranch')
+        const save = textOf(saveNode)
         expect(save).toContain('autoIntegratePromptNeeded(')
-        expect(save).toContain('promptAutoIntegrate()')
+        expect(save).toContain('patternChangeKind(')
+        expect(save).not.toContain('promptAutoIntegrate()')
+        const promptCalls = nodes(saveNode, n => isCallTo(n, 'promptAutoIntegrate')) as ts.CallExpression[]
+        expect(promptCalls).toHaveLength(1)
+        expect(promptCalls[0].arguments).toHaveLength(1)
+        expect(textOf(promptCalls[0].arguments[0])).toContain('patternChangeKind(')
         const prompt = definition('promptAutoIntegrate')
         const confirmed = nodes(prompt, n => ts.isIfStatement(n) && textOf(n.expression).includes('isConfirmed'))
         expect(confirmed).toHaveLength(1)
         expect(textOf((confirmed[0] as ts.IfStatement).thenStatement)).toContain('triggerAutoIntegrate(')
         const keys = swalKeys(prompt)
         expect(keys).toHaveLength(1)
-        expect(keys[0]).toContain('text')
+        expect([...keys[0]].sort()).toEqual(['cancelButtonText', 'confirmButtonText', 'icon', 'showCancelButton', 'text', 'titleText'])
         for (const k of ['html', 'title', 'footer']) expect(keys[0]).not.toContain(k)
+        const fire = nodes(prompt, n => isCallTo(n, 'Swal.fire'))[0] as ts.CallExpression
+        const textProp = (fire.arguments[0] as ts.ObjectLiteralExpression).properties
+            .find(p => propName(p) === 'text') as ts.PropertyAssignment
+        expect(textOf(textProp.initializer)).toContain('autoIntegratePromptText(')
     })
 
     it('the effective dependencies Source cell renders matchedByText', () => {

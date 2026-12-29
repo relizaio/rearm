@@ -61,9 +61,13 @@ export const WHY_NOT_RULE = 'A feature set includes this component only through 
     'only properties from the sources a pattern accepts count.'
 export const WHY_NOT_BRANCH_RULE = 'A pattern can match the component and still place another of its branches (target ' +
     'branch name, fallback to base); such a feature set is listed on that branch, not here.'
-export const NO_MATCH_COMPONENT = 'No pattern matches this component, and no feature set has a manual entry for it.'
-export const NO_MATCH_BRANCH = 'No feature set includes this branch: no manual entry names it and no pattern places the ' +
-    'component at this branch.'
+export const WHY_NOT_AUTO_INTEGRATE_RULE = 'This list counts dependency patterns only in feature sets whose ' +
+    'auto-integrate is enabled. A feature set with auto-integrate disabled is listed here only through a manual ' +
+    'entry, even when one of its patterns matches.'
+export const NO_MATCH_COMPONENT = 'No pattern of a feature set with auto-integrate enabled matches this component, ' +
+    'and no feature set has a manual entry for it.'
+export const NO_MATCH_BRANCH = 'No feature set includes this branch: no manual entry names it and no pattern of a ' +
+    'feature set with auto-integrate enabled places the component at this branch.'
 export const PROPERTIES_LOAD_ERROR = 'Could not load the repository properties.'
 export const PROPERTIES_HIDDEN = 'You cannot see the repository properties of this component: they need read access ' +
     'to the component.'
