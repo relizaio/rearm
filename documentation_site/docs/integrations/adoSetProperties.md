@@ -2,11 +2,15 @@
 
 The `RearmSetProperties` task of the [ReARM Azure DevOps extension](https://marketplace.visualstudio.com/items?itemName=Reliza.rearm-cli-tasks) sends pipeline variables to ReARM as the properties of the pipeline's own repository, for [Property Patterns](../workflows/bundling#property-patterns). Every component of the repository gets them. The rules shared by every CI system, the credential table and what accepting a source trusts are on [Repository Properties from GitHub and CI](./githubCustomProperties).
 
-It needs a ReARM CLI release that has `setproperties` on the agent: raise the version that `RearmCliInstall` installs to such a release. With an older CLI the task fails with a message that says so, and nothing is sent.
+It needs a ReARM CLI release that has `setproperties` on the agent. Set both inputs of `RearmCliInstall`, `rearmCliVersion` and `rearmCliSha256`, to such a release and the sha256 of its zip: a version without its digest logs an error and installs the default pinned version instead, which has no `setproperties`. With an older CLI the task fails with a message that says so, and nothing is sent.
 
 ```yaml
 steps:
   - task: RearmCliInstall@1
+    inputs:
+      # a ReARM CLI release that has setproperties, and the sha256 of its zip
+      rearmCliVersion: 'REPLACE_WITH_CLI_VERSION'
+      rearmCliSha256: 'REPLACE_WITH_SHA256'
   - checkout: self
   - task: RearmSetProperties@1
     displayName: Send repository properties to ReARM
@@ -51,4 +55,4 @@ steps:
 - Any job holding a key with write on the repository's components can write these properties, from any branch or pull request build. A pipeline whose builds on every branch hold such a key (for example, release steps that run on every branch with the same key) lets everyone who can push a branch or edit the pipeline write the set, so accept `CI_KEY` in a property pattern only with that trust in mind. Main-only writes need that no build of another branch holds a key that can write the set. A write from another branch with a later commit date makes main's runs stale until a newer main commit is built.
 
 ## In the ReARM build template
-The template `azure-build-submit-template.yml` of the ReARM repository takes a parameter `rearmProperties`. When it is not empty, the template adds this task right after `RearmReleaseInitialize`, on `main` only, with the template's own `rearmApiKey`, `rearmApiKeyId` and `rearmUrl` parameters, and its `properties` input set to the `rearmProperties` parameter. The template's release steps use the same key on every branch build and on every pull request build that receives the pipeline's secrets, so the trust sentence above applies to it: each such build holds a key that can write the `CI_KEY` set, whatever the condition of this step.
+The template `azure-build-submit-template.yml` of the ReARM repository takes a parameter `rearmProperties`. When it is not empty, the template adds this task right after `RearmReleaseInitialize`, on `main` only, with the template's own `rearmApiKey`, `rearmApiKeyId` and `rearmUrl` parameters, and its `properties` input set to the `rearmProperties` parameter. The template's release steps use the same key on every branch build and on every pull request build that receives the pipeline's secrets, so the trust sentence above applies to it: each such build holds a key that can write the `CI_KEY` set, whatever the condition of this step. The template installs the CLI with `RearmCliInstall` at its default version and has no parameter for the CLI version, so until that default has `setproperties`, setting `rearmProperties` makes every `main` build fail at this step: leave `rearmProperties` empty until then.

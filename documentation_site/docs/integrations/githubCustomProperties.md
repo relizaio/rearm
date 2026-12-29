@@ -20,7 +20,7 @@ ReARM derives the source of every set from the credential that wrote it and neve
 | Credential | Org-wide sync (`rearm syncgithubproperties`) | Per-repository write (`rearm setproperties`) |
 |---|---|---|
 | Organization read-write key (`ORGANIZATION_RW`) | allowed, `ORG_SYNC` | any repository of the organization, `CI_KEY` |
-| Free Form or personal (USER) key | with read-write on the organization, `ORG_SYNC` | with write on every component of the repository (organization-wide write when it has no component), `CI_KEY` |
+| Free Form or personal (USER) key | with read-write on the organization, `ORG_SYNC` | with write on every component of the repository (organization-wide write when it has no component that is not archived), `CI_KEY` |
 | Component key | refused | only when its component is the repository's only component that is not archived, `CI_KEY` |
 | A Free Form key through a key-bound trust rule | refused | as that key, always `CI_KEY` |
 | GitHub Actions identity through a template trust rule ([federated login](./githubActionsFederated)) | refused | with write on every component of the repository; `CI_FEDERATED` when every condition below holds, otherwise `CI_KEY` |
@@ -33,7 +33,7 @@ A GitHub Actions identity is stored as `CI_FEDERATED` only when all of these hol
 - the run's ref is `refs/heads/<base branch>` of every component of the repository, as ReARM stores the base branch;
 - the run's event is present and is not a `pull_request` event (`pull_request`, `pull_request_target` and the other `pull_request*` events).
 
-Only GitHub Actions has federated login, so writes from Azure DevOps, GitLab and Jenkins are always `CI_KEY`. Every refusal of the credential or the target reads `Not authorized`, also for a repository that is not registered, archived, or matched by two registered repositories: then name the component with `--component <uuid>` instead. A stale time, a time ahead of ReARM's clock, an invalid property or a limit is refused with `ReARM refused the write: ...` and the reason.
+Only GitHub Actions has federated login, so writes from Azure DevOps, GitLab and Jenkins are always `CI_KEY`. Every refusal of the credential or the target reads `Not authorized`, also for a repository that is not registered, archived, or matched by two registered repositories: then name the component with `--component <uuid>` instead. A component without a VCS repository reads `component: has no VCS repository`. A stale time, a time ahead of ReARM's clock, an invalid property or a limit is refused with `ReARM refused the write: ...` and the reason.
 
 An organization-wide key, such as the one the org-wide sync uses, may also write every repository's `CI_KEY` set. Keep that key to the one sync job.
 
@@ -65,7 +65,7 @@ Each run of `rearm setproperties` replaces this repository's set of the source R
 
 ## GitHub Actions {#github-actions}
 
-The `relizaio/rearm-actions/initialize` action reads this repository's custom property values and sends them with `rearm setproperties` when its input `sync_custom_properties` is `'true'`. It needs a rearm-actions release that has these inputs, and a ReARM CLI release that has `setproperties`; until `setup-cli` installs such a CLI by default, set its `version` and `digest`. `rearm-docker-action` and `rearm-helm-action` take the same four inputs and pass them to `initialize`, in a release whose rearm-actions pin has them.
+The `relizaio/rearm-actions/initialize` action reads this repository's custom property values and sends them with `rearm setproperties` when its input `sync_custom_properties` is `'true'`. It needs a rearm-actions release that has these inputs, and a ReARM CLI release that has `setproperties`; until `setup-cli` installs such a CLI by default, set its `version` and `digest`. `rearm-docker-action` and `rearm-helm-action` take the same four inputs and pass them to `initialize`, in a release whose rearm-actions pin has them and whose `setup-cli` installs a CLI release with `setproperties` by default: the wrappers have no input for the CLI version, and they do not expose the two outputs.
 
 ```yaml
 name: Build and Release
@@ -246,4 +246,4 @@ An organization admin can clear one source's set of a repository with the `clear
 
 ## After changing a repository's URI {#uri-change}
 
-Changing a registered repository's URI to point at another repository does not change its property sets: its `CI_KEY` and `CI_FEDERATED` sets stay with the record until an organization admin [clears](#clearing) them. Later federated writes to that record are stored as `CI_KEY`, because the identity's repository no longer matches.
+Changing a registered repository's URI to point at another repository does not change its property sets: its `CI_KEY` and `CI_FEDERATED` sets stay with the record, and Property Patterns read the old repository's values under the new URI until the new repository's pipelines replace them or an organization admin [clears](#clearing) them. From then on ReARM compares federated writes with the new URI: runs of the repository the URI now names can write `CI_FEDERATED` from its base branch, as for any registered repository; a federated run of the old repository reaches the record only by naming its component with `--component`, and is stored as `CI_KEY`.
