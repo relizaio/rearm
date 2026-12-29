@@ -10,13 +10,54 @@ For a list of allowed and denied licenses, use the [license policy](/integration
 
 ## Where the rules are
 
-Global administrators edit package rules in System Settings (`/sysSettings`), under `Internal Dependency-Track`. Each instance has its own list, with the title `Package rules (Dependency-Track CEL)`, below its `License policy`.
+Each internal instance has one list of package rules, with the title `Package rules (Dependency-Track CEL)`, below its `License policy`. The same list is shown in two places:
 
-- **The rules belong to the instance.** They apply to every organization that uses it.
-- **The rules stay with the instance** when an organization is assigned, moved or removed, and when the instance is set to shared or to exclusive. An organization that gets the instance later is checked with the same rules. Look at the rules before you assign an instance to another organization.
-- **Who sees what.** The names of the rules are shown in the findings list. On a shared instance, members of all its organizations can see them, so do not write anything confidential in a name. The description and the expression are shown in System Settings only.
+| Who | Where |
+|---|---|
+| the administrators of every organization that is assigned to the instance | the Dependency-Track card on the organization's Integrations page |
+| global administrators | System Settings (`/sysSettings`), at the instance under `Internal Dependency-Track` |
 
-Organizations with an external Dependency-Track do not get package rules. ReARM writes nothing to an external Dependency-Track. Create policies in that Dependency-Track itself.
+- **The rules apply to every organization that uses the instance.** An organization that is alone on its instance has rules of its own. Organizations on a shared instance have one list together, see [On a shared instance](#on-a-shared-instance).
+- **An exclusive instance needs an organization** before it can have rules. Until then the buttons in System Settings are disabled.
+- **Who sees what.** The administrators named above see the whole list, with descriptions and expressions, and when it was last changed. The names of the rules are also shown in the findings list, to every member of the organization who can see the release. So do not write anything confidential in a name.
+
+An organization with an external Dependency-Track is not checked with package rules. ReARM writes nothing to an external Dependency-Track. Create policies in that Dependency-Track itself. If the organization is also assigned to an internal instance, its administrators can already edit the rules of that instance. They apply to the organization from the moment it uses the internal instance.
+
+## On a shared instance
+
+Several organizations can use one [shared instance](/integrations/dtrack#sharing-an-instance). They then have one list of rules:
+
+- **Everybody edits the same list.** The administrators of each organization can read, change and delete every rule, also those that others wrote.
+- **Every rule applies to all.** It is checked on the packages of every organization, and its violations appear on the releases of all of them. Members of all these organizations can see the names of the rules on violations.
+- **The limits are shared.** The number of rules and [the work they need](#how-much-work-a-rule-needs) are counted for all organizations together.
+- **Violations can disappear for all.** When a rule is switched off or deleted, or changed so that it no longer matches a package, its violations go from the releases of all these organizations. ReARM rules that rely on them can then pass.
+- **After most changes everybody waits.** The packages of every organization are checked again, see [After you save](#after-you-save).
+
+An organization that needs package rules nobody else's administrators can read or change must have an instance of its own. Global administrators can read and change the rules of every instance.
+
+Do not put names of internal packages, suppliers or registries in the rules of a shared instance. The administrators of the other organizations can read them, also after your organization has left the instance.
+
+If a rule that somebody else needs reports packages you do not want to count, your organization can [accept the violation or ignore the package](#what-releases-show) for itself.
+
+## When an organization is assigned, moved or removed
+
+Global administrators [assign organizations to instances](/integrations/dtrack#assigning-moving-and-removing-an-organization). The package rules then go where the license policy goes:
+
+| The organization | To an exclusive instance | To a shared instance |
+|---|---|---|
+| had no instance | It starts with the rules kept for it from earlier, or with none. | The rules of the instance apply. Rules kept for it from earlier are removed. |
+| comes from an exclusive instance | Its rules move with it. | The rules of the instance apply. Its own rules are removed. |
+| comes from a shared instance | It starts with a copy of the rules of the instance it left. | The rules of the new instance apply. |
+
+- **Removed from an instance.** The rules of its own instance, or a copy of the rules of the shared instance, are kept for the organization. They apply again when it is given an instance of its own. They are not shown anywhere until then.
+- **What stays behind.** An exclusive instance that its organization left has no rules. A shared instance keeps its rules, also those that administrators of this organization wrote. They can no longer read or delete them there. If such rules hold names of internal packages, ask a global administrator to delete them on the shared instance after the organization has left. A rule that is deleted before is missing in the copy the organization gets.
+- **Sharing.** The rules stay when an instance is set to shared, and when it is set to exclusive with one organization on it. If it is set to exclusive without an organization, its rules are removed.
+
+::: warning Removed rules cannot be brought back
+ReARM has no page that shows removed rules. Copy the rules of an organization before it moves from its own instance to a shared one, if they are still needed. The same goes for the rules of a shared instance without an organization, before you set it to exclusive. Rules that are kept for an organization without an instance cannot be copied: they are removed when it joins a shared instance. Give it an instance of its own first if you need them.
+:::
+
+**An instance that another organization used before.** ReARM needs about a minute to apply the rules of the new organization, or to remove those of the earlier one, and longer while the state is `PENDING` or `FAILED`. Until then, and until the packages are checked again, releases of the new organization can show violations of the earlier rules, with their names. An organization that joins a shared instance can get new violations as well, and ReARM rules that read them act on them.
 
 ## Add a rule
 
@@ -38,7 +79,9 @@ ReARM and Dependency-Track check a new expression before it is stored. This can 
 - **"Refused. Nothing was saved."** Something in the form is wrong. The reason is shown at the field, for an expression with line and column.
 - **"The save did not go through."** The rule was not judged, for example because Dependency-Track is not ready. The reason is shown. Your text stays in the form, so you can try again later. You can still switch a rule off, rename it or delete it while Dependency-Track is not ready.
 
-If somebody else changed the rules after you opened the form, the save does not go through either, and nothing is overwritten. Your text stays until you click `Discard my changes and reload` or `Cancel`.
+ReARM checks one save with a new expression at a time for each instance, and only a few for all instances together. While others are saving, you can see "Another change of package rules is being checked. Try again in a moment." You can switch a rule off, rename it or delete it meanwhile.
+
+If somebody else changed the rules after you opened the form, or your organization was moved to another instance, the save does not go through either, and nothing is overwritten. Your text stays until you click `Discard my changes and reload` or `Cancel`.
 
 `Edit` and `Delete` are beside each rule. A deleted rule cannot be brought back. To stop a rule for some time, set it to `Switched off`.
 
@@ -171,9 +214,11 @@ Examples in the documentation of Dependency-Track can be written for a newer ver
 
 ### How much work a rule needs
 
-ReARM calculates from the text of a rule how much work it can need at most: for one package, and for each vulnerability of the package. There is a limit for one rule, a limit for all rules together that are switched on, and a limit for the number of rules. System Settings shows above the rules how much is used and how much is allowed, and at each rule what it needs and which part needs the most.
+ReARM calculates from the text of a rule how much work it can need at most: for one package, and for each vulnerability of the package. There is a limit for one rule, a limit for all rules together that are switched on, and a limit for the number of rules. The page shows above the rules how much is used and how much is allowed, and at each rule what it needs and which part needs the most.
 
 A rule above a limit is refused. The message names the part that needs the most work and says what needs less. If all rules together are above the limit, make a rule simpler, switch one off or delete one.
+
+A rule can check the license expression once, with `spdx_expr_allows` or `spdx_expr_requires_any`. Put all licenses into one list; it can have up to 100. An instance can have at most four such rules that are switched on, for all its organizations together. For ordinary lists of allowed and denied licenses, use the [license policy](/integrations/dtrack#license-policy).
 
 ## Write rules that work
 
@@ -190,14 +235,16 @@ A rule above a limit is refused. The message names the part that needs the most 
 Dependency-Track checks each further CPE of a package as an entry of its own. Such an entry has no purl, group or version.
 
 - **A rule that reads only `vulns`, or of `component` only `cpe`,** is checked on every entry. The package is reported when the rule is true for any of them. Take care with rules that say "not": a rule that tests that the CPE does *not* contain a text is also true for a package with a further CPE of another product.
-- **A rule that reads anything else of `component`** is checked on the main entry only. It does not see vulnerabilities that are found only through a further CPE. System Settings says so at a rule that also reads `vulns`.
+- **A rule that reads anything else of `component`** is checked on the main entry only. It does not see vulnerabilities that are found only through a further CPE. The page says so at a rule that also reads `vulns`.
 - **A count over `vulns`** is made for each entry separately.
 
 ## After you save
 
-ReARM applies the rules within about a minute. Then Dependency-Track checks every package again, group by group. No new SBOM upload is needed. Until a group of packages is checked, releases show the earlier result for it. On a large installation the check of all groups can take hours.
+ReARM applies the rules within about a minute. Then Dependency-Track checks every package of every organization on the instance again, group by group. No new SBOM upload is needed. Until a group of packages is checked, releases show the earlier result for it. On a large installation the check of all groups can take hours.
 
-System Settings shows the state of the rules:
+The packages are checked again when a rule that is switched on is added, deleted or gets another expression or violation type, and when a rule is switched on or off. A new name or description alone does not start a check, and neither does a change of a rule that stays switched off.
+
+The state of the rules is shown with the rules, on the Integrations page and in System Settings:
 
 | State | Meaning |
 |---|---|
@@ -212,10 +259,10 @@ System Settings shows the state of the rules:
 
 - **The number of groups does not change.** When the number of groups still to be checked stays the same for a day without new uploads, the backend log has the reason. See also [When the check takes long](#when-the-check-takes-long).
 - **`IN_EFFECT` in amber instead of green** means that ReARM does not read some groups of packages at present. The text beside the state gives their number. The Dependency-Track card on the Integrations page shows the reason to the administrators of their organization.
-- **Packages that are scanned for the first time** while the rules are not applied yet can show no violation of a rule. Wait for `IN_EFFECT` before you rely on the result.
+- **Packages that are scanned for the first time** wait for the rules. A release with such a package stays on `Scan pending`, on a shared instance in all organizations. The wait ends when the change is applied and the package was checked with it. If the checks keep failing, switch off the rule that was changed last. A rule that is `REFUSED` makes nobody wait.
 - **Rules on publication dates and latest versions** can miss new packages at first, also when the state is `IN_EFFECT`. Dependency-Track looks a new package up while it checks it, and does not wait for the answer. This concerns `published_at`, `latest_version`, `latest_version_published_at` and `compare_age`. The violations appear when the group of packages was checked again and ReARM has read the result, for example after `Re-analyze`.
 - **When a rule is refused, switched off or deleted,** its violations are removed from releases as the packages are checked again. A ReARM rule that reads the number of violations can then pass where it failed before.
-- **What a ReARM rule already did** because of a violation, such as rejecting a release or sending an email, is not taken back.
+- **What a ReARM rule already did** because of a violation, such as rejecting a release or sending an email, is not taken back when the package rule is changed or removed. This also holds for violations of rules that [another organization](#when-an-organization-is-assigned-moved-or-removed) left on the instance.
 
 ### When the check takes long
 
@@ -235,7 +282,7 @@ A violation can begin or end in Dependency-Track without a change of your packag
 
 - after a change of the packages in the group, or of the rules;
 - with `Synchronize D-Track Projects` on the organization's Integrations page, once Dependency-Track has evaluated the group again;
-- with `Re-analyze` at the instance in System Settings, which asks Dependency-Track for that evaluation. An administrator of an organization can ask for it with `Ask Dependency-Track to check this organization's components again` on the Integrations page.
+- with `Re-analyze` at the instance in System Settings, where a global administrator asks Dependency-Track for that evaluation. An administrator of an organization can ask for it with `Ask Dependency-Track to check this organization's components again` on the Integrations page.
 
 Until then the releases stay as they were, without a limit of time. For example, a rule reports packages younger than 14 days. On the fifteenth day the violation ends in Dependency-Track, but it stays on the releases until ReARM reads the results again.
 
@@ -270,7 +317,7 @@ ReARM rules and package rules are both written in CEL (Common Expression Languag
 
 | | ReARM rules | Package rules |
 |---|---|---|
-| Written in | the rules and policies of an organization or a component | System Settings, at the internal Dependency-Track |
+| Written in | the rules and policies of an organization or a component | the organization's Integrations page or System Settings, at the internal Dependency-Track |
 | Evaluated by | ReARM | Dependency-Track |
 | About | a release, an agent session or a notification | one package |
 | Variables | `release`, `approvals`, `branch` and others | `component`, `vulns`, `now` |
