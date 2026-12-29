@@ -97,6 +97,10 @@ request merge ref (`refs/pull/<number>/merge`), not the source branch, so a rule
 authenticate too.
 :::
 
+::: tip Refs and repository properties
+A job that writes its repository's properties with `rearm setproperties` (for example through the `sync_custom_properties` input of the ReARM actions) is stored as `CI_FEDERATED` only when its ref is `refs/heads/<base branch>` of every component of the repository, as ReARM stores the base branch, its event is not a `pull_request` event, and a template rule grants `READ_WRITE` or more on the calling repository. A run on another branch or tag, or a pull request run that the rule's Refs admit, writes the `CI_KEY` set instead; a rule limited to the default branch lets no other ref write at all. See [Repository Properties from GitHub and CI](./githubCustomProperties#who-may-write).
+:::
+
 **What it may do**
 
 A rule grants either a **template** evaluated against the calling repository, or one fixed key.

@@ -9,3 +9,7 @@ Before plugin becomes available, you may use ReARM CLI to create Jenkins pipelin
 ## 2. Trigger Jenkins Build from ReARM
 
 See more information [here](./jenkinsTrigger).
+
+## 3. Send repository properties to ReARM
+
+See the [Jenkins recipe](./githubCustomProperties#jenkins).

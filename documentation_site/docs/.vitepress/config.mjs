@@ -73,7 +73,8 @@ function sidebar() {
                 {text: 'Cosign and Sigstore', link: '/integrations/githubActionsCosign'},
                 {text: 'Workflow Triggers', link: '/integrations/githubActionsTriggers'},
                 {text: 'Pull Request Validation', link: '/integrations/githubValidate'},
-                {text: 'Federated (Keyless) Login', link: '/integrations/githubActionsFederated'}
+                {text: 'Federated (Keyless) Login', link: '/integrations/githubActionsFederated'},
+                {text: 'Repository Custom Properties', link: '/integrations/githubCustomProperties'}
               ]
             },
             {text: 'GitLab', link: '/integrations/gitlab',
@@ -84,7 +85,8 @@ function sidebar() {
             {text: 'Azure DevOps', link: '/integrations/ado',
               items: [
                 {text: 'Build Container Pipeline', link: '/integrations/adoPipeline'},
-                {text: 'Trigger Pipeline', link: '/integrations/adoTrigger'}
+                {text: 'Trigger Pipeline', link: '/integrations/adoTrigger'},
+                {text: 'Set Repository Properties', link: '/integrations/adoSetProperties'}
               ]
             },
             {text: 'Jenkins', link: '/integrations/jenkins',
