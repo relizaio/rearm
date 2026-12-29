@@ -1,7 +1,7 @@
 <template>
     <div v-if="instances.length || loadError" class="internal-dtrack" data-testid="internal-dtrack">
         <h4 class="mt-4">Internal Dependency-Track: </h4>
-        <p class="hint text-muted" data-testid="internal-dtrack-hint">{{ INSTANCES_HINT }}</p>
+        <p class="hint text-muted" data-testid="internal-dtrack-hint">{{ instancesHint(packageRules) }}</p>
         <div v-if="loadError" class="text-danger" data-testid="internal-dtrack-load-error">{{ loadError }}</div>
         <div v-if="alertsError" class="text-danger" data-testid="scan-profile-alerts-load-error">{{ alertsError }}</div>
         <div v-for="i in instances" :key="i.name" class="instance" :data-testid="'internal-dtrack-' + i.name">
@@ -86,13 +86,14 @@ import {
     type DependencyTrackInstance, type InternalDtrackInstance, type InternalDtrackOrganization, type InternalDtrackRequestedAction,
     type InternalDtrackScanProfileAlert, type InternalDtrackSharing
 } from '@/utils/internalDtrack'
+import { INTERNAL_DTRACK_COMPONENT_RULES_QUERY, stateRule, type DtrackComponentRuleSet } from '@/utils/dtrackRules'
 import {
-    AUTOMATIC_NOTE, CHANGED_MEANWHILE, INSTANCES_HINT, MORE_THAN_ONE, USED_BY_ANOTHER, assignText, instanceOf, notUsingNote,
-    organizationName, organizationUse, removeText, sharingText, unassignedText
+    AUTOMATIC_NOTE, CHANGED_MEANWHILE, MORE_THAN_ONE, USED_BY_ANOTHER, assignText, instanceOf, instancesHint, notUsingNote,
+    organizationName, organizationUse, pendingState, removeText, sharingText, unassignedText
 } from '@/utils/internalDtrackAssignment'
 import { EDIT_UNASSIGNED_TITLE, INTERNAL_DTRACK_LICENSE_POLICY_QUERY, type InternalDtrackLicensePolicy as LicensePolicyOfInstance } from '@/utils/licensePolicy'
 
-defineProps<{
+const props = defineProps<{
     /** Whether this edition has package rules. */
     packageRules?: boolean
 }>()
@@ -277,7 +278,7 @@ function setSharing (i: InternalDtrackInstance, sharing: InternalDtrackSharing) 
         if (now.sharing === sharing) throw new Error(CHANGED_MEANWHILE)
         if (sharing === 'EXCLUSIVE' && now.organizations.length > 1) throw new Error(MORE_THAN_ONE)
         const mode = sharing === 'SHARED' ? 'shared' : 'exclusive'
-        return { titleText: `Set ${i.name} to ${mode}?`, text: sharingText(now), confirmButtonText: `Yes, set to ${mode}` }
+        return { titleText: `Set ${i.name} to ${mode}?`, text: sharingText(now, props.packageRules), confirmButtonText: `Yes, set to ${mode}` }
     }, SET_INTERNAL_DTRACK_INSTANCE_SHARING, { name: i.name, sharing })
 }
 
@@ -289,7 +290,7 @@ function remove (i: InternalDtrackInstance, o: InternalDtrackOrganization) {
         if (now?.name !== i.name) throw new Error(CHANGED_MEANWHILE)
         const org = now.organizations.find(x => x.uuid === o.uuid)!
         return { titleText: `Remove ${organizationName(org)} from ${i.name}?`,
-            text: removeText(org, now, organizationUse(org, now, live, isExternal)), confirmButtonText: 'Yes, remove' }
+            text: removeText(org, now, organizationUse(org, now, live, isExternal), props.packageRules), confirmButtonText: 'Yes, remove' }
     }, UNASSIGN_INTERNAL_DTRACK_ORGANIZATION, { org: o.uuid })
 }
 
@@ -325,6 +326,22 @@ async function readPolicyState (name: string) {
     return resp.data!.internalDtrackLicensePolicy.policy?.syncState ?? null
 }
 
+/** The state every rule shares that the instance is to have; null when it is to have none, and on a backend without package rules. */
+async function readRuleState (name: string) {
+    try {
+        const resp = await graphqlClient.query<{ internalDtrackComponentRules: DtrackComponentRuleSet | null }>({
+            query: INTERNAL_DTRACK_COMPONENT_RULES_QUERY,
+            variables: { name },
+            fetchPolicy: 'no-cache'
+        })
+        const rules = resp.data?.internalDtrackComponentRules
+        return rules ? stateRule(rules)?.syncState ?? null : null
+    } catch (err: any) {
+        if (isSchemaDriftError(err)) return null
+        throw err
+    }
+}
+
 function openAssign (i: InternalDtrackInstance) {
     dialogs++
     assignError.value = ''
@@ -346,14 +363,16 @@ async function assign (org: { uuid: string, name: string | null }) {
     assignError.value = ''
     let confirmation: Confirmation
     try {
-        const [list, isExternal, policyState] = await Promise.all([readInstances(), readIsExternal(org.uuid), readPolicyState(name)])
+        const [list, isExternal, policyState, ruleState] = await Promise.all([
+            readInstances(), readIsExternal(org.uuid), readPolicyState(name), props.packageRules ? readRuleState(name) : null])
         const to = configured(list, name)
         const from = instanceOf(list, org.uuid)
         const who = organizationName(org)
         if (from?.name === name) throw new Error(`${who} is already assigned to ${name}.`)
         if (to.sharing === 'EXCLUSIVE' && to.organizations.length) throw new Error(USED_BY_ANOTHER)
         confirmation = { titleText: from ? `Move ${who} from ${from.name} to ${name}?` : `Assign ${who} to ${name}?`,
-            text: assignText(org, to, from, isExternal, policyState), confirmButtonText: from ? 'Yes, move' : 'Yes, assign' }
+            text: assignText(org, to, from, isExternal, pendingState(policyState, ruleState), props.packageRules),
+            confirmButtonText: from ? 'Yes, move' : 'Yes, assign' }
     } catch (err: any) {
         console.error(err)
         if (dialog !== dialogs) return

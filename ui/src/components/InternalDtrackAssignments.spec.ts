@@ -420,3 +420,74 @@ describe('the mode', () => {
         expect(errors()).toEqual(['More than one organization uses this instance. Remove assignments until one is left.'])
     })
 })
+
+describe('with package rules', () => {
+    const RULE = { id: 'r1', name: 'No left-pad', status: 'ACTIVE' }
+    const rules = (syncState: string) => ({ rules: [{ ...RULE, syncState }] })
+    async function openWithRules (instances: any[]) {
+        served.internalDependencyTrackInstances = instances
+        const w = mount(InternalDtrackInstances, { props: { packageRules: true }, attachTo: document.body,
+            global: { stubs: { InternalDtrackLicensePolicy: true, InternalDtrackComponentRules: true } } })
+        mounted.push(w)
+        await flushPromises()
+        return w
+    }
+    async function assignTo (instances: any[], name: string, org: string) {
+        const w = await openWithRules(instances)
+        await press(w, name, 'assign')
+        await choose(w, org)
+        await proceed()
+    }
+
+    beforeEach(() => { served.internalDtrackComponentRules = rules('IN_EFFECT') })
+
+    it('the hint and every confirmation speak of them', async () => {
+        const w = await openWithRules([instance('one', 'SHARED', [ACME]), instance('two', 'EXCLUSIVE')])
+        expect(w.find('[data-testid="internal-dtrack-hint"]').text()).toContain('one license policy and one set of package rules')
+        await press(w, 'one', 'remove')
+        await press(w, 'one', 'set-sharing')
+        await press(w, 'two', 'set-sharing')
+        await press(w, 'two', 'assign')
+        await choose(w, 'u-acme')
+        await proceed()
+        const texts = ['A copy of both is kept for Acme.', 'Its license policy and package rules stay', 'change and delete all of its package rules',
+            'a copy of the license policy and package rules of one']
+        expect(confirmations()).toHaveLength(texts.length)
+        texts.forEach((text, n) => expect(confirmations()[n].text).toContain(text))
+    })
+
+    it.each(['PENDING', 'FAILED'])('rules that read %s are told where no license policy is stored', async (state) => {
+        served.internalDtrackComponentRules = (v: any) => rules(v.name === 'two' ? state : 'IN_EFFECT')
+        await assignTo([instance('one', 'SHARED'), instance('two', 'SHARED')], 'two', 'u-acme')
+        expect(confirmations()[0].text).toContain(`(${state})`)
+        expect(confirmations()[0].text).toContain('violations of earlier package rules.')
+    })
+
+    it.each([
+        ['rules that are applied', rules('IN_EFFECT')],
+        ['no rules', { rules: [] }],
+        ['only rules that are switched off', rules('DISABLED')],
+        ['an instance without an answer', null],
+        ['a backend without package rules', REFUSED]
+    ])('%s: nothing is said about an earlier change', async (_n, answer) => {
+        served.internalDtrackComponentRules = answer
+        await assignTo([instance('two', 'SHARED')], 'two', 'u-acme')
+        expect(confirmations()[0].text).toMatch(/release rules that read them can act on them\.$/)
+    })
+
+    it('a failed read of the rules: the error and no confirmation', async () => {
+        served.internalDtrackComponentRules = new Error('down')
+        await assignTo([instance('two', 'SHARED')], 'two', 'u-acme')
+        expect(inDialog('assign-error')!.textContent).toBe('down')
+        expect(fire).not.toHaveBeenCalled()
+    })
+
+    it('an edition without them does not ask for them', async () => {
+        const w = await open([instance('one', 'SHARED')])
+        await press(w, 'one', 'assign')
+        await choose(w, 'u-acme')
+        await proceed()
+        expect(confirmations()[0].text).not.toContain('package rules')
+        expect(reads('internalDtrackComponentRules')).toHaveLength(0)
+    })
+})
