@@ -66,15 +66,17 @@
                 </div>
             </n-popover>
         </div>
-        <n-skeleton v-if="isLoading" height="220px" :sharp="false" />
-        <n-empty v-else-if="hasNoData" style="height: 220px;" :description="`No findings reported for the last ${props.daysBack} days`" size="large" />
-        <div v-else id="findingsOverTimeVis"></div>
+        <n-alert v-if="chartNotice" :type="chartNotice.type" :show-icon="false" style="margin: 8px 0;" data-testid="chart-statistics-notice">{{ chartNotice.text }}</n-alert>
+        <n-skeleton v-if="isLoading || isEmptyUnexplained" height="220px" :sharp="false" />
+        <n-empty v-else-if="hasNoData && !chartNotice" style="height: 220px;" :description="`No findings reported for the last ${props.daysBack} days`" size="large" />
+        <div v-else-if="!hasNoData" id="findingsOverTimeVis"></div>
         <vulnerability-modal
             v-model:show="showFindingsPerDayModal"
             :component-name="findingsPerDayModalTitle"
             version=""
             :data="findingsPerDayData"
-            :loading="findingsPerDayLoading"
+            :loading="findingsPerDayLoading || isDayUnexplained"
+            :notice="dayNotice"
             :org-uuid="orgUuid"
             :component-uuid="props.componentUuid"
             :branch-uuid="props.branchUuid"
@@ -110,10 +112,11 @@ export default {
 import { ref, Ref, computed, onMounted, onBeforeUnmount, watch, toRaw, nextTick } from 'vue'
 import { useStore } from 'vuex'
 import { useRoute } from 'vue-router'
-import { NSkeleton, NEmpty, NModal, NPopover, NCheckbox, useNotification, NotificationType } from 'naive-ui'
+import { NAlert, NSkeleton, NEmpty, NModal, NPopover, NCheckbox, useNotification, NotificationType } from 'naive-ui'
 import gql from 'graphql-tag'
 import graphqlClient from '@/utils/graphql'
 import { processMetricsData } from '@/utils/metrics'
+import { dayNoticeText, homeNotice, useStatisticsCheck } from '@/utils/findingsStatistics'
 import constants from '@/utils/constants'
 import * as vegaEmbed from 'vega-embed'
 import VulnerabilityModal from './VulnerabilityModal.vue'
@@ -224,6 +227,21 @@ const directFindingsSeverity: Ref<string> = ref('')
 const directFindingsType: Ref<string> = ref('')
 const directFindingsKev: Ref<boolean> = ref(false)
 
+// A chart of the organization or a perspective shows daily statistics, which can be out of date; the charts of a component
+// and a branch do not. The chart and the view of a day each keep the status that was read together with their numbers.
+// So numbers that can still change are never taken from the cache, where they would be older than the status.
+const showsStatistics = computed(() => props.type === 'ORGANIZATION' || props.type === 'PERSPECTIVE')
+const { check: chartCheck, load: loadChartCheck } = useStatisticsCheck()
+const { check: dayCheck, load: loadDayCheck } = useStatisticsCheck()
+const shownDay = ref({ hasRow: true, isPresentDay: false })
+
+const chartNotice = computed(() => showsStatistics.value ? homeNotice(chartCheck.value, hasNoData.value) : null)
+const isEmptyUnexplained = computed(() => showsStatistics.value && hasNoData.value && !chartCheck.value)
+const dayNotice = computed(() => showsStatistics.value && !findingsPerDayLoading.value
+    ? dayNoticeText(dayCheck.value, shownDay.value)
+    : '')
+const isDayUnexplained = computed(() => showsStatistics.value && !shownDay.value.hasRow && !dayCheck.value)
+
 // Route-based query params for findings per day display
 const showFindingsPerDay = computed(() => route.query.display === 'findingsPerDay' && route.query.date)
 const findingsPerDayDate = computed(() => route.query.date as string || '')
@@ -278,6 +296,7 @@ async function computeAnalyticsMetricsForDate(date: string) {
         const result = resp.data?.computeAnalyticsMetricsForDate
         if (result) {
             notify('success', 'Analytics Refresh', `Metrics computed. Last scanned: ${result.lastScanned || 'N/A'}`)
+            if (showsStatistics.value) fetchFindingsPerDay(date, true)
         } else {
             notify('warning', 'Analytics Refresh', 'No response received from analytics computation.')
         }
@@ -481,11 +500,24 @@ async function openFindingsModal(date: string, severity: string = '', typeParam:
     await fetchFindingsPerDay(date)
 }
 
-async function fetchFindingsPerDay(dateOverride?: string) {
+// Shows the statistics of a day, or an empty list when the day has none
+function showDay(row: any, field: string, args: Record<string, string>) {
+    shownDay.value.hasRow = !!row
+    findingsPerDayData.value = row ? processMetricsData(row) : []
+    // A day can be computed later, so its absence is not kept
+    if (!row) graphqlClient.cache.evict({ id: 'ROOT_QUERY', fieldName: field, args })
+}
+
+async function fetchFindingsPerDay(dateOverride?: string, computedAgain = false) {
     const dateToUse = dateOverride
     if (!dateToUse) return
     
     findingsPerDayLoading.value = true
+    const isPresentDay = dateToUse === new Date().toISOString().split('T')[0]
+    shownDay.value = { hasRow: true, isPresentDay }
+    // The present day is not kept either: after midnight UTC the cache would show it as the finished day
+    const fetchPolicy = isPresentDay ? 'no-cache' : computedAgain ? 'network-only' : 'cache-first'
+    if (showsStatistics.value && orgUuid.value) loadDayCheck(orgUuid.value, props.perspectiveUuid)
     try {
         let response
         if (props.type === 'ORGANIZATION') {
@@ -502,12 +534,10 @@ async function fetchFindingsPerDay(dateOverride?: string) {
                     orgUuid: orgUuid.value,
                     date: dateToUse
                 },
-                fetchPolicy: 'cache-first'
+                fetchPolicy
             })
             
-            if (response.data.findingsPerDay) {
-                findingsPerDayData.value = processMetricsData(response.data.findingsPerDay)
-            }
+            showDay(response.data.findingsPerDay, 'findingsPerDay', { orgUuid: orgUuid.value, date: dateToUse })
         } else if (props.type === 'BRANCH') {
             if (!props.branchUuid) return
             response = await graphqlClient.query({
@@ -562,12 +592,11 @@ async function fetchFindingsPerDay(dateOverride?: string) {
                     perspectiveUuid: props.perspectiveUuid,
                     date: dateToUse
                 },
-                fetchPolicy: 'cache-first'
+                fetchPolicy
             })
             
-            if (response.data.findingsPerDayByPerspective) {
-                findingsPerDayData.value = processMetricsData(response.data.findingsPerDayByPerspective)
-            }
+            showDay(response.data.findingsPerDayByPerspective, 'findingsPerDayByPerspective',
+                { perspectiveUuid: props.perspectiveUuid, date: dateToUse })
         }
     } catch (error) {
         console.error('Error fetching findings per day:', error)
@@ -584,6 +613,7 @@ function endOfToday(): Date {
 
 async function fetchVulnerabilityViolationAnalytics() {
     isLoading.value = true
+    if (showsStatistics.value && orgUuid.value) loadChartCheck(orgUuid.value, props.perspectiveUuid)
     try {
         let resp
         if (props.type === 'ORGANIZATION') {
@@ -606,7 +636,7 @@ async function fetchVulnerabilityViolationAnalytics() {
                     dateFrom: dateFromValue,
                     dateTo: dateToValue
                 },
-                fetchPolicy: 'cache-first'
+                fetchPolicy: 'no-cache'
             })
             
             if (resp.data.vulnerabilitiesViolationsOverTime) {
@@ -693,7 +723,7 @@ async function fetchVulnerabilityViolationAnalytics() {
                     dateFrom: dateFromValue,
                     dateTo: dateToValue
                 },
-                fetchPolicy: 'cache-first'
+                fetchPolicy: 'no-cache'
             })
             
             if (resp.data.vulnerabilitiesViolationsOverTimeByPerspective) {
