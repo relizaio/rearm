@@ -11,6 +11,8 @@ Generic integrations with ReARM can be done using [ReARM CLI](./rearmcli).
 3. [Azure DevOps](./ado)
 4. [Jenkins](./jenkins)
 
+Repository properties for [Property Patterns](../workflows/bundling#property-patterns), from GitHub custom properties or from any CI: [Repository Properties from GitHub and CI](./githubCustomProperties).
+
 ## Notification Integrations
 1. [Slack](./slack)
 2. [Microsoft Teams](./msteams)

@@ -24,7 +24,7 @@ To add a pattern, click `Add Pattern` button and enter a Java regex pattern. For
 Pattern-matched dependencies are automatically included in auto-integrate when their releases arrive.
 
 ### Property Patterns {#property-patterns}
-A Property Pattern matches components by the properties of their VCS repository instead of by name. Properties come into ReARM from GitHub custom properties through the org-wide sync, [`rearm syncgithubproperties`](../integrations/rearmcli#syncgithubproperties), or from a repository's own pipeline. Name patterns keep their Java regex; Property Patterns use no regex: keys and values are compared exactly.
+A Property Pattern matches components by the properties of their VCS repository instead of by name. Properties come into ReARM from GitHub custom properties through the org-wide sync, [`rearm syncgithubproperties`](../integrations/rearmcli#syncgithubproperties), or from a repository's own pipeline ([Repository Properties from GitHub and CI](../integrations/githubCustomProperties)). Name patterns keep their Java regex; Property Patterns use no regex: keys and values are compared exactly.
 
 #### Conditions
 A Property Pattern has 1 to 8 conditions, and a component matches only when every condition holds. A condition is a property key and 1 to 200 values. It holds when the component's repository has a property, from a source the pattern accepts, with exactly that key and a value equal to one of the condition's values.
@@ -42,8 +42,8 @@ Every property in ReARM carries the source that wrote it. ReARM derives the sour
 | Source | Written by | Accepting it trusts |
 |---|---|---|
 | `ORG_SYNC` | a credential with organization-wide write, as the org-wide sync uses | anything that holds that credential. Keep it to the one sync job. |
-| `CI_KEY` | an API key used by the repository's own pipeline | any job holding the key |
-| `CI_FEDERATED` | the repository's federated identity, writing from its base branch | any writer who can land on the repository's base branch, and anyone who may change which branch is the base branch in ReARM |
+| `CI_KEY` | an API key with write on the repository's components, used by a pipeline; or a federated CI run that does not meet the `CI_FEDERATED` conditions (another branch, a pull request, another repository) | any job holding an API key that may write the repository, and any federated CI run that a trust rule lets write the repository's components but that is not Federated CI from the base branch: runs from other branches, from pull requests, or from other repositories |
+| `CI_FEDERATED` | the repository's federated identity, writing from its base branch | any writer who can land on the repository's base branch, and anyone who may change which branch is the base branch in ReARM; also code that the base branch's workflows run with a federated identity, for example `workflow_run` and `issue_comment` runs started by others (see [What accepting a source trusts](../integrations/githubCustomProperties#trust)) |
 
 A repository has at most one set of properties per source, of at most 200 properties and 100 different keys. The org-wide sync replaces the `ORG_SYNC` set of each repository it names and leaves the other sources' sets alone.
 
@@ -67,7 +67,7 @@ A pattern places a component when it matches and resolves a target branch of tha
 A Property Pattern saved without a status is *Transient*. Choose *Required* only on purpose.
 
 ::: warning Required with a property source
-Under a *Required* pattern, a matched component that has no Assembled release holds back auto-integrate: no new Product release is created from that Feature Set until the component has one. So whoever can write an accepted source can stop the Product's auto-integrate by giving the matching property to a repository whose component has no Assembled release yet, for example a new component. With `CI_KEY` or `CI_FEDERATED` accepted, that is any job holding the repository's key, or anyone who can land on its base branch. To release the Product again, add a manual dependency for that component with status *Ignored*, or with *Include in Auto-Integrate* set to *No*: a property never overrides a manual dependency.
+Under a *Required* pattern, a matched component that has no Assembled release holds back auto-integrate: no new Product release is created from that Feature Set until the component has one. So whoever can write an accepted source can stop the Product's auto-integrate by giving the matching property to a repository whose component has no Assembled release yet, for example a new component. With `CI_KEY` or `CI_FEDERATED` accepted, that is any job holding a key that may write the repository, any federated CI run a trust rule lets write its components (from any branch, pull request or repository), or anyone who can land on its base branch (see [What accepting a source trusts](../integrations/githubCustomProperties#trust)). To release the Product again, add a manual dependency for that component with status *Ignored*, or with *Include in Auto-Integrate* set to *No*: a property never overrides a manual dependency.
 :::
 
 #### Who may add or change a Property Pattern

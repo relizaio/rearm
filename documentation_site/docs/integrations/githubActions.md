@@ -13,3 +13,5 @@
 Make commits created through the GitHub web UI (the Merge button, edit-in-browser, etc.) verify in ReARM by enrolling GitHub's web-flow key on a committer.
 
 ## 6. [Federated (keyless) login: authenticate to ReARM without a stored secret](./githubActionsFederated)
+
+## 7. [Repository custom properties: send them to ReARM for Property Patterns](./githubCustomProperties)

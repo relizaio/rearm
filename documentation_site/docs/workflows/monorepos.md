@@ -313,6 +313,12 @@ Splitting a monorepo into Components raises the obvious question: what represent
 
 This composes especially well with monorepos, since the components you just split apart usually share a naming convention. A [dependency pattern](./bundling#dependency-patterns) such as `^myorg-.*` picks up every component in the repository — including ones you add later — without editing the Feature Set each time. From there the Product release is what you deploy and track through [instances and delivery](./devops).
 
+### Property Patterns in a monorepo {#property-patterns-in-a-monorepo}
+
+A [Property Pattern](./bundling#property-patterns) matches by the properties of the VCS repository, and properties belong to the repository, not to a component: every component of a monorepo gets the same properties, so they all match or miss a Property Pattern together. Make exceptions as you do today: a manual dependency with status *Ignored*, or with *Include in Auto-Integrate* set to *No*, or a name pattern. A manual dependency always wins over a pattern.
+
+Writing a monorepo's properties from its pipeline needs a credential with write on every component of the repository: an organization read-write key, a Free Form key or a federated identity with write on each, or a component key only when its component is the repository's only one. So one component's key cannot write the set of a repository it shares with other components. Several jobs of a monorepo may write the same repository's set; the last write with the newest time wins. See [Repository Properties from GitHub and CI](../integrations/githubCustomProperties).
+
 ## Other CI systems
 
 Nothing in the approach is GitHub-specific. Any pipeline that can run the CLI and `git diff` can gate a build the same way — the pattern below is what the actions do internally, and it drops into [GitLab CI](/integrations/gitlab), [Jenkins](/integrations/jenkins) or [Azure DevOps](/integrations/ado):
