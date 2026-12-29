@@ -3,7 +3,7 @@ import { scanBlockedText, type DtrackKeyState } from './dtrackKeyState'
 
 /** FDAW-526 architecture test 6: what a release page says about a stored refusal. */
 const state = (over: Partial<DtrackKeyState>): DtrackKeyState => ({
-    rejected: true, httpStatus: 401, rejectedAt: '2026-12-25T15:30:00Z', during: 'submit', message: null, ...over
+    rejected: true, httpStatus: 401, rejectedAt: '2026-12-25T15:30:00Z', during: 'SUBMIT', message: null, ...over
 })
 
 describe('FDAW-526 scanBlockedText', () => {
