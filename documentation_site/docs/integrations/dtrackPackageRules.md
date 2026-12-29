@@ -100,6 +100,8 @@ Packages published more than two years ago:
 has(component.published_at) && component.published_at < now - duration("730d")
 ```
 
+A new package can be missing at first, see [After you save](#after-you-save).
+
 ## What a rule sees
 
 Dependency-Track evaluates a rule for one package at a time. The rule can read three variables:
@@ -121,7 +123,7 @@ Dependency-Track evaluates a rule for one package at a time. The rule can read t
 | `resolved_license` | the license, if Dependency-Track knows it: `id`, `name`, `groups`, `is_osi_approved`, `is_fsf_libre`, `is_deprecated_id`, `is_custom` |
 | `license_name` | the name of a license that Dependency-Track does not know |
 | `license_expression` | a license expression, for example `MIT OR Apache-2.0` |
-| `published_at`, `latest_version`, `latest_version_published_at` | filled only when Dependency-Track could look the package up. Empty for a package that the package exclusions of its organization cover. |
+| `published_at`, `latest_version`, `latest_version_published_at` | filled only when Dependency-Track could look the package up, and for a new package often only after its first check, see [After you save](#after-you-save). Empty for a package that the package exclusions of its organization cover. |
 | `is_internal` | true only for a package that the package exclusions of its organization cover |
 | `classifier` | always `LIBRARY` |
 | hashes, `properties`, `scope` | always empty |
@@ -146,10 +148,10 @@ Dependency-Track evaluates a rule for one package at a time. The rule can read t
 ## What an expression can use
 
 - Comparisons, `&&`, `||`, `!`, `in`, and `has(...)` to test whether a field is filled.
-- `exists`, `exists_one`, `all`, `filter` and `map` to go through a list, and `size()` to count it.
+- `exists`, `exists_one`, `all`, `filter` and `map` to go through a list, and `size()` to count it. `map` can pick or convert a value, but not build a longer one.
 - For text: `startsWith`, `endsWith`, `contains`, `matches`, `lowerAscii`, `split` and others.
 - For time: `duration("90d")` and `timestamp("2026-01-31T00:00:00Z")`.
-- Functions of Dependency-Track: `component.matches_range(...)`, `component.compare_age(...)`, `spdx_expr_allows(...)` and `spdx_expr_requires_any(...)`.
+- Functions of Dependency-Track: `component.matches_range(...)`, `component.compare_age(">", "P730D")`, `spdx_expr_allows(...)` and `spdx_expr_requires_any(...)`.
 
 Not available:
 
@@ -209,8 +211,9 @@ System Settings shows the state of the rules:
 | `DISABLED` | The rule is switched off. |
 
 - **The number of groups does not change.** When the number of groups still to be checked stays the same for a day without new uploads, the backend log has the reason. See also [When the check takes long](#when-the-check-takes-long).
-- **`IN_EFFECT` in amber instead of green** means that ReARM does not read some groups of packages at present. The text beside the state gives their number. The Dependency-Track card on the Integrations page of their organization shows the reason.
+- **`IN_EFFECT` in amber instead of green** means that ReARM does not read some groups of packages at present. The text beside the state gives their number. The Dependency-Track card on the Integrations page shows the reason to the administrators of their organization.
 - **Packages that are scanned for the first time** while the rules are not applied yet can show no violation of a rule. Wait for `IN_EFFECT` before you rely on the result.
+- **Rules on publication dates and latest versions** can miss new packages at first, also when the state is `IN_EFFECT`. Dependency-Track looks a new package up while it checks it, and does not wait for the answer. This concerns `published_at`, `latest_version`, `latest_version_published_at` and `compare_age`. The violations appear when the group of packages was checked again and ReARM has read the result, for example after `Re-analyze`.
 - **When a rule is refused, switched off or deleted,** its violations are removed from releases as the packages are checked again. A ReARM rule that reads the number of violations can then pass where it failed before.
 - **What a ReARM rule already did** because of a violation, such as rejecting a release or sending an email, is not taken back.
 
@@ -221,7 +224,7 @@ It is no fault if the check takes long, as long as the number of groups still to
 If the number has not gone down for 30 minutes and no vulnerability data is being loaded:
 
 1. Switch off the rule that was added or changed last.
-2. Wait until the state is no longer `PENDING`.
+2. Wait until the state is no longer `PENDING`. If no other rule is switched on, wait two minutes.
 3. Restart Dependency-Track, or ask whoever deploys ReARM to do it. An evaluation that hangs ends only with a restart. Switching a rule off or deleting it stops new evaluations of it, not one that is already running.
 
 If this does not help, the cause is not a package rule.
