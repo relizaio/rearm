@@ -17,6 +17,8 @@ const ROW = { __typename: 'M', vulnerabilityDetails: [{ __typename: 'V', purl: '
     analysisState: null, analysisDate: null, attributedAt: null, knownExploited: false, aliases: [], sources: [], severities: [] }],
 violationDetails: [], weaknessDetails: [] }
 
+const TWO = { ...ROW, vulnerabilityDetails: [...ROW.vulnerabilityDetails, { ...ROW.vulnerabilityDetails[0], vulnId: 'CVE-2099-0002' }] }
+
 const answers = { status: null as any, points: [] as any[], row: null as any }
 const { client, requests, asked } = answeringClient(name => {
     if (name === 'findingsStatisticsStatus') return answers.status
@@ -100,6 +102,22 @@ describe('the chart', () => {
         expect(w.text()).toContain(NOTHING)
     })
 
+    it('reads its numbers again with its status, for the same dates too', async () => {
+        const dates = { dateFrom: new Date('2026-11-01T00:00:00Z'), dateTo: new Date('2026-12-29T00:00:00Z') }
+        const w = await open({ ...SCOPES[0][1], ...dates })
+        expect(w.text()).toContain(NOTHING)
+        await w.setProps({ ...SCOPES[1][1] })
+        await flushPromises()
+        answers.points = POINTS
+        await w.setProps({ ...SCOPES[0][1], perspectiveUuid: '' })
+        await flushPromises()
+        expect(w.text()).not.toContain(NOTHING)
+        await w.setProps({ ...SCOPES[1][1] })
+        await flushPromises()
+        expect(w.text()).not.toContain(NOTHING)
+        expect(asked('findingsStatisticsStatus')).toHaveLength(4)
+    })
+
     it('asks again for another perspective', async () => {
         const w = await open(SCOPES[1][1])
         await w.setProps({ perspectiveUuid: 'p2' })
@@ -161,6 +179,45 @@ describe.each(SCOPES)('the view of a day of %s', (_name, props) => {
         expect(day(w).notice).toBe(NOT_COMPUTED_FOR_DAY)
         expect(day(w).data).toEqual([])
     })
+
+    it('shows the present day as it is now, and an earlier day from the cache', async () => {
+        const field = props.type === 'PERSPECTIVE' ? 'findingsPerDayByPerspective' : 'findingsPerDay'
+        const w = await open(props)
+        const openDay = async (date: string) => {
+            route.query = {}
+            await flushPromises()
+            route.query = { display: 'findingsPerDay', date }
+            await flushPromises()
+        }
+        Object.assign(answers, { status: old, row: ROW })
+        await openDay(PAST)
+        await openDay(TODAY)
+        expect(day(w).notice).toBe(HOME_TEXT)
+        expect(day(w).data).toHaveLength(1)
+        Object.assign(answers, { status: status('CURRENT'), row: TWO })
+        await openDay(TODAY)
+        expect(day(w).notice).toBe('')
+        expect(day(w).data).toHaveLength(2)
+        await openDay(PAST)
+        expect(day(w).data).toHaveLength(1)
+        expect(asked(field).map(r => r.variables.date)).toEqual([PAST, TODAY, TODAY])
+    })
+
+    it('does not show the last answer of the present day as the finished day', async () => {
+        vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T23:50:00Z') })
+        try {
+            answers.row = ROW
+            route.query = { display: 'findingsPerDay', date: '2026-12-29' }
+            const before = await open(props)
+            expect(day(before).data).toHaveLength(1)
+            vi.setSystemTime(new Date('2026-12-30T00:10:00Z'))
+            answers.row = TWO
+            const after = await open(props)
+            expect(day(after).data).toHaveLength(2)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
 })
 
 describe('the view of a day', () => {
@@ -219,7 +276,7 @@ describe('the view of a day', () => {
         const w = await open(SCOPES[0][1])
         expect(day(w).notice).toBe(HOME_TEXT)
         answers.status = status('CURRENT')
-        answers.row = { ...ROW, vulnerabilityDetails: [...ROW.vulnerabilityDetails, { ...ROW.vulnerabilityDetails[0], vulnId: 'CVE-2099-0002' }] }
+        answers.row = TWO
         day(w).onRefreshAction()
         await flushPromises()
         await flushPromises()

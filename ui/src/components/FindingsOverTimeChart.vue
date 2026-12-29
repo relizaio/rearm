@@ -229,6 +229,7 @@ const directFindingsKev: Ref<boolean> = ref(false)
 
 // A chart of the organization or a perspective shows daily statistics, which can be out of date; the charts of a component
 // and a branch do not. The chart and the view of a day each keep the status that was read together with their numbers.
+// So numbers that can still change are never taken from the cache, where they would be older than the status.
 const showsStatistics = computed(() => props.type === 'ORGANIZATION' || props.type === 'PERSPECTIVE')
 const { check: chartCheck, load: loadChartCheck } = useStatisticsCheck()
 const { check: dayCheck, load: loadDayCheck } = useStatisticsCheck()
@@ -295,7 +296,7 @@ async function computeAnalyticsMetricsForDate(date: string) {
         const result = resp.data?.computeAnalyticsMetricsForDate
         if (result) {
             notify('success', 'Analytics Refresh', `Metrics computed. Last scanned: ${result.lastScanned || 'N/A'}`)
-            if (showsStatistics.value) fetchFindingsPerDay(date, 'network-only')
+            if (showsStatistics.value) fetchFindingsPerDay(date, true)
         } else {
             notify('warning', 'Analytics Refresh', 'No response received from analytics computation.')
         }
@@ -507,12 +508,15 @@ function showDay(row: any, field: string, args: Record<string, string>) {
     if (!row) graphqlClient.cache.evict({ id: 'ROOT_QUERY', fieldName: field, args })
 }
 
-async function fetchFindingsPerDay(dateOverride?: string, fetchPolicy: 'cache-first' | 'network-only' = 'cache-first') {
+async function fetchFindingsPerDay(dateOverride?: string, computedAgain = false) {
     const dateToUse = dateOverride
     if (!dateToUse) return
     
     findingsPerDayLoading.value = true
-    shownDay.value = { hasRow: true, isPresentDay: dateToUse === new Date().toISOString().split('T')[0] }
+    const isPresentDay = dateToUse === new Date().toISOString().split('T')[0]
+    shownDay.value = { hasRow: true, isPresentDay }
+    // The present day is not kept either: after midnight UTC the cache would show it as the finished day
+    const fetchPolicy = isPresentDay ? 'no-cache' : computedAgain ? 'network-only' : 'cache-first'
     if (showsStatistics.value && orgUuid.value) loadDayCheck(orgUuid.value, props.perspectiveUuid)
     try {
         let response
@@ -632,7 +636,7 @@ async function fetchVulnerabilityViolationAnalytics() {
                     dateFrom: dateFromValue,
                     dateTo: dateToValue
                 },
-                fetchPolicy: 'cache-first'
+                fetchPolicy: 'no-cache'
             })
             
             if (resp.data.vulnerabilitiesViolationsOverTime) {
@@ -719,7 +723,7 @@ async function fetchVulnerabilityViolationAnalytics() {
                     dateFrom: dateFromValue,
                     dateTo: dateToValue
                 },
-                fetchPolicy: 'cache-first'
+                fetchPolicy: 'no-cache'
             })
             
             if (resp.data.vulnerabilitiesViolationsOverTimeByPerspective) {
