@@ -520,7 +520,8 @@
                         </n-dropdown>
                     </div>
                     <h3 style="margin-top: 10px;">Most Vulnerable {{ displayVulnerableComponentType() }}</h3>
-                    <n-spin :show="vulnerableComponentsLoading" style="min-height: 150px;">
+                    <n-spin :show="vulnerableComponentsLoading || isVulnerableEmptyUnexplained" style="min-height: 150px;">
+                        <n-alert v-if="vulnerableNotice" :type="vulnerableNotice.type" :show-icon="false" style="margin-bottom: 8px;" data-testid="vulnerable-statistics-notice">{{ vulnerableNotice.text }}</n-alert>
                         <ol v-if="mostVulnerableComponents.length">
                             <li v-for="item in mostVulnerableComponents" :key="item.id" style="margin-bottom: 6px;">
                                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
@@ -539,7 +540,7 @@
                                 </div>
                             </li>
                         </ol>
-                        <div v-else>No vulnerable {{ displayVulnerableComponentType().toLowerCase() }} found.</div>
+                        <div v-else-if="!vulnerableNotice && !isVulnerableEmptyUnexplained">No vulnerable {{ displayVulnerableComponentType().toLowerCase() }} found.</div>
                     </n-spin>
                 </n-gi>
                 <n-gi v-if="dashView === 'security'" span="1">
@@ -573,12 +574,13 @@ export default {
 }
 </script>
 <script lang="ts" setup>
-import { NTabs, NTabPane, NInputGroup, NInput, NInputNumber, NButton, NDropdown, NForm, NModal, NDataTable, NSelect, NFormItem, NDatePicker, NTooltip, DataTableColumns, NIcon, NGrid, NGi, NDivider, NRadioButton, NRadioGroup, NProgress, NSpin, NTag, NSpace, NAutoComplete, NCheckbox, useNotification, NotificationType } from 'naive-ui'
+import { NAlert, NTabs, NTabPane, NInputGroup, NInput, NInputNumber, NButton, NDropdown, NForm, NModal, NDataTable, NSelect, NFormItem, NDatePicker, NTooltip, DataTableColumns, NIcon, NGrid, NGi, NDivider, NRadioButton, NRadioGroup, NProgress, NSpin, NTag, NSpace, NAutoComplete, NCheckbox, useNotification, NotificationType } from 'naive-ui'
 import { useStore } from 'vuex'
 import { ComputedRef, h, computed, ref, Ref, onMounted, watch, toRaw } from 'vue'
 import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import GqlQueries from '../utils/graphqlQueries'
+import { homeNotice, useStatisticsCheck } from '../utils/findingsStatistics'
 import { branchScopeOf } from '../utils/releaseBranchScope'
 import InstanceHistory from './InstanceHistory.vue'
 import { RouterLink } from 'vue-router'
@@ -1288,10 +1290,15 @@ function handleVulnerableTypeSelect (key: string | number) {
 }
 const vulnerableComponentsLoading = ref(false)
 const mostVulnerableComponents: Ref<any[]> = ref([])
+const { check: vulnerableCheck, load: loadVulnerableCheck } = useStatisticsCheck()
+const vulnerableNotice = computed(() => homeNotice(vulnerableCheck.value, !mostVulnerableComponents.value.length))
+// The list is empty, and it is not known yet whether that means that nothing was found
+const isVulnerableEmptyUnexplained = computed(() => !!myorg.value?.uuid && !mostVulnerableComponents.value.length && !vulnerableCheck.value)
 
 async function fetchMostVulnerableComponents () {
     if (!myorg.value?.uuid) return
     vulnerableComponentsLoading.value = true
+    loadVulnerableCheck(myorg.value.uuid, myperspective.value)
     try {
         const response = await graphqlClient.query({
             query: gql`
