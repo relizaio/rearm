@@ -57,8 +57,8 @@ describe('ReleaseView names a refused Dependency-Track key (FDAW-526)', () => {
 
     it('the three release-badge calls pass the key state', () => {
         expect(count(script, 'getReleaseScanStatus(')).toBe(3)
-        expect(count(script, 'getReleaseScanStatus(updatedRelease.value, dtrackConfigured.value, dtrackKeyState.value)')).toBe(1)
-        expect(count(script, 'getReleaseScanStatus(child, dtrackConfigured.value, dtrackKeyState.value)')).toBe(2)
+        expect(count(script, 'getReleaseScanStatus(updatedRelease.value, dtrackConfigured.value, dtrackKeyState.value, bearHold.value)')).toBe(1)
+        expect(count(script, 'getReleaseScanStatus(child, dtrackConfigured.value, dtrackKeyState.value, bearHold.value)')).toBe(2)
     })
 
     it('imports the helper and the type from dtrackKeyState', () => {
