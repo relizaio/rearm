@@ -6,6 +6,7 @@ package io.reliza.service.readiness;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -226,7 +227,7 @@ class ReadinessRulesTest {
 		ReadinessContext ctx = new ReadinessContext(new ReleaseData(), component(ComponentType.PRODUCT), null,
 				ReadinessFixtures.passingCheck(null), 0, ReadinessFixtures.noFindings(null), List.of(), null);
 		assertEquals(List.of(), ctx.optionalPartsOffItems());
-		List<ReadinessItem> items = new java.util.ArrayList<>(OFF_ITEMS);
+		List<ReadinessItem> items = new ArrayList<>(OFF_ITEMS);
 		ReadinessContext copied = new ReadinessContext(new ReleaseData(), component(ComponentType.PRODUCT), null,
 				ReadinessFixtures.passingCheck(null), 2, ReadinessFixtures.noFindings(null), List.of(), items);
 		items.clear();

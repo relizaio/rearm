@@ -344,7 +344,7 @@ class EventActivationMapBuilderTest {
         UUID instUuid = UUID.randomUUID();
         UUID compUuid = UUID.randomUUID();
         InstanceDeploymentChangedPayload payload = new InstanceDeploymentChangedPayload(
-                new InstanceRef(instUuid, "test.relizahub.com", "test", "PRODUCTION", "STANDALONE_INSTANCE"),
+                new InstanceRef(instUuid, "test.example.net", "test", "PRODUCTION", "STANDALONE_INSTANCE"),
                 4, 5,
                 List.of(new InstanceDeploymentItem(ComponentType.PRODUCT, "Reliza", "reliza",
                         UpdateStatus.CONVERGED, "26.02.4.14", null, null, compUuid, UUID.randomUUID())),
@@ -363,7 +363,7 @@ class EventActivationMapBuilderTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> inst = (Map<String, Object>) event.get("instance");
         assertNotNull(inst);
-        assertEquals("test.relizahub.com", inst.get("uri"));
+        assertEquals("test.example.net", inst.get("uri"));
         assertEquals("PRODUCTION", inst.get("environment"));
         assertEquals(instUuid.toString(), inst.get("uuid"));
 

@@ -14,6 +14,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
 
+import io.reliza.model.TrustAction;
+import io.reliza.model.UncontrolledRisks;
+import io.reliza.model.dto.ReleaseVexImport;
+import io.reliza.service.VexAttestationBridge;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.Resource;
 
 import io.reliza.common.Utils;
@@ -73,8 +78,8 @@ class ReleaseVexImportApplyIntegrationTest extends ReleaseVexImportTestBase {
 	private static final RiskControl SEGMENTATION = new RiskControl(RiskControlType.COMPENSATING, "Network segmentation");
 	private static final RiskControl LABEL = new RiskControl(RiskControlType.LABELING, "Stated in the instructions");
 
-	@org.springframework.beans.factory.annotation.Autowired
-	private io.reliza.service.VexAttestationBridge vexAttestationBridge;
+	@Autowired
+	private VexAttestationBridge vexAttestationBridge;
 
 	private VulnAnalysisData.AnalysisHistory newest(VulnAnalysisData va) {
 		return va.getAnalysisHistory().get(va.getAnalysisHistory().size() - 1);
@@ -251,7 +256,7 @@ class ReleaseVexImportApplyIntegrationTest extends ReleaseVexImportTestBase {
 		});
 		String doc = cdxDoc(entry(c1, exploitableAnalysis("New details from the import"), null, w.purl()));
 		ReleaseVexImportPreview p = preview(u, w, doc, AnalysisScope.RELEASE);
-		assertEquals(io.reliza.model.TrustAction.AUTO_ACCEPT, row(p, c1).verdict());
+		assertEquals(TrustAction.AUTO_ACCEPT, row(p, c1).verdict());
 		assertNull(row(p, c1).demotionReason());
 
 		ReleaseVexImportResult r = apply(u, w, doc, AnalysisScope.RELEASE, "AUTO_ACCEPT", p.documentDigest(), p.rows());
@@ -295,7 +300,7 @@ class ReleaseVexImportApplyIntegrationTest extends ReleaseVexImportTestBase {
 		assertTrue(exportedDetail.startsWith(onOneLine + " | Discovery method: "), exportedDetail);
 		// Over the record it was exported from: SAME (T-2 (g) on the real exporter).
 		ReleaseVexImportPreview same = preview(u, source, exported, AnalysisScope.RELEASE);
-		assertEquals(io.reliza.model.dto.ReleaseVexImport.ReleaseVexImportChange.SAME, row(same, c1).change(),
+		assertEquals(ReleaseVexImport.ReleaseVexImportChange.SAME, row(same, c1).change(),
 				"row " + row(same, c1) + " of " + exported);
 		assertTrue(row(same, c1).detailsSuffixRemoved());
 		assertEquals(onOneLine, row(same, c1).details());
@@ -308,8 +313,8 @@ class ReleaseVexImportApplyIntegrationTest extends ReleaseVexImportTestBase {
 		VulnAnalysisData va = storedAnalysis(target, source.purl(), c1, AnalysisScope.RELEASE);
 		assertEquals(onOneLine, newest(va).getDetails());
 		assertEquals(DiscoveryMethod.SUPPLIER_NOTIFICATION, va.getDiscoveryMethod());
-		assertEquals(RiskLevel.LOW, va.getRiskLevel());
-		assertEquals(List.of(SEGMENTATION, LABEL), va.getControls());
+		assertNull(va.getRiskLevel(), "a not-affected export states no risk level (FDAW-400)");
+		assertEquals(List.of(), va.getControls(), "a not-affected export states no controls (FDAW-400)");
 		String again = releaseService.generateCdxVex(rd(target.release()), true, true, null, null);
 		assertEquals(exportedDetail,
 				vulnerability(Utils.OM.readTree(again), c1).path("analysis").path("detail").asString());
@@ -452,7 +457,7 @@ class ReleaseVexImportApplyIntegrationTest extends ReleaseVexImportTestBase {
 		seedFindings(w.release(), finding(w.purl(), c1, VulnerabilitySeverity.HIGH));
 		String doc = cdxDoc(entry(c1, exploitableAnalysis("Reachable"), "high", w.purl()));
 		ReleaseVexImportPreview p = preview(u, w, doc, scope);
-		assertEquals(io.reliza.model.TrustAction.AUTO_ACCEPT, row(p, c1).verdict());
+		assertEquals(TrustAction.AUTO_ACCEPT, row(p, c1).verdict());
 		ReleaseVexImportResult r = apply(u, w, doc, scope, "AUTO_ACCEPT", p.documentDigest(), p.rows());
 		assertEquals(1, r.applied());
 		VulnAnalysisData va = storedAnalysis(w, w.purl(), c1, scope);
@@ -527,7 +532,7 @@ class ReleaseVexImportApplyIntegrationTest extends ReleaseVexImportTestBase {
 		// (ii) the other class: staged with SAME_SCOPE_CONFLICT, then accepted by hand
 		String na = cdxDoc(entry(c1, notAffectedAnalysis(), "high", w.purl()));
 		ReleaseVexImportPreview p = preview(u, w, na, scope);
-		assertEquals(io.reliza.model.TrustAction.STAGE, row(p, c1).verdict());
+		assertEquals(TrustAction.STAGE, row(p, c1).verdict());
 		assertEquals(ImportDemotionReason.SAME_SCOPE_CONFLICT.name(), row(p, c1).demotionReason());
 		ReleaseVexImportResult r2 = apply(u, w, na, scope, "AUTO_ACCEPT", p.documentDigest(), p.rows());
 		assertEquals(1, r2.staged());
@@ -614,7 +619,7 @@ class ReleaseVexImportApplyIntegrationTest extends ReleaseVexImportTestBase {
 		String doc = cdxDoc(entry(c1, exploitableAnalysis("Reachable"), "high", w.purl()));
 
 		ReleaseVexImportPreview p = preview(u, w, doc, AnalysisScope.RELEASE);
-		assertEquals(io.reliza.model.TrustAction.STAGE, row(p, c1).verdict());
+		assertEquals(TrustAction.STAGE, row(p, c1).verdict());
 		assertEquals(ImportDemotionReason.PERSON_DECISION_REQUIRED.name(), row(p, c1).demotionReason());
 
 		ReleaseVexImportResult r = apply(u, w, doc, AnalysisScope.RELEASE, "AUTO_ACCEPT", p.documentDigest(), p.rows());
@@ -628,7 +633,7 @@ class ReleaseVexImportApplyIntegrationTest extends ReleaseVexImportTestBase {
 		ResolvedFinding line = findingAssessmentResolver.resolve(rd(w.release()), null).stream()
 				.filter(l -> c1.equals(l.finding().vulnId())).findFirst().orElseThrow();
 		assertEquals(org.getUuid(), line.record().getUuid());
-		assertTrue(io.reliza.model.UncontrolledRisks.isUncontrolled(line));
+		assertTrue(UncontrolledRisks.isUncontrolled(line));
 	}
 
 	// ---- (n), (o): the stored summary records the issuer decision ------------------------------

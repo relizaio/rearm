@@ -16,6 +16,10 @@ public final class DevClassifiedNote {
 	static final String INCLUDED = "Components your organization classified as Dev (with their nested components) "
 			+ "included in this export: ";
 
+	/** FDAW-385: the classification step or the overlay fill failed, so nothing was left out. */
+	static final String UNAVAILABLE = "ReARM could not read or apply your organization's component classifications "
+			+ "when it made this export: components classified as Dev, if there are any, are listed";
+
 	private DevClassifiedNote() {}
 
 	/** The text for {@code d}: left out or included, with {@code d.nodes()} as a decimal. */

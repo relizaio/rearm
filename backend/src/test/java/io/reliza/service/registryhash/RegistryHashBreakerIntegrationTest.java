@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -105,7 +107,7 @@ class RegistryHashBreakerIntegrationTest extends RegistryHashFetchTestBase {
 	/** T-5, pypi: five JSON answers in a row whose {@code urls[].url} is off the files base pause pypi. */
 	@Test
 	void bFiveRefusedReturnedPypiUrlsPauseTheRegistry() {
-		List<RegistryHashKey> keys = new java.util.ArrayList<>();
+		List<RegistryHashKey> keys = new ArrayList<>();
 		for (int i = 1; i <= 6; i++) {
 			String n = name(i);
 			keys.add(RegistryHashKey.ofPurl("pkg:pypi/" + n + "@1.0", List.of(), RegistryHosts.defaults())
@@ -178,7 +180,7 @@ class RegistryHashBreakerIntegrationTest extends RegistryHashFetchTestBase {
 	void eAnErrorCountsOnlyAfterAnAnswer() {
 		Set<String> before = Set.of(name(1), name(2), name(3), name(4), name(5), name(6));
 		Set<String> after = Set.of(name(8), name(9), name(10), name(11), name(12));
-		java.util.HashSet<String> odd = new java.util.HashSet<>(before);
+		HashSet<String> odd = new HashSet<>(before);
 		odd.addAll(after);
 		lookupFor(odd, (key, ex) -> {
 			if (after.contains(key.name())) {

@@ -2234,6 +2234,8 @@ enum PackagePart {
 	MISSING_INFORMATION
 	METHODS_STATEMENT
 	OVERLAY_SNAPSHOT
+	SAFETY_VIEW
+	SAFETY_IMPACT_REPORT
 }
 
 """Whether a package kind requires a part; a REQUIRED part is always included."""
@@ -2648,13 +2650,15 @@ type VersionBuild {
 	requestedByName: String
 }
 
-"""The counts of a build's diff a Final version keeps; findingsChanged is findings added plus removed."""
+"""The counts of a build's diff a Final version keeps; findingsChanged is findings added plus removed; valuesChanged is null for a version whose draft was built before ReARM counted value changes, or whose values were not compared."""
 type DiffSummary {
 	added: Int!
 	removed: Int!
 	changed: Int!
 	supportChanged: Int!
 	findingsChanged: Int!
+	"Changes of the value of a supplier, licence, description or classification ReARM applied to a component in both versions; a change of its source alone is not counted, and a classification that moves a component into or out of the SBOM is counted as a component change instead."
+	valuesChanged: Int
 }
 
 """The last act on a submission head: its kind, when, and the actor's name as recorded."""
@@ -2892,6 +2896,8 @@ type DraftBuild {
 	settings: PackageSettingsRef
 	"What the build changes against its baseline (the previous version, else the replaced one); null without one."
 	diff: DraftDiff
+	"True when ReARM could not read or apply the component classifications for this build: its SBOM also lists any component classified Dev and has none of the suppliers, licences and descriptions set in ReARM, and Finalize is refused until a rebuild can read and apply them. Null otherwise, also on a build made before ReARM recorded this."
+	classificationUnavailable: Boolean
 }
 
 """What a draft build changes against its baseline. Each list keeps at most 500 rows; its count is the full number."""
@@ -2911,10 +2917,12 @@ type DraftDiff {
 	findingsAddedCount: Int!
 	findingsRemoved: [DraftDiffFinding!]!
 	findingsRemovedCount: Int!
-	"False when either side has no value snapshot; the list is then empty."
+	"False when either side has no value snapshot, when this version of ReARM does not read the baseline's, or when the component classifications could not be read or applied for this build; the list is then empty."
 	valuesCompared: Boolean!
 	valuesChanged: [DraftDiffValueChange!]!
 	valuesChangedCount: Int!
+	"The value changes the summary line counts and a Final version keeps as DiffSummary.valuesChanged: changes of the value of a supplier, licence, description or classification for a component in both value snapshots, not of its source alone; null when values were not compared or the build was made before ReARM counted them."
+	summaryValuesChangedCount: Int
 }
 
 """A value ReARM applied to the SBOM, or its source, that differs from the baseline version's value snapshot; text fields carry no values; field component means the key's values are new or gone."""

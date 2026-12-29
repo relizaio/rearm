@@ -1,4 +1,7 @@
-# Residual risk conclusion and update plan (ReARM Pro)
+# Residual risk conclusion and update plan
+
+::: warning ReARM Pro only
+:::
 
 This page explains the two fields ReARM records for an exploitable finding, how they relate to the update plan help text of the analysis dialogs, and where they appear. It states only what the screens, the pages it links, and the help text already establish. It makes no claim that a choice meets FDA expectations.
 

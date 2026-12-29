@@ -57,9 +57,36 @@ public final class OverlayClassificationExclusion {
 	public record DevClassified(DevClassifiedMode mode, int nodes) {}
 
 	private static final Set<String> STATEMENT_NAMES = Set.of(SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY,
-			SupportBomInjector.DEV_CLASSIFIED_INCLUDED_PROPERTY);
+			SupportBomInjector.DEV_CLASSIFIED_INCLUDED_PROPERTY,
+			SupportBomInjector.DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY);
 
 	private OverlayClassificationExclusion() {}
+
+	/**
+	 * Reads only (FDAW-369 3.2, row 2): the names of every node of the planned subtrees, the top node and its nested
+	 * components as {@link #remove} and {@link #include} count them, each from the node's string fields (the merged
+	 * document's purls are already credential-stripped), through {@link ExclusionNames.NameList#of}.
+	 */
+	public static ExclusionNames.NameList namesOf(Plan plan) {
+		List<ExclusionNames.RemovedComponent> names = new ArrayList<>();
+		if (null != plan) {
+			for (ObjectNode top : plan.nodes()) {
+				List<ObjectNode> subtree = new ArrayList<>();
+				subtree.add(top);
+				SupportBomInjector.collectComponentNodes(top.get("components"), subtree);
+				for (ObjectNode n : subtree) {
+					names.add(new ExclusionNames.RemovedComponent(text(n, "group"), text(n, "name"), text(n, "version"),
+							text(n, "purl")));
+				}
+			}
+		}
+		return ExclusionNames.NameList.of(names);
+	}
+
+	private static String text(ObjectNode node, String field) {
+		JsonNode value = node.get(field);
+		return null != value && value.isString() ? value.asString() : null;
+	}
 
 	/** Reads only: the top nodes a DEV classification removes and their row keys. */
 	public static Plan plan(JsonNode bom, Function<String, String> rowKeyOf,
@@ -151,6 +178,30 @@ public final class OverlayClassificationExclusion {
 		SupportBomInjector.appendProperty(metadataOf((ObjectNode) bom),
 				SupportBomInjector.DEV_CLASSIFIED_INCLUDED_PROPERTY, Integer.toString(count));
 		return count;
+	}
+
+	/** Removes every copy of the mark that arrived in a document; the seam alone writes it (FDAW-385). */
+	public static void stripUnavailable(JsonNode bom) {
+		if (null == bom || !bom.isObject()) return;
+		SupportBomInjector.stripPropertiesNamedEverywhere(bom,
+				Set.of(SupportBomInjector.DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY));
+	}
+
+	/** Marks a document whose classification step or overlay fill failed: no other statement of the step stays. */
+	public static void markUnavailable(JsonNode bom) {
+		if (null == bom || !bom.isObject()) return;
+		SupportBomInjector.stripPropertiesNamedEverywhere(bom, STATEMENT_NAMES);
+		SupportBomInjector.appendProperty(metadataOf((ObjectNode) bom),
+				SupportBomInjector.DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY, "true");
+	}
+
+	/** Whether the document carries the mark in its own metadata. */
+	public static boolean isUnavailable(JsonNode bom) {
+		if (null == bom) return false;
+		for (JsonNode p : bom.path("metadata").path("properties")) {
+			if (SupportBomInjector.DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY.equals(p.path("name").asString(null))) return true;
+		}
+		return false;
 	}
 
 	private static ObjectNode metadataOf(ObjectNode root) {

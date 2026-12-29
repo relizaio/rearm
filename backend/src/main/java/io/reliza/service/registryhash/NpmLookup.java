@@ -13,6 +13,7 @@ import java.util.Map;
 
 import io.reliza.service.registryhash.RegistryExchanges.Failed;
 import io.reliza.service.registryhash.RegistryHttp.Answer;
+import java.util.Optional;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -48,7 +49,7 @@ public final class NpmLookup implements RegistryLookup {
 			throw new Failed("URL refused: not a URL (step 1)");
 		}
 		RegistryBase files = ex.bases().files(Ecosystem.NPM);
-		java.util.Optional<String> refused = RegistryUrls.check(fileUrl, files, false);
+		Optional<String> refused = RegistryUrls.check(fileUrl, files, false);
 		if (refused.isPresent()) throw new Failed("URL refused: " + refused.get());
 		String fileName = RegistryLookup.fileName(fileUrl, false);
 		Answer file = ex.file(fileUrl, files, false);

@@ -59,7 +59,7 @@ class TeaTeiTest {
 	@ParameterizedTest
 	@ValueSource(strings = {
 		"", "products.example.com/uuid/" + ID, "TEI://products.example.com/uuid/" + ID,
-		"urn:tei:uuid:demo.rearmhq.com:" + ID, "tei://products.example.com:8443/uuid/" + ID,
+		"urn:tei:uuid:products.example.com:" + ID, "tei://products.example.com:8443/uuid/" + ID,
 		"tei://user@products.example.com/uuid/" + ID, "tei://products.example.com/1uuid/" + ID,
 		"tei://products.example.com/Uuid/" + ID, "tei://products.example.com/uuid/",
 		"tei://products.example.com/uuid/a/b", "tei://products.example.com/uuid/a%2Fb",

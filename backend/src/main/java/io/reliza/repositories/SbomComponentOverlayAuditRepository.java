@@ -32,4 +32,8 @@ public interface SbomComponentOverlayAuditRepository extends Repository<SbomComp
 	@Query("SELECT COALESCE(MAX(a.revision), 0) FROM SbomComponentOverlayAudit a"
 			+ " WHERE a.org = :org AND a.canonicalPurl = :key")
 	int maxRevision(@Param("org") UUID org, @Param("key") String key);
+
+	/** FDAW-399 3.4: the writes of the keys recorded between the bounds (inclusive); removals carry a row too. */
+	List<SbomComponentOverlayAudit> findByOrgAndCanonicalPurlInAndAssertedDateBetween(UUID org,
+			Collection<String> canonicalPurls, ZonedDateTime from, ZonedDateTime to);
 }

@@ -4,6 +4,7 @@
 package io.reliza.repositories;
 
 import java.math.BigInteger;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -44,4 +45,11 @@ public interface AuditRepository extends CrudRepository<Audit, UUID> {
 			nativeQuery = true)
 	List<Audit> retrieveAuditRecordsForSingleEntityWithDates(String tableName, String entUuidAsStr, BigInteger limit,
 			BigInteger offset, String dateFrom, String dateTo);
+
+	/**
+	 * FDAW-399 3.4: the snapshots of one row saved between the bounds (inclusive), oldest revision first. The
+	 * entity name is the table name, as {@link Audit#setEntityName} stores it.
+	 */
+	List<Audit> findByEntityNameAndEntityUuidAndRevisionCreatedDateBetweenOrderByRevisionAsc(String entityName,
+			UUID entityUuid, ZonedDateTime from, ZonedDateTime to);
 }

@@ -56,7 +56,7 @@ class PackagePartOptionsTest {
 
 	@Test
 	void applicableToIsTheTableForAllElevenParts() {
-		// FDAW-154: eleven parts, more than Map.of takes; FDAW-21: thirteen
+		// FDAW-154: eleven parts, more than Map.of takes; FDAW-21: thirteen; FDAW-228: fourteen; FDAW-267: fifteen
 		Map<PackagePart, EnumSet<Field>> expected = Map.ofEntries(
 				Map.entry(PackagePart.AGGREGATE_SBOM, EnumSet.of(Field.SELECTION)),
 				Map.entry(PackagePart.VDR, EnumSet.of(Field.SELECTION, Field.SUPPRESSED_FINDINGS)),
@@ -71,7 +71,9 @@ class PackagePartOptionsTest {
 				Map.entry(PackagePart.VULNERABILITY_ASSESSMENT, EnumSet.of(Field.SELECTION)),
 				Map.entry(PackagePart.MISSING_INFORMATION, EnumSet.of(Field.SELECTION)),
 				Map.entry(PackagePart.METHODS_STATEMENT, EnumSet.of(Field.SELECTION)),
-				Map.entry(PackagePart.OVERLAY_SNAPSHOT, EnumSet.of(Field.SELECTION)));
+				Map.entry(PackagePart.OVERLAY_SNAPSHOT, EnumSet.of(Field.SELECTION)),
+				Map.entry(PackagePart.SAFETY_VIEW, EnumSet.of(Field.SELECTION)),
+				Map.entry(PackagePart.SAFETY_IMPACT_REPORT, EnumSet.of(Field.SELECTION)));
 		assertEquals(PackagePart.values().length, expected.size());
 		for (PackagePart p : PackagePart.values()) {
 			assertEquals(expected.get(p), PackagePartOptions.applicableTo(p), p.name());

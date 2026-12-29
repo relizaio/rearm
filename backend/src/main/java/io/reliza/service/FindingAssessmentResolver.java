@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -381,7 +382,7 @@ public class FindingAssessmentResolver {
 				if (org.equals(rd.getOrg()) && listsKey(rd, key)) toCheck.put(rd.getUuid(), rd);
 			}
 			if (toCheck.size() > MAX_SHADOW_PROBES) return true;
-			Set<UUID> visited = new java.util.HashSet<>();
+			Set<UUID> visited = new HashSet<>();
 			for (ReleaseData rd : List.copyOf(toCheck.values())) {
 				reading = rd.getUuid();
 				for (ReleaseData product : sharedReleaseService.locateAllProductsOfRelease(rd, visited, org)) {

@@ -1,4 +1,7 @@
-# Awareness date and the 30/60-day flag (ReARM Pro)
+# Awareness date and the 30/60-day flag
+
+::: warning ReARM Pro only
+:::
 
 The awareness date of a finding analysis is the date your organization became aware of the vulnerability. Time limits that count from awareness, such as the 30 and 60 days of an uncontrolled risk, count from this date.
 

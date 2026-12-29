@@ -1,4 +1,7 @@
-# Record of review, not a signature (ReARM Pro)
+# Record of review, not a signature
+
+::: warning ReARM Pro only
+:::
 
 ReARM keeps a record of who reviewed what in a regulatory package and when. This page says what that record holds, and what it is not. Each statement links the page or section that establishes it, or quotes a text ReARM prints.
 

@@ -24,7 +24,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import io.reliza.common.CommonVariables;
 import io.reliza.common.CommonVariables.Removable;
 import io.reliza.common.CommonVariables.TagRecord;
-import io.reliza.common.SidPurlUtils;
 import io.reliza.common.Utils;
 import io.reliza.common.Utils.ArtifactBelongsTo;
 import io.reliza.common.Utils.StripBom;
@@ -36,7 +35,6 @@ import io.reliza.model.ArtifactData.DigestScope;
 import io.reliza.model.ArtifactData.StoredIn;
 import io.reliza.model.ComponentData;
 import io.reliza.model.OrganizationData;
-import io.reliza.model.RearmIdentifier;
 import io.reliza.model.Rebom.RebomOptions;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseSbom;
@@ -172,8 +170,7 @@ public class ReleaseSbomService {
 				.type(ArtifactType.BOM).bomFormat(BomFormat.CYCLONEDX).displayIdentifier(fileName)
 				.storedIn(StoredIn.REARM).tags(tagsForUpload(writer, existing, profileName, digest)).build();
 		OrganizationData od = getOrganizationService.getOrganizationData(rd.getOrg()).orElse(null);
-		String preferredPurl = SidPurlUtils.pickPreferredPurl(rd.getIdentifiers())
-				.map(RearmIdentifier::getIdValue).orElse(null);
+		String preferredPurl = ReleaseService.mergedRootPurlOf(rd);
 		RebomOptions options = new RebomOptions(componentName, null == od ? null : od.getName(), rd.getVersion(),
 				ArtifactBelongsTo.SYNTHETIC, null, StripBom.FALSE, preferredPurl);
 		// uploaded only: the caller binds it. A rebom version conflict surfaces here and is never
@@ -240,7 +237,7 @@ public class ReleaseSbomService {
 			if (!keys.isEmpty()) registryHashService.enqueue(keys);
 		} catch (RuntimeException e) {
 			log.warn("release {}: queueing {} registry hash lookups failed: {}", rd.getUuid(), eligible,
-					e.getMessage());
+					e.getMessage(), e);
 		}
 	}
 

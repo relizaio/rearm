@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -41,6 +42,7 @@ import io.reliza.model.VulnerabilityRecordData.VulnScoreType;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityDto;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import io.reliza.service.kev.KevCatalogStateService.KevCatalogState;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Structural guardrail that every VDR document shape emitted by {@link ReleaseService#generateVdrInternal}
@@ -449,9 +451,9 @@ public class ReleaseServiceVdrSchemaTest {
 								"OSV", "https://osv.dev/vulnerability/PYSEC-2024-1", true))));
 		assertEquals(5, cve.getRatings().size(), "the finding's rating and four CVSS ratings");
 		assertSchemaValid(bom);
-		tools.jackson.databind.JsonNode json = Utils.OM.readTree(
+		JsonNode json = Utils.OM.readTree(
 				BomGeneratorFactory.createJson(Version.VERSION_16, bom).toJsonString());
-		List<String> methods = new java.util.ArrayList<>();
+		List<String> methods = new ArrayList<>();
 		json.path("vulnerabilities").get(0).path("ratings").forEach(r -> methods.add(r.path("method").asString()));
 		assertEquals(List.of("other", "CVSSv4", "CVSSv31", "other", "CVSSv2"), methods);
 	}

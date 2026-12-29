@@ -5,6 +5,7 @@ package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -21,6 +22,7 @@ import java.util.UUID;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -31,6 +33,7 @@ import io.reliza.model.ArtifactData;
 import io.reliza.model.Rebom.InternalBom;
 import io.reliza.model.ReleaseSbomWriter;
 import io.reliza.service.ReleaseSbomService.EnsureOutcome;
+import org.springframework.dao.DataAccessException;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -131,7 +134,7 @@ class ReleaseSbomRegistryHashEnqueueIntegrationTest extends RegistryHashIntegrat
 			}
 		};
 		appender.start();
-		var logger = (org.apache.logging.log4j.core.Logger) LogManager.getLogger(ReleaseSbomService.class);
+		var logger = (Logger) LogManager.getLogger(ReleaseSbomService.class);
 		logger.addAppender(appender);
 		World on = componentRelease(null);
 		World off = componentRelease(null);
@@ -155,6 +158,14 @@ class ReleaseSbomRegistryHashEnqueueIntegrationTest extends RegistryHashIntegrat
 		String prefix = "release " + on.release() + ": queueing 2 registry hash lookups failed: ";
 		assertTrue(warnings.stream().anyMatch(e -> e.getMessage().getFormattedMessage().startsWith(prefix)),
 				warnings.toString());
+		LogEvent matched = warnings.stream()
+				.filter(e -> e.getMessage().getFormattedMessage().startsWith(prefix)).findFirst().orElseThrow();
+		assertNotNull(matched.getThrown(), "the WARN carries the throwable");
+		boolean dataAccess = false;
+		for (Throwable t = matched.getThrown(); t != null && !dataAccess; t = t.getCause()) {
+			dataAccess = t instanceof DataAccessException;
+		}
+		assertTrue(dataAccess, "the thrown or a cause is a DataAccessException");
 	}
 
 	void setRowFound(String suffix) {

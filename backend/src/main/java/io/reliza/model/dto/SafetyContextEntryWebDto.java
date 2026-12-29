@@ -109,6 +109,9 @@ public class SafetyContextEntryWebDto {
 	private String sourceComponentName;
 	// Set on read for every entry with a releaseUuid, and NOT_VISIBLE on every entry with sourceRedacted true.
 	private SourceReleaseState sourceReleaseState;
+	// SAFE-72: set by the data fetcher on PENDING and ACCEPTED proposals of the proposal lists only, from
+	// rejections of the same level on earlier versions that the caller may read (architecture d5); null elsewhere.
+	private RejectedOnOtherVersionWebDto rejectedOnOtherVersion;
 	private DocumentFormat sourceFormat;
 	private String specCommit;
 	private String docSerialNumber;

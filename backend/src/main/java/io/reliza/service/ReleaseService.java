@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -96,6 +97,7 @@ import io.reliza.model.ResolvedFinding;
 import io.reliza.model.RiskControl;
 import io.reliza.model.RiskControlType;
 import io.reliza.model.RiskLevel;
+import io.reliza.model.ShownAssessmentFields;
 import io.reliza.model.DevClassifiedMode;
 import io.reliza.model.DiscoveryMethod;
 import io.reliza.model.ExportMetadataChoice;
@@ -115,6 +117,7 @@ import io.reliza.model.VulnerabilityRecordData.AffectedRange;
 import io.reliza.model.VulnerabilityRecordData.CvssScore;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import io.reliza.common.SidPurlUtils;
+import io.reliza.common.UrlCredentials;
 import io.reliza.common.Utils;
 import io.reliza.common.VendoredIdentifier;
 import io.reliza.common.Utils.ArtifactBelongsTo;
@@ -384,10 +387,16 @@ public class ReleaseService {
 	 * entry (FDAW-160); rows stored under 20 carry neither and are rebuilt once;
 	 * 22 = a BOM file of a spec version the merge does not read is left out of the inputs (TPF-322);
 	 * rows stored under 21 for a release that holds such a file may be short of files attached after
-	 * it, because their rebuild failed, and are rebuilt once.
+	 * it, because their rebuild failed, and are rebuilt once;
+	 * 23 = the merge keeps, in its row and not in the SBOM, the names of the components it left out as dev,
+	 * excluded or optional scope, for the SBOM methods statement (FDAW-369); rows stored under 22 have none and are
+	 * rebuilt once;
+	 * 24 = a FLAT merge keeps the components nested in a folded duplicate, at every depth, with the duplicate's own
+	 * dependency entry and their edges (FDAW-428, rearm-cli 26.12.7); rows stored under 23 may lack those components
+	 * and edges, and are rebuilt once;
 	 * Bump it when a rebom merge change must reach merges already stored.
 	 */
-	public static final int MERGE_VERSION = 22;
+	public static final int MERGE_VERSION = 24;
 			
 	private final ReleaseRepository repository;
 	
@@ -1093,7 +1102,9 @@ public class ReleaseService {
 	 * component release, and a product whose children all merged). The children left out are logged
 	 * once here; under PUBLISH_WITH_PRODUCT the cascade also records each as a NO_SBOM_ARTIFACTS
 	 * refusal, or, when the publish accepts a missing SBOM (TeaNoSbomPolicy PUBLISH_WITHOUT_AGGREGATE, task
-	 * TPF-257), publishes it without an aggregate. A two-element source set is neither matched against nor written to the
+	 * TPF-257), publishes it without an aggregate. With a structure other than HIERARCHICAL the document is lifted
+	 * (FDAW-416): every component of components[] at the top level, containment in dependencies, as the JSON export
+	 * with the same knobs serves it. A two-element source set is neither matched against nor written to the
 	 * release_reboms cache, whose key cannot name it. A TEA profile has no file-component knob, so
 	 * {@code excludeFileComponents} is off (null).
 	 *
@@ -1111,6 +1122,20 @@ public class ReleaseService {
 	 */
 	public JsonNode generateMergedBomForPublication(ReleaseData rd, PublicationMergeRequest request, WhoUpdated wu,
 			Consumer<List<String>> classifiedOut) throws RelizaException {
+		return generateMergedBomForPublication(rd, request, wu, classifiedOut, null);
+	}
+
+	/**
+	 * As above; when {@code namesOut} is not null (an FDA draft build, FDAW-369 3.2) it also reads, after the merged
+	 * document, the names rebom recorded of the components the merge row left out
+	 * ({@link RebomService#removedComponentsOf}, with the id resolved here for {@code rd} and {@code rd.getOrg()},
+	 * never an id from a request), adds the names of the DEV-classified nodes the seam leaves out
+	 * ({@link SupportBomInjector#DEV_CLASSIFIED_EXCLUDED_PROPERTY}, when the seam called back with a list), and calls
+	 * {@code namesOut} once. A failed names read is logged (release and bom ids, no names) and refused with a
+	 * {@link RelizaException}. With {@code namesOut} null rebom is not read again.
+	 */
+	public JsonNode generateMergedBomForPublication(ReleaseData rd, PublicationMergeRequest request, WhoUpdated wu,
+			Consumer<List<String>> classifiedOut, Consumer<ExclusionNames> namesOut) throws RelizaException {
 		supportInjectionService.assertExportMetadataRequestable(rd.getOrg(), request.exportMetadata());
 		PublicationSources ps = PublicationSources.of(request);
 		ArtifactBelongsTo single = ps.single();
@@ -1145,17 +1170,45 @@ public class ReleaseService {
 			throw new RelizaException("Reading the merged SBOM " + id + " failed: " + e.getMessage());
 		}
 		if (null == document) throw new RelizaException("Merged SBOM " + id + " of release " + rd.getUuid() + " not found");
+		Map<String, ExclusionNames.NameList> recorded = null;
+		if (null != namesOut) {
+			try {
+				recorded = rebomService.removedComponentsOf(id, rd.getOrg());
+			} catch (RuntimeException e) {
+				log.error("Draft build of release {}: reading the merge record of bom {} failed", rd.getUuid(), id, e);
+				throw new RelizaException("Reading the merge record of " + id + " failed");
+			}
+		}
+		AtomicReference<ExclusionNames.NameList> classifiedNames = new AtomicReference<>();
 		// A publication asks the seam to leave the DEV-classified components out, whatever its request carries
 		// (FDAW-280 3.1 D-3): the include option belongs to the release SBOM export only, and the FDA build's
-		// classifiedOutKeys assume the drop. On a failed overlay read the seam serves them and logs an error, and
-		// classifiedOut is not called, so the keys stay empty.
+		// classifiedOutKeys assume the drop. When the overlay step fails the seam serves them, logs an error and
+		// marks the document, and the keys are empty (FDAW-385): a TEA publication and Finalize refuse a marked one.
 		ExportMetadataOptions publicationMetadata = null == request.exportMetadata() ? null
 				: request.exportMetadata().withDevClassified(ExportMetadataChoice.DEFAULT);
 		// The displayed version after the whole seam (FDAW-74 3.3), from the object the caller holds
-		return SupportBomInjector.stampDisplayedVersion(
+		JsonNode published = SupportBomInjector.stampDisplayedVersion(
 				applyExportMetadata(document, rd.getOrg(), rd.getUuid(), publicationMetadata, request.profileName(),
-						classifiedOut),
+						classifiedOut, classifiedNames::set),
 				rd.getDisplayedVersion());
+		// FDAW-416 3.1: FLAT (or none) lifts the published document as the export does, after the seam and the
+		// displayed-version stamp, before the caller's producer-link strip and the TEA digest or package pin
+		liftIfFlat(published, request.structure(), "publication", rd.getUuid());
+		if (null != namesOut) {
+			Map<String, ExclusionNames.NameList> byProperty = new LinkedHashMap<>(null == recorded ? Map.of() : recorded);
+			ExclusionNames.NameList row2 = classifiedNames.get();
+			if (null != row2) byProperty.put(SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY, row2);
+			namesOut.accept(new ExclusionNames(byProperty));
+		}
+		return published;
+	}
+
+	/** FDAW-361 and FDAW-416: FLAT (or no structure) serves every inventory component at the top level. */
+	private void liftIfFlat(JsonNode bom, BomStructureType structure, String what, UUID releaseUuid) {
+		if (BomStructureType.HIERARCHICAL == structure) return;
+		FlatComponents.Lifted lifted = FlatComponents.lift(bom);
+		if (lifted.changed()) log.info("Flat {} of release {}: {} components members removed, {} nested components moved to the top level, {} containment edges added", what, releaseUuid, lifted.membersRemoved(), lifted.moved(), lifted.edgesAdded());
+		if (lifted.duplicatesDropped() > 0) log.warn("Flat {} of release {}: {} repeated bom-refs not served twice", what, releaseUuid, lifted.duplicatesDropped());
 	}
 
 	/**
@@ -1281,22 +1334,39 @@ public class ReleaseService {
 
 	/**
 	 * As above; {@code classifiedOut} receives the row keys of the DEV-classified nodes the seam removes, before
-	 * the document is edited (FDAW-59 3.4), and is not called when the overlay read fails. The DEV-classified nodes
+	 * the document is edited (FDAW-59 3.4); it is not called when the overlay read fails, and receives an empty list
+	 * last when a later part of the step fails (FDAW-385). The DEV-classified nodes
 	 * are left out unless {@code exportMetadata} asks to include them (FDAW-280 3.3; null options leave them out);
 	 * when included, {@code classifiedOut} receives an empty list.
 	 */
 	JsonNode applyExportMetadata(JsonNode mergedBom, UUID org, UUID releaseUuid, ExportMetadataOptions exportMetadata,
 			String profileName, Consumer<List<String>> classifiedOut) {
+		return applyExportMetadata(mergedBom, org, releaseUuid, exportMetadata, profileName, classifiedOut, n -> {});
+	}
+
+	/**
+	 * As above; {@code classifiedNamesOut} receives the names of the DEV-classified nodes the seam leaves out
+	 * (FDAW-369 3.2), passed to {@link SupportInjectionService#applyOverlays}; it is not called when the overlay read
+	 * fails, and receives an empty list last when a later part of the step fails (FDAW-385).
+	 */
+	JsonNode applyExportMetadata(JsonNode mergedBom, UUID org, UUID releaseUuid, ExportMetadataOptions exportMetadata,
+			String profileName, Consumer<List<String>> classifiedOut,
+			Consumer<ExclusionNames.NameList> classifiedNamesOut) {
 		// The classification drop and the overlays first (FDAW-20 3.8, FDAW-15 3.4): so the support injector below
-		// reads a described node by its key and never a removed one. On a read failure the document is served with
-		// every node and without overlays; the sweep and injection run as today.
+		// reads a described node by its key and never a removed one. When the step fails (read, plan, removal or
+		// fill) and the DEV components were to be left out, the document is served as it was before the step, with every
+		// node, no overlay value and the mark devClassificationUnavailable, which Finalize and a TEA publication refuse;
+		// an export that asked to include them gets no mark (FDAW-385). The sweep and injection run as today.
 		DevClassifiedMode devMode = null != exportMetadata && exportMetadata.devClassifiedIncluded()
 				? DevClassifiedMode.INCLUDE : DevClassifiedMode.LEAVE_OUT;
+		// A copy of the mark that came in an uploaded SBOM would block Finalize and TEA publication for good
+		OverlayClassificationExclusion.stripUnavailable(mergedBom);
 		try {
-			supportInjectionService.applyOverlays(mergedBom, org, classifiedOut, devMode);
+			supportInjectionService.applyOverlays(mergedBom, org, classifiedOut, devMode, classifiedNamesOut);
 		} catch (Exception overlayEx) {
 			log.error("Overlays failed for release {}; serving without them: {}", releaseUuid,
 					overlayEx.getMessage(), overlayEx);
+			if (DevClassifiedMode.LEAVE_OUT == devMode) OverlayClassificationExclusion.markUnavailable(mergedBom);
 		}
 		// The merged bom is assembled from component boms we did not write. A component bom
 		// uploaded with a reliza:support:* property carries it into this document unchanged,
@@ -1480,7 +1550,7 @@ public class ReleaseService {
 	 *
 	 * <p>THE FLAGS REACH THE JSON BRANCH AND ONLY THE JSON BRANCH, and that is not an omission.
 	 * rebom renders CSV and EXCEL from a fixed column list (name, version, purl, license,
-	 * author) that carries neither component properties nor document metadata, so there is
+	 * author, contained in) that carries neither component properties nor document metadata, so there is
 	 * nothing of ReARM's in those two encodings for either flag to add or remove -- the same
 	 * boundary the strip comment below already records from the security side. The flags are
 	 * still VALIDATED for them (see assertExportMetadataRequestable at the boundary): asking a
@@ -1499,12 +1569,16 @@ public class ReleaseService {
 		String mergedBom = "";
 		if (mediaType == BomMediaType.JSON){
 			JsonNode mergedBomJsonNode = getReleaseSbomAsJsonNode(releaseUuid, tldOnly, ignoreDev, excludeFileComponents, belongsTo, structure, org, wu, excludeCoverageTypes, exportMetadata);
+			// FDAW-361: FLAT (or none) serves every inventory component at the top level (metadata.component and its
+			// parts stay as they are), after the seam (classification removes a Dev holder with its nested components
+			// first) and before the signature, which covers the served bytes.
+			liftIfFlat(mergedBomJsonNode, structure, "export", releaseUuid);
 			// Last on the egress, after every edit of the tree: the signature covers the bytes served
 			// (SCORE-33). The org is the exported release's, so only its key can sign.
 			mergedBom = sbomExportSigningService.stampAndSign(mergedBomJsonNode, org, releaseUuid);
 		} else if (mediaType == BomMediaType.CSV) {
 			// Neither gated nor swept, and deliberately not pretending to be: rebom renders
-			// CSV and EXCEL from a fixed column list (name, version, purl, license, author)
+			// CSV and EXCEL from a fixed column list (name, version, purl, license, author, contained in)
 			// that carries no component properties, so nothing in the reserved namespaces
 			// can reach them. That is a property of rebom's renderer, not a control applied
 			// here -- a properties column added there reopens the hole with no change on
@@ -1512,7 +1586,8 @@ public class ReleaseService {
 			// Since FDAW-280 the classification step runs (renderTable): DEV-classified
 			// components are left out unless the export asks to include them; since FDAW-315 the
 			// overlay fill runs with it, so the licence column states an overlay licence as the JSON
-			// export does.
+			// export does. Since FDAW-416 every component at every depth, in pre-order, with the holders in a 7th column
+			// 'contained in'.
 			UUID releaseBomId = getReleaseBomId(releaseUuid, tldOnly, ignoreDev, excludeFileComponents, belongsTo, structure, wu, excludeCoverageTypes);
 			mergedBom = renderTable(mediaType, releaseBomId, org, releaseUuid, exportMetadata);
 		} else if (mediaType == BomMediaType.EXCEL) {
@@ -1528,7 +1603,10 @@ public class ReleaseService {
 	 * VENDORED row, or a row classified DEV unless the export is a CSV that includes the DEV components. The document
 	 * is then classified and filled, and only when the table or workbook changes (the projection differs, CSV nodes
 	 * left out, EXCEL any DEV count) is the projection sent to rebom's document renderers; every other case makes
-	 * today's id call. A failed step serves today's file (every component, the uploaded licences).
+	 * today's id call. A failed step serves every component with the uploaded licences: CSV, and EXCEL that includes the
+	 * DEV components, by today's id call; EXCEL that leaves them out with {@link DevClassifiedNote#UNAVAILABLE} on its
+	 * About sheet (FDAW-385 3.2). The table lists every component at every depth, in pre-order, with the holders in a
+	 * 7th column 'contained in' (FDAW-416): the projection keeps the tree and each bom-ref ({@link TableProjection}).
 	 */
 	private String renderTable(BomMediaType mediaType, UUID releaseBomId, UUID org, UUID releaseUuid,
 			ExportMetadataOptions exportMetadata) throws JacksonException {
@@ -1547,6 +1625,9 @@ public class ReleaseService {
 				} catch (Exception tableEx) {
 					log.error("Classification or overlays failed for the {} export of release {}; serving every "
 							+ "component as uploaded: {}", mediaType, releaseUuid, tableEx.getMessage(), tableEx);
+					if (!csv && DevClassifiedMode.LEAVE_OUT == mode) {
+						return rebomService.renderExcel(uploaded, List.of(DevClassifiedNote.UNAVAILABLE));
+					}
 				}
 				if (null != d) {
 					ObjectNode projected = TableProjection.of(doc);
@@ -1569,8 +1650,7 @@ public class ReleaseService {
 		try {
 			return supportInjectionService.mayHaveTableValue(org);
 		} catch (Exception existsEx) {
-			log.warn("Overlay value check failed for release {}; reading the merged SBOM: {}", releaseUuid,
-					existsEx.getMessage());
+			log.warn("Overlay value check failed for release {}; reading the merged SBOM", releaseUuid, existsEx);
 			return true;
 		}
 	}
@@ -1581,7 +1661,7 @@ public class ReleaseService {
 			return supportInjectionService.mayHaveDevClassified(org);
 		} catch (Exception existsEx) {
 			log.warn("DEV classification check failed for release {}; reading the merged SBOM: {}", releaseUuid,
-					existsEx.getMessage());
+					existsEx.getMessage(), existsEx);
 			return true;
 		}
 	}
@@ -1797,6 +1877,16 @@ public class ReleaseService {
 				.map(cd -> cd.getType() == ComponentType.PRODUCT).orElse(false);
 	}
 
+	/**
+	 * FDAW-465: the purl of the root a merge of {@code rd} writes (purl and bom-ref), and of the root rebom stores for the
+	 * release SBOM identity (ReleaseSbomService.ensureVersion): the release's preferred purl with the S10 credential
+	 * removed by UrlCredentials.stripPurl, as rebom removes it from every input; null without one.
+	 */
+	static String mergedRootPurlOf(ReleaseData rd) {
+		return SidPurlUtils.pickPreferredPurl(rd.getIdentifiers()).map(RearmIdentifier::getIdValue)
+				.map(UrlCredentials::stripPurl).orElse(null);
+	}
+
 	private Optional<UUID> generateComponentReleaseBomForConfig(ReleaseData rd, ComponentData pd,
 			RebomOptions rebomMergeOptions, ReleaseNodeFacts facts, WhoUpdated wu,
 			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes,
@@ -1808,8 +1898,7 @@ public class ReleaseService {
 		logLeftOut(rd, own.leftOut());
 		if (bomIds.isEmpty()) return Optional.empty();
 		OrganizationData od = getOrganizationService.getOrganizationData(rd.getOrg()).get();
-		String purl = SidPurlUtils.pickPreferredPurl(rd.getIdentifiers())
-				.map(RearmIdentifier::getIdValue).orElse(null);
+		String purl = mergedRootPurlOf(rd);
 		var rebomOptions = new RebomOptions(pd.getName(), od.getName(), rd.getVersion(), rebomMergeOptions.belongsTo(), rebomMergeOptions.hash(), rebomMergeOptions.tldOnly(), rebomMergeOptions.ignoreDev(), rebomMergeOptions.excludeFileComponents(), rebomMergeOptions.structure(), rebomMergeOptions.notes(), StripBom.TRUE,"", "", purl, RootComponentMergeMode.FLATTEN_UNDER_NEW_ROOT)
 				.withMergeVersion(MERGE_VERSION)
 				.withKeepPasses(rebomMergeOptions.keepExcludedScope(), rebomMergeOptions.keepPersonalData(),
@@ -1923,8 +2012,7 @@ public class ReleaseService {
 			// No BOM at all still fails, whatever is missing.
 			if (inputs.isEmpty()) return Optional.empty();
 			var od = getOrganizationService.getOrganizationData(rd.getOrg()).get();
-			String purl = SidPurlUtils.pickPreferredPurl(rd.getIdentifiers())
-					.map(RearmIdentifier::getIdValue).orElse(null);
+			String purl = mergedRootPurlOf(rd);
 			var rebomOptions = new RebomOptions(pd.getName(), od.getName(), rd.getVersion(),  rebomMergeOptions.belongsTo(), rebomMergeOptions.hash(), rebomMergeOptions.tldOnly(), rebomMergeOptions.ignoreDev(), rebomMergeOptions.excludeFileComponents(), rebomMergeOptions.structure(), rebomMergeOptions.notes(), StripBom.TRUE, "", "", purl, RootComponentMergeMode.PRESERVE_UNDER_NEW_ROOT)
 					.withMergeVersion(MERGE_VERSION)
 					.withKeepPasses(rebomMergeOptions.keepExcludedScope(), rebomMergeOptions.keepPersonalData(),
@@ -4737,7 +4825,7 @@ public class ReleaseService {
 			UUID org, List<VulnerabilityDto> vulnerabilityDetails) {
 		Map<String, VulnerabilityRecordData> out = new HashMap<>();
 		if (org == null || vulnerabilityDetails == null || vulnerabilityDetails.isEmpty()) return out;
-		java.util.Set<String> primaryIds = new java.util.LinkedHashSet<>();
+		Set<String> primaryIds = new java.util.LinkedHashSet<>();
 		for (VulnerabilityDto v : vulnerabilityDetails) {
 			if (v != null && v.vulnId() != null) primaryIds.add(v.vulnId());
 		}
@@ -4766,7 +4854,7 @@ public class ReleaseService {
 	public static VulnerabilityRecordData recordFor(Map<String, VulnerabilityRecordData> map, VulnerabilityDto finding) {
 		if (map == null || finding == null) return null;
 		String primaryId = finding.vulnId();
-		java.util.Set<? extends io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityAliasDto> aliases = finding.aliases();
+		Set<? extends ReleaseMetricsDto.VulnerabilityAliasDto> aliases = finding.aliases();
 		if (primaryId != null) {
 			VulnerabilityRecordData hit = map.get(primaryId);
 			if (hit != null) return hit;
@@ -5372,7 +5460,7 @@ public class ReleaseService {
 	 * The device's BOM-Link (FDAW-152 3.1): the element link of the pinned document's root bom-ref, encoded
 	 * as {@link BomLinkIndex#elementLink} encodes every fragment; null without a pin or without a root bom-ref.
 	 */
-	static String deviceRef(ReleaseSbomRef pin, BomLinkIndex bomLinks) {
+	public static String deviceRef(ReleaseSbomRef pin, BomLinkIndex bomLinks) {
 		if (null == pin || null == bomLinks || null == bomLinks.rootBomRef()) return null;
 		return BomLinkIndex.elementLink(pin.serial(), pin.version(), bomLinks.rootBomRef());
 	}
@@ -5594,7 +5682,7 @@ public class ReleaseService {
 					if (targetHistory.getJustification() != null) {
 						analysis.setJustification(mapVdrAnalysisJustification(targetHistory.getJustification()));
 					}
-					String detail = full ? assessmentDetail(targetHistory.getDetails(), targetHistory)
+					String detail = full ? assessmentDetail(targetHistory.getDetails(), line.effectiveState(), targetHistory)
 							: targetHistory.getDetails();
 					if (StringUtils.isNotEmpty(detail)) {
 						analysis.setDetail(detail);
@@ -5640,7 +5728,8 @@ public class ReleaseService {
 	/**
 	 * The {@code reliza:assessment:*} properties of one line, in this order and each only under its
 	 * condition (FDAW-17 / FDAW-73 3.5): the KEV marker (listed now, 3.3 rule 0), the suppressed marker,
-	 * then, in FULL disclosure only, the entry's discovery method, risk level and one property per control.
+	 * then, in FULL disclosure only, the entry's discovery method, risk level and one property per control, each
+	 * only when the line's state shows it ({@link ShownAssessmentFields}, FDAW-400).
 	 */
 	static List<Property> assessmentProperties(ResolvedFinding line, boolean full) {
 		List<Property> props = new ArrayList<>();
@@ -5648,11 +5737,13 @@ public class ReleaseService {
 		if (line.suppressed()) props.add(property(ASSESSMENT_SUPPRESSED, "true"));
 		VulnAnalysisData.AnalysisHistory entry = line.entry();
 		if (!full || null == entry) return props;
-		if (null != entry.getDiscoveryMethod()) {
-			props.add(property(ASSESSMENT_DISCOVERY_METHOD, entry.getDiscoveryMethod().name()));
-		}
-		if (null != entry.getRiskLevel()) props.add(property(ASSESSMENT_RISK_LEVEL, entry.getRiskLevel().name()));
-		for (RiskControl c : entry.getControls()) {
+		// FDAW-400: a typed field the line's state hides is not written (ShownAssessmentFields)
+		AnalysisState state = line.effectiveState();
+		DiscoveryMethod method = ShownAssessmentFields.discoveryMethodOf(state, entry);
+		if (null != method) props.add(property(ASSESSMENT_DISCOVERY_METHOD, method.name()));
+		RiskLevel risk = ShownAssessmentFields.riskLevelOf(state, entry);
+		if (null != risk) props.add(property(ASSESSMENT_RISK_LEVEL, risk.name()));
+		for (RiskControl c : ShownAssessmentFields.controlsOf(state, entry)) {
 			props.add(property(ASSESSMENT_CONTROL, c.type().name() + ": " + c.description()));
 		}
 		return props;
@@ -5676,13 +5767,15 @@ public class ReleaseService {
 	/**
 	 * The {@code analysis.detail} of an entry (FDAW-138 / FDAW-73 3.5, REQ-354): the analyst's details, then one
 	 * item per typed field that is set (discovery method, risk level, one per control in stored order), each
-	 * divided from what comes before it by {@link #ASSESSMENT_ITEM_SEPARATOR}, on one line. The CycloneDX
+	 * divided from what comes before it by {@link #ASSESSMENT_ITEM_SEPARATOR}, on one line. A typed field
+	 * {@code state} hides ({@link ShownAssessmentFields}, FDAW-400) counts as not set. The CycloneDX
 	 * serialiser collapses line breaks in this field, so none is added. With no typed field set it is
 	 * {@code details} unchanged (null stays null); otherwise blank details start at the first item, and other
 	 * details are stripped before the first separator.
 	 */
-	static String assessmentDetail(String details, VulnAnalysisData.AnalysisHistory entry) {
-		String typed = assessmentDetailSuffix(entry.getDiscoveryMethod(), entry.getRiskLevel(), entry.getControls());
+	static String assessmentDetail(String details, AnalysisState state, VulnAnalysisData.AnalysisHistory entry) {
+		String typed = assessmentDetailSuffix(ShownAssessmentFields.discoveryMethodOf(state, entry),
+				ShownAssessmentFields.riskLevelOf(state, entry), ShownAssessmentFields.controlsOf(state, entry));
 		if (null == typed) return details;
 		return StringUtils.isBlank(details) ? typed : details.strip() + ASSESSMENT_ITEM_SEPARATOR + typed;
 	}
@@ -5781,13 +5874,13 @@ public class ReleaseService {
 	/**
 	 * Map internal severity to CycloneDX severity
 	 */
-	static org.cyclonedx.model.vulnerability.Vulnerability.Rating.Severity mapVdrSeverity(VulnerabilitySeverity severity) {
+	static Rating.Severity mapVdrSeverity(VulnerabilitySeverity severity) {
 		return switch (severity) {
-			case CRITICAL -> org.cyclonedx.model.vulnerability.Vulnerability.Rating.Severity.CRITICAL;
-			case HIGH -> org.cyclonedx.model.vulnerability.Vulnerability.Rating.Severity.HIGH;
-			case MEDIUM -> org.cyclonedx.model.vulnerability.Vulnerability.Rating.Severity.MEDIUM;
-			case LOW -> org.cyclonedx.model.vulnerability.Vulnerability.Rating.Severity.LOW;
-			case UNASSIGNED -> org.cyclonedx.model.vulnerability.Vulnerability.Rating.Severity.UNKNOWN;
+			case CRITICAL -> Rating.Severity.CRITICAL;
+			case HIGH -> Rating.Severity.HIGH;
+			case MEDIUM -> Rating.Severity.MEDIUM;
+			case LOW -> Rating.Severity.LOW;
+			case UNASSIGNED -> Rating.Severity.UNKNOWN;
 		};
 	}
 	

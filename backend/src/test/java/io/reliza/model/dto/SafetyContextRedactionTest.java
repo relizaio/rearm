@@ -52,6 +52,7 @@ class SafetyContextRedactionTest {
 		// sourceRedacted starts false, so that the redaction visibly sets it
 		if (t == Boolean.class) return "sourceRedacted".equals(f.getName()) ? Boolean.FALSE : Boolean.TRUE;
 		if (t == boolean.class) return true;
+		if (t == RejectedOnOtherVersionWebDto.class) return new RejectedOnOtherVersionWebDto("3.2.0", "Class C", 0);
 		if (t.isEnum()) {
 			Object[] constants = t.getEnumConstants();
 			return constants[constants.length - 1];
@@ -124,6 +125,18 @@ class SafetyContextRedactionTest {
 		assertNull(dto.getRejectBatch());
 		assertNull(dto.getRejectKind());
 		assertEquals(SourceReleaseState.AVAILABLE, dto.getSourceReleaseState());
+	}
+
+	/** SAFE-72 d6 (REQ-7209): the version hint is gated on its own, so a redacted entry keeps it. */
+	@Test
+	void safe72RejectedOnOtherVersionIsKept() {
+		assertTrue(SafetyContextRedaction.KEPT_FIELDS.contains("rejectedOnOtherVersion"));
+		SafetyContextEntryWebDto dto = new SafetyContextEntryWebDto();
+		RejectedOnOtherVersionWebDto hint = new RejectedOnOtherVersionWebDto("3.2.0", "Class C", 1);
+		dto.setRejectedOnOtherVersion(hint);
+		SafetyContextRedaction.redact(dto);
+		assertEquals(Boolean.TRUE, dto.getSourceRedacted());
+		assertSame(hint, dto.getRejectedOnOtherVersion());
 	}
 
 	/** g9: every declared DTO field is in exactly one of SOURCE_FIELDS and KEPT_FIELDS, and nothing else is. */
