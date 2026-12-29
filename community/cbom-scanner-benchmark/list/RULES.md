@@ -38,3 +38,8 @@ request picks it. Both count in the totals. The status was set by AI from the co
 - A report about a certificate counts as right if it hits a listed certificate use. It is counted as naming no algorithm.
 - Not scored: reports in build files (pom.xml, package.json, go.mod and similar) and in Dockerfile lines away from a listed use (65 reports).
 - One report = one distinct file, line and algorithm.
+
+## Properties in the CBOM files
+- `cbom-benchmark:curated` = `true`: the CBOM was written by hand, not by a scanner.
+- `cbom-benchmark:usage`: how the algorithm is used, the kind column of the list in capitals (for example DIRECT, LIBRARY).
+These names are local to this folder.

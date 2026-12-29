@@ -15,7 +15,7 @@
   },
   "properties": [
    {
-    "name": "cdx:rearm:cbom:curated",
+    "name": "cbom-benchmark:curated",
     "value": "true"
    }
   ]
@@ -46,7 +46,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     }
    ]
@@ -76,7 +76,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     }
    ]
@@ -106,7 +106,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     }
    ]
@@ -145,7 +145,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "DIRECT"
     }
    ]
@@ -172,7 +172,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "PROTOCOL"
     }
    ]
@@ -199,7 +199,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "PROTOCOL"
     }
    ]
@@ -226,7 +226,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "PROTOCOL"
     }
    ]
@@ -258,7 +258,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "DIRECT"
     }
    ]
@@ -290,7 +290,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "DIRECT"
     }
    ]
@@ -322,7 +322,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "DIRECT"
     }
    ]
@@ -350,7 +350,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "DIRECT"
     }
    ]
@@ -379,7 +379,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "DIRECT"
     }
    ]
@@ -410,7 +410,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "SUBPROCESS"
     }
    ]
@@ -446,11 +446,11 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "SUBPROCESS"
     },
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     }
    ]
@@ -536,15 +536,15 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "DIRECT"
     },
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "SUBPROCESS"
     },
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     }
    ]
@@ -580,11 +580,11 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     },
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "DIRECT"
     }
    ]
@@ -620,11 +620,11 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     },
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "DIRECT"
     }
    ]
@@ -655,7 +655,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     }
    ]
@@ -686,7 +686,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     }
    ]
@@ -717,7 +717,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     }
    ]
@@ -748,11 +748,11 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "CONFIG"
     },
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "SUBPROCESS"
     }
    ]
@@ -779,7 +779,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "PROTOCOL"
     }
    ]
@@ -806,7 +806,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "PROTOCOL"
     }
    ]
@@ -834,7 +834,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "PROTOCOL"
     }
    ]
@@ -861,7 +861,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "PROTOCOL"
     }
    ]
@@ -887,7 +887,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "CONFIG"
     }
    ]
@@ -923,7 +923,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "SUBPROCESS"
     }
    ]
@@ -965,15 +965,15 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     },
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "SUBPROCESS"
     },
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "PROTOCOL"
     }
    ]
@@ -1015,15 +1015,15 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "LIBRARY"
     },
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "SUBPROCESS"
     },
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "PROTOCOL"
     }
    ]
@@ -1050,7 +1050,7 @@
    },
    "properties": [
     {
-     "name": "cdx:rearm:cbom:usage",
+     "name": "cbom-benchmark:usage",
      "value": "DIRECT"
     }
    ]

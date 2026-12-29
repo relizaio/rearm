@@ -21,8 +21,13 @@ If you find a mistake, or maintain one of the tools and see a wrong setting, ple
 | [tool-matrix.md](tool-matrix.md) | Every use, and which tool found it |
 | [list/](list) | The 186 uses as TSV and as CycloneDX 1.6 CBOMs, and the [rules](list/RULES.md) |
 | [comparison/](comparison) | All score tables, one line per use, one line per report |
-| [normalised/](normalised) | Every tool's reports in one common format |
+| [normalised/](normalised) | Every tool's reports in one common format. `<tool>.tsv` gives the main scores; the variants are explained below |
 | [scripts/](scripts) | The scoring code, and the cdxgen filter `golem-identifiers.jq` |
+
+Variants in `normalised/`: `-filter` = after our filter for Go variable names; `-cdxfile` = the tool's CycloneDX file instead of its own report format;
+`cryptoscan150-matched` = algorithm name read from the text CryptoScan matched. `name_table.tsv` shows how each reported name was read; it is for reference only.
+
+The CBOMs in `list/` were made from the TSV files and pass the CycloneDX 1.6 JSON schema. `selftest.py` checks that both hold the same uses.
 
 ## What was compared
 - Code: [rearm](https://github.com/relizaio/rearm/tree/ecf3997eb11c2f3d5ca5e460849787e6354d8d12) (`backend`, Java, and `rebom-backend`, TypeScript) and
@@ -45,7 +50,7 @@ All were the latest release on 2026-12-29, except cdxgen 13.11.0 (older on purpo
 ## Run the scoring again
 `python3 scripts/score.py` (Python 3, no packages) rebuilds `comparison/` from `list/` and `normalised/`
 and prints the score tables. The files should not change.
-`python3 scripts/selftest.py` scores our own CBOMs like a tool and should find all 186 uses.
+`python3 scripts/selftest.py` scores our own CBOMs like a tool and should find all 186 uses (exit code 1 if not).
 To filter a cdxgen CBOM: `jq -f scripts/golem-identifiers.jq cbom.json > filtered.json`.
 
 ## Limits

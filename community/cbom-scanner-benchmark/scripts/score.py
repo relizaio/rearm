@@ -1,8 +1,10 @@
+#!/usr/bin/env python3
 """normalised/ + list/ -> comparison/. One rule set for every tool.
 A list row is EXACT if a report in the same file within 3 lines names that algorithm, GENERAL if it only names its family (SHA-2 for SHA-256).
 A report naming no algorithm, or only the hash inside a listed algorithm, does not find the row."""
-import sys,os; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-from common import *
+import sys,os; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); sys.dont_write_bytecode=True
+import csv
+from common import CB,CDXONLY,F,FILTERED,HERE,QRP,SHOW,MATCHED,Scoper,TOOLS,X,compat,component,load_list,load_records,near
 from collections import Counter,defaultdict
 L=load_list(); P=[r for r in L if r['scope']=='product']; scope=Scoper(L)
 CFG=TOOLS+list(FILTERED)+list(CDXONLY)+[MATCHED]; BASE=TOOLS

@@ -1,3 +1,4 @@
+"""Shared by score.py and selftest.py: name table, matching rules, loading of list/ and normalised/."""
 import csv,json,re,os,collections
 HERE=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CB=['backend','rebom-backend','rearm-cli']
