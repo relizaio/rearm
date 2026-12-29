@@ -25,9 +25,7 @@ func initLogger() {
 	var err error
 
 	if logType == "json" {
-		config := zap.NewProductionConfig()
-		config.EncoderConfig.TimeKey = "timestamp"
-		config.EncoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
+		config := jsonLogConfig()
 
 		// Parse and set log level
 		level, err := zapcore.ParseLevel(logLevel)
@@ -55,6 +53,16 @@ func initLogger() {
 	}
 
 	sugar = logger.Sugar()
+}
+
+// jsonLogConfig is the configuration for LOG_TYPE=json. Levels are uppercase, as the
+// ReARM backend writes them: one log query covers all services.
+func jsonLogConfig() zap.Config {
+	config := zap.NewProductionConfig()
+	config.EncoderConfig.TimeKey = "timestamp"
+	config.EncoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
+	config.EncoderConfig.EncodeLevel = zapcore.CapitalLevelEncoder
+	return config
 }
 
 func getLogger() *zap.SugaredLogger {

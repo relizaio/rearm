@@ -38,8 +38,9 @@ export let logger = logType === 'json'
   ? pino({
       level: logLevel,
       formatters: {
+        // Uppercase, as the ReARM backend writes it: one log query covers all services.
         level: (label) => {
-          return { level: label };
+          return { level: label.toUpperCase() };
         }
       },
       timestamp: pino.stdTimeFunctions.isoTime

@@ -210,7 +210,7 @@ export async function logRawRepositoryCensus(): Promise<void> {
             []
         );
         const row = res.rows?.[0] || {};
-        logger.error({
+        logger.warn({
             unresolvedRawRepoRows: Number(row.unresolved || 0),
             knownSplitRows: Number(row.split || 0)
         }, '[RAW-REPO-CENSUS] rows pending on-demand raw-repository resolution (split rows would previously fail raw fetches with a digest error)');

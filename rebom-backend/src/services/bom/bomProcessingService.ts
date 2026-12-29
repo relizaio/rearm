@@ -3162,7 +3162,7 @@ export function repairDoubleEncodedRoot(bom: any): any {
 export function computeRootDepIndex(bom: any): number {
   const rootComponentPurl: string = bom.metadata?.component?.["bom-ref"]
   if (!rootComponentPurl) {
-    logger.error("No bom-ref found in metadata.component");
+    logger.warn("No bom-ref found in metadata.component");
     return -1;
   }
   
