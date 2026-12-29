@@ -127,7 +127,7 @@ export async function resolveAndFetchRawBom(
     return fetchProcessedSubstitute(bomRecord, recordedRepo, fetchFromOci);
 }
 
-/** Ordered, de-duplicated candidate repositories; `undefined` = base legacy repo. Also read by the credential sweep. */
+/** Ordered, de-duplicated candidate repositories; `undefined` = base legacy repo. */
 export function buildCandidateRepos(
     rawPointer: string | undefined,
     recordedRepo: string | undefined,
