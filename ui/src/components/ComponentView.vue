@@ -1822,7 +1822,7 @@ async function loadTeaBanner () {
             variables: { org: orguuid.value, scope: 'COMPONENT', object: componentUuid },
             fetchPolicy: 'no-cache',
         })
-        teaBanner.value = teaPublicBanner(resp.data.teaProfileEditorView, teaPerspectiveNames())
+        teaBanner.value = teaPublicBanner(resp.data.teaProfileEditorView, teaPerspectiveNames(), myUser.installationType)
         teaView.value = resp.data.teaProfileEditorView ?? null
     } catch (err: any) {
         // The banner is advisory; the TEA tab reports a failed read itself.

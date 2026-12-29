@@ -189,7 +189,8 @@ Access -> External Keys**:
    restore or extend access (re-activate the key, re-enable a secret, clear or extend an expiry,
    mint a secret).
 4. Hand the **key id** (the API ID in the IDs column) and the secret to the party, together with
-   the token URL shown at the top of the tab.
+   the token URL shown at the top of the tab. A key reads nothing, and gets no token, while the
+   organization is not served on TEA: see [Serving modes](../tea/#serving-modes).
 
 The key id has the form `EXTERNAL__<organization TEA id>__ord__<key order>`. Rotation, secret
 expiry, deactivation and deletion work as for every other key: see
@@ -234,7 +235,7 @@ in one of two ways, never both in one request:
 | `400` | `{"error": "unsupported_grant_type"}` | Any grant other than `client_credentials`. There are no refresh tokens. |
 | `400` | `{"error": "invalid_request"}` | `grant_type` is missing, a token-request parameter (`grant_type`, `client_id`, `client_secret`, `device_code`, `refresh_token`, `assertion`) is sent in the URL query string or more than once, or the credentials are sent both as Basic and as form fields. |
 | `401` | `{"error": "invalid_client"}` with `WWW-Authenticate: Basic realm="tea"` | No credentials, malformed credentials, an unknown key, a wrong or expired secret, a deactivated key, or a key of another organization. |
-| `404` | `{"error": "OBJECT_UNKNOWN"}` | The organization TEA id in the path is unknown or archived. |
+| `404` | `{"error": "OBJECT_UNKNOWN"}` | The organization TEA id in the path is unknown or archived, or the organization is not served there (see [Serving modes](../tea/#serving-modes)). |
 
 The token lasts one hour and is bound to the secret it came from: retiring, regenerating or
 deleting that secret, or deactivating the key, ends it at once. Exchange the key again when the

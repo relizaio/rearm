@@ -3,83 +3,68 @@
         <h5>Transparency Exchange (TEA)</h5>
         <div data-testid="tea-discovery" class="tea-block">
             <h6>Discovery</h6>
-            <template v-if="!proEdition">
-                <!-- CE (task TPF-144, operator decision): the Discovery block as before, no serving controls -->
-                <div v-if="discovery?.teaUuid">
-                    <div><strong>Organization TEA id:</strong> <code data-testid="tea-org-uuid">{{ discovery.teaUuid }}</code></div>
-                    <div><strong>TEA API base:</strong> <code data-testid="tea-api-base">{{ discovery.apiBase }}</code></div>
-                    <p class="text-muted mt-2">Host this document at https://&lt;your TEI domain&gt;/.well-known/tea</p>
+            <!-- One block for both editions; the rows about an assigned domain are ReARM Pro only. -->
+            <div class="tea-setting">
+                <div class="tea-setting-label">Organization TEA id</div>
+                <div class="tea-setting-value">
+                    <code v-if="discovery?.teaUuid" data-testid="tea-org-uuid">{{ discovery.teaUuid }}</code>
+                    <span v-else data-testid="tea-org-uuid-missing" class="text-muted">{{ TEA_ID_NOT_MINTED }}</span>
+                </div>
+            </div>
+            <template v-if="discovery">
+                <div v-if="proEdition" class="tea-setting">
+                    <div class="tea-setting-label">Assigned TEA domain</div>
+                    <div class="tea-setting-value">
+                        <code v-if="discovery.assignedHost" data-testid="tea-assigned-domain">{{ discovery.assignedHost }}</code>
+                        <span v-else data-testid="tea-no-domain-notice" class="text-muted">{{ TEA_NO_DOMAIN_NOTICE }}</span>
+                    </div>
+                </div>
+
+                <div class="tea-setting" data-testid="tea-serving-mode">
+                    <div class="tea-setting-label">Serving mode</div>
+                    <div class="tea-setting-value">
+                        <n-radio-group class="tea-options" :value="discovery.teaServing" :disabled="!isOrgAdmin || servingSaving" @update:value="onServingChange">
+                            <span v-for="o in servingOptions" :key="o.value" class="tea-option" :data-testid="'tea-serving-option-' + o.value"><n-radio :value="o.value">{{ o.label }}</n-radio><n-tooltip trigger="hover" style="max-width: 420px;">
+                                    <template #trigger>
+                                        <n-icon size="16" class="tea-help" :aria-label="o.help" :data-testid="'tea-serving-help-' + o.value"><QuestionMark /></n-icon>
+                                    </template>
+                                    {{ o.help }}
+                                </n-tooltip></span>
+                        </n-radio-group>
+                        <div v-if="!proEdition && discovery.teaServing === 'DOMAIN'" data-testid="tea-serving-other-mode" class="text-warning">{{ TEA_CE_OTHER_MODE }}</div>
+                        <div data-testid="tea-serving-public-note" class="text-muted">{{ TEA_SERVING_PUBLIC_NOTE }}</div>
+                    </div>
+                </div>
+
+                <div class="tea-setting">
+                    <div class="tea-setting-label">TEA API base</div>
+                    <div class="tea-setting-value">
+                        <code v-if="discovery.apiBase" data-testid="tea-effective-base"><span data-testid="tea-api-base">{{ discovery.apiBase }}</span></code>
+                        <span v-else-if="!proEdition || discovery.teaServing === 'NONE'" data-testid="tea-not-served" class="text-warning">{{ TEA_NOT_SERVED }}</span>
+                        <span v-else-if="!discovery.teaUuid && discovery.assignedHost" data-testid="tea-not-served-no-id" class="text-warning">{{ TEA_NOT_SERVED_NO_ID }}</span>
+                        <span v-else data-testid="tea-domain-lost" class="text-warning">{{ TEA_DOMAIN_LOST }}</span>
+                    </div>
+                </div>
+
+                <div v-if="proEdition && discovery.assignedHost" class="tea-setting" data-testid="tea-well-known-hosting">
+                    <div class="tea-setting-label">/.well-known/tea</div>
+                    <div class="tea-setting-value">
+                        <n-radio-group class="tea-options" :value="discovery.teaWellKnownHosting" :disabled="!isOrgAdmin || servingSaving" @update:value="onHostingChange">
+                            <span class="tea-option" data-testid="tea-hosting-option-NONE"><n-radio value="NONE">Not hosted by this instance</n-radio></span>
+                            <span class="tea-option" data-testid="tea-hosting-option-DOMAIN"><n-radio value="DOMAIN" :disabled="discovery.teaServing !== 'DOMAIN'">Hosted on {{ discovery.assignedHost }}</n-radio></span>
+                        </n-radio-group>
+                        <div v-if="discovery.teaServing !== 'DOMAIN'" data-testid="tea-hosting-help" class="text-muted">{{ TEA_HOSTING_NEEDS_DOMAIN }}</div>
+                        <div v-if="discovery.wellKnownUrl" data-testid="tea-well-known-hosted">Hosted at <code data-testid="tea-well-known-url">{{ discovery.wellKnownUrl }}</code></div>
+                    </div>
+                </div>
+
+                <div v-if="discovery.wellKnownDocument" class="mt-2">
+                    <p v-if="!discovery.wellKnownUrl" class="text-muted" data-testid="tea-well-known-self-host">Host this document at https://&lt;your TEI domain&gt;/.well-known/tea</p>
                     <n-input data-testid="tea-well-known" type="textarea" readonly :value="discovery.wellKnownDocument"
                         :autosize="{ minRows: 3, maxRows: 8 }" />
                     <n-button size="small" class="mt-2" data-testid="tea-well-known-copy" @click="copyWellKnown">Copy</n-button>
                 </div>
-                <div v-else data-testid="tea-org-uuid-missing" class="text-muted">
-                    Organization TEA id: not minted yet: enable publishing on a profile to mint it.
-                </div>
-            </template>
-            <template v-else>
-                <!-- Pro (task TPF-144): the assigned domain, the serving mode and the /.well-known/tea hosting, as the server holds them -->
-                <div class="tea-setting">
-                    <div class="tea-setting-label">Organization TEA id</div>
-                    <div class="tea-setting-value">
-                        <code v-if="discovery?.teaUuid" data-testid="tea-org-uuid">{{ discovery.teaUuid }}</code>
-                        <span v-else data-testid="tea-org-uuid-missing" class="text-muted">{{ TEA_ID_NOT_MINTED }}</span>
-                    </div>
-                </div>
-                <template v-if="discovery">
-                    <div class="tea-setting">
-                        <div class="tea-setting-label">Assigned TEA domain</div>
-                        <div class="tea-setting-value">
-                            <code v-if="discovery.assignedHost" data-testid="tea-assigned-domain">{{ discovery.assignedHost }}</code>
-                            <span v-else data-testid="tea-no-domain-notice" class="text-muted">{{ TEA_NO_DOMAIN_NOTICE }}</span>
-                        </div>
-                    </div>
-
-                    <div class="tea-setting" data-testid="tea-serving-mode">
-                        <div class="tea-setting-label">Serving mode</div>
-                        <div class="tea-setting-value">
-                            <n-radio-group class="tea-options" :value="discovery.teaServing" :disabled="!isOrgAdmin || servingSaving" @update:value="onServingChange">
-                                <span v-for="o in servingOptions" :key="o.value" class="tea-option" :data-testid="'tea-serving-option-' + o.value"><n-radio :value="o.value" :disabled="o.disabled">{{ o.label }}</n-radio><n-tooltip trigger="hover" style="max-width: 420px;">
-                                        <template #trigger>
-                                            <n-icon size="16" class="tea-help" :aria-label="TEA_SERVING_DESCRIPTIONS[o.value]" :data-testid="'tea-serving-help-' + o.value"><QuestionMark /></n-icon>
-                                        </template>
-                                        {{ TEA_SERVING_DESCRIPTIONS[o.value] }}
-                                    </n-tooltip></span>
-                            </n-radio-group>
-                            <div data-testid="tea-serving-public-note" class="text-muted">{{ TEA_SERVING_PUBLIC_NOTE }}</div>
-                        </div>
-                    </div>
-
-                    <div class="tea-setting">
-                        <div class="tea-setting-label">TEA API base</div>
-                        <div class="tea-setting-value">
-                            <code v-if="discovery.apiBase" data-testid="tea-effective-base"><span data-testid="tea-api-base">{{ discovery.apiBase }}</span></code>
-                            <span v-else-if="discovery.teaServing === 'NONE'" data-testid="tea-not-served" class="text-warning">{{ TEA_NOT_SERVED }}</span>
-                            <span v-else-if="!discovery.teaUuid && discovery.assignedHost" data-testid="tea-not-served-no-id" class="text-warning">{{ TEA_NOT_SERVED_NO_ID }}</span>
-                            <span v-else data-testid="tea-domain-lost" class="text-warning">{{ TEA_DOMAIN_LOST }}</span>
-                        </div>
-                    </div>
-
-                    <div v-if="discovery.assignedHost" class="tea-setting" data-testid="tea-well-known-hosting">
-                        <div class="tea-setting-label">/.well-known/tea</div>
-                        <div class="tea-setting-value">
-                            <n-radio-group class="tea-options" :value="discovery.teaWellKnownHosting" :disabled="!isOrgAdmin || servingSaving" @update:value="onHostingChange">
-                                <span class="tea-option" data-testid="tea-hosting-option-NONE"><n-radio value="NONE">Not hosted by this instance</n-radio></span>
-                                <span class="tea-option" data-testid="tea-hosting-option-DOMAIN"><n-radio value="DOMAIN" :disabled="discovery.teaServing !== 'DOMAIN'">Hosted on {{ discovery.assignedHost }}</n-radio></span>
-                            </n-radio-group>
-                            <div v-if="discovery.teaServing !== 'DOMAIN'" data-testid="tea-hosting-help" class="text-muted">{{ TEA_HOSTING_NEEDS_DOMAIN }}</div>
-                            <div v-if="discovery.wellKnownUrl" data-testid="tea-well-known-hosted">Hosted at <code data-testid="tea-well-known-url">{{ discovery.wellKnownUrl }}</code></div>
-                        </div>
-                    </div>
-
-                    <div v-if="discovery.wellKnownDocument" class="mt-2">
-                        <p v-if="!discovery.wellKnownUrl" class="text-muted" data-testid="tea-well-known-self-host">Host this document at https://&lt;your TEI domain&gt;/.well-known/tea</p>
-                        <n-input data-testid="tea-well-known" type="textarea" readonly :value="discovery.wellKnownDocument"
-                            :autosize="{ minRows: 3, maxRows: 8 }" />
-                        <n-button size="small" class="mt-2" data-testid="tea-well-known-copy" @click="copyWellKnown">Copy</n-button>
-                    </div>
-                    <div v-if="servingError" data-testid="tea-serving-error" class="text-danger">{{ servingError }}</div>
-                </template>
+                <div v-if="servingError" data-testid="tea-serving-error" class="text-danger">{{ servingError }}</div>
             </template>
             <p class="text-muted mt-2">How consumers read this organization's TEA API, and how to host the
                 document above, is described in the
@@ -89,6 +74,7 @@
 
         <div class="tea-block">
             <h6>Organization TEA profile</h6>
+            <n-alert v-if="publishingNotServed" data-testid="tea-publishing-not-served" type="warning" :closable="false" class="tea-notice">{{ TEA_CE_PUBLISHING_NOT_SERVED }}</n-alert>
             <TeaProfileEditor
                 :org-uuid="orgUuid"
                 scope="ORGANIZATION"
@@ -116,7 +102,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { NButton, NDataTable, NIcon, NInput, NRadio, NRadioGroup, NTag, NTooltip, useNotification } from 'naive-ui'
+import { NAlert, NButton, NDataTable, NIcon, NInput, NRadio, NRadioGroup, NTag, NTooltip, useNotification } from 'naive-ui'
 import { QuestionMark } from '@vicons/tabler'
 import graphqlClient from '@/utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
@@ -124,7 +110,7 @@ import commonFunctions from '@/utils/commonFunctions'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import { isProEdition } from '@/utils/editionCapabilities'
 import { brandingState } from '@/utils/branding'
-import { TEA_SERVING_DESCRIPTIONS, TEA_SERVING_LABELS, TeaNamedObject, TeaServing, TeaWellKnownHosting, teaRowLink, teaRowObject } from '@/utils/teaProfile'
+import { TEA_CE_OTHER_MODE, TEA_CE_PUBLISHING_NOT_SERVED, TEA_CE_SERVING_DESCRIPTIONS, TEA_CE_SERVING_LABELS, TEA_SERVING_DESCRIPTIONS, TEA_SERVING_LABELS, TeaCeServing, TeaNamedObject, TeaServing, TeaWellKnownHosting, teaRowLink, teaRowObject } from '@/utils/teaProfile'
 import TeaProfileEditor from './TeaProfileEditor.vue'
 
 const props = withDefaults(defineProps<{
@@ -167,17 +153,30 @@ const TEA_DOMAIN_LOST = 'Not served: this organization has no assignable TEA dom
 const TEA_HOSTING_NEEDS_DOMAIN = 'The instance hosts /.well-known/tea on the domain only while the serving mode is On the assigned domain.'
 const TEA_SERVING_PUBLIC_NOTE = "Choosing a serving mode makes this organization's public TEA content reachable at the API base below at once."
 
-/** The serving modes offered: DOMAIN only with an assigned host, or while it is the stored mode; NONE and LEGACY_UUID always (the server mints the TEA id on a mode other than NONE). */
+/**
+ * The serving modes offered. NONE and LEGACY_UUID always (the server mints the TEA id on a mode other than NONE), in the
+ * words of the edition; DOMAIN on Pro only, with an assigned host or while it is the stored mode.
+ */
 const servingOptions = computed(() => {
-    const out: { value: TeaServing, label: string, disabled?: boolean }[] = [
-        { value: 'NONE', label: TEA_SERVING_LABELS.NONE },
-        { value: 'LEGACY_UUID', label: TEA_SERVING_LABELS.LEGACY_UUID },
-    ]
-    if (discovery.value?.assignedHost || discovery.value?.teaServing === 'DOMAIN') {
-        out.push({ value: 'DOMAIN', label: TEA_SERVING_LABELS.DOMAIN })
+    const out: { value: TeaServing, label: string, help: string }[] = []
+    if (!proEdition.value) {
+        for (const value of ['NONE', 'LEGACY_UUID'] as TeaCeServing[]) {
+            out.push({ value, label: TEA_CE_SERVING_LABELS[value], help: TEA_CE_SERVING_DESCRIPTIONS[value] })
+        }
+        return out
     }
+    const offered: TeaServing[] = ['NONE', 'LEGACY_UUID']
+    if (discovery.value?.assignedHost || discovery.value?.teaServing === 'DOMAIN') offered.push('DOMAIN')
+    for (const value of offered) out.push({ value, label: TEA_SERVING_LABELS[value], help: TEA_SERVING_DESCRIPTIONS[value] })
     return out
 })
+
+/**
+ * CE: a TEA profile of the organization, its own or an override, has publishing enabled while nothing is served. A row
+ * that follows another profile stores no publishing of its own, so it does not count.
+ */
+const publishingNotServed = computed(() => !proEdition.value && discovery.value?.teaServing === 'NONE'
+    && rows.value.some((r: any) => r.publishing === 'ENABLED'))
 
 const otherRows = computed(() => rows.value.filter((r: any) => r.scope !== 'ORGANIZATION')
     .map((r: any) => ({ ...r, ...teaRowObject(r, objects.value),
@@ -208,7 +207,7 @@ async function reload () {
     servingError.value = ''
     try {
         const [d, list]: any[] = await Promise.all([
-            graphqlClient.query({ query: proEdition.value ? graphqlQueries.TeaOrgServingGql : graphqlQueries.TeaOrgDiscoveryGql, variables: { org: props.orgUuid }, fetchPolicy: 'no-cache' }),
+            graphqlClient.query({ query: graphqlQueries.TeaOrgServingGql, variables: { org: props.orgUuid }, fetchPolicy: 'no-cache' }),
             graphqlClient.query({ query: graphqlQueries.TeaProfilesOfOrgGql, variables: { org: props.orgUuid }, fetchPolicy: 'no-cache' }),
         ])
         discovery.value = d.data.teaOrgDiscovery
@@ -251,7 +250,7 @@ async function copyWellKnown () {
 }
 
 async function setServing (teaServing: TeaServing, teaWellKnownHosting: TeaWellKnownHosting) {
-    if (!proEdition.value || !props.isOrgAdmin || !discovery.value) return
+    if (!props.isOrgAdmin || !discovery.value) return
     servingSaving.value = true
     servingError.value = ''
     try {
@@ -296,6 +295,9 @@ watch(() => props.orgUuid, reload)
 <style scoped>
 .tea-block {
     margin-bottom: 1.5rem;
+}
+.tea-notice {
+    margin-bottom: 0.75rem;
 }
 .tea-setting {
     display: grid;

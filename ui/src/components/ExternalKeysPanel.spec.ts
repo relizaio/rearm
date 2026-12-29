@@ -3,7 +3,7 @@
 // The External Keys panel (task TEA-3, design 4.10 cases 49-51): the banner and the token URL, the
 // rows (key id, holder, grants summary), and the create prompt. The GraphQL client, Swal and the
 // store are mocked as the TEA-2 specs mock them.
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { NAlert, NDataTable } from 'naive-ui'
@@ -12,12 +12,13 @@ const query = vi.fn()
 const mutate = vi.fn()
 const fire = vi.fn()
 const dispatch = vi.fn(async () => [])
+let edition = 'SAAS'
 vi.mock('@/utils/graphql', () => ({ default: { query: (...a: any[]) => query(...a), mutate: (...a: any[]) => mutate(...a) } }))
 vi.mock('sweetalert2', () => ({ default: { fire: (...a: any[]) => fire(...a), showValidationMessage: vi.fn() } }))
 vi.mock('vuex', () => ({
     useStore: () => ({
         dispatch,
-        getters: { productsOfOrg: () => [{ uuid: 'prod1', name: 'Shop' }], myuser: { installationType: 'SAAS' } },
+        getters: { productsOfOrg: () => [{ uuid: 'prod1', name: 'Shop' }], myuser: { installationType: edition } },
     }),
 }))
 
@@ -372,5 +373,61 @@ describe('ExternalKeysPanel customers column details (FDAW-40 mutation)', () => 
         const w = await mountPanel()
         expect(w.findAll('[data-testid="external-key-holder"]')).toHaveLength(3)
         expect(w.findAll('thead th').map(x => x.text())).not.toContain('Customers')
+    })
+})
+
+describe('ExternalKeysPanel while ReARM CE serves nothing', () => {
+    const NO_URL = 'none yet: this organization is not served on TEA. An organization administrator can turn serving on under '
+        + 'Organization Settings, Admin Settings, Transparency Exchange API.'
+    const TEA_ID = '7d0b5a0e-1111-4222-8333-944445555666'
+
+    beforeEach(() => {
+        query.mockReset()
+        notify.mockReset()
+        edition = 'OSS'
+    })
+    afterEach(() => { edition = 'SAAS' })
+
+    /** The panel as the page mounts it: no installation type is passed, the edition comes from the store. */
+    async function mountWith (teaUuid: string | null, apiBase: string | null) {
+        answer(apiBase)
+        const base = query.getMockImplementation()!
+        query.mockImplementation(async (opts: any) => opts.query === graphqlQueries.TeaOrgDiscoveryGql
+            ? { data: { teaOrgDiscovery: { org: ORG, teaUuid, apiBase, wellKnownDocument: null } } } : base(opts))
+        return mountPanel()
+    }
+
+    it('says so in the place of the token URL, with a TEA id and without one', async () => {
+        for (const id of [TEA_ID, null]) {
+            const w = await mountWith(id, null)
+            expect(w.find('[data-testid="external-keys-not-served"]').text()).toBe(NO_URL)
+            expect(w.find('[data-testid="external-keys-token-url"]').exists()).toBe(false)
+            expect(w.find('[data-testid="external-keys-token-url-missing"]').exists()).toBe(false)
+        }
+    })
+
+    it('shows the token URL while the organization is served', async () => {
+        const w = await mountWith(TEA_ID, API_BASE)
+        expect(w.find('[data-testid="external-keys-token-url"]').text()).toBe(API_BASE + '/v1.0.0/token')
+        expect(w.find('[data-testid="external-keys-not-served"]').exists()).toBe(false)
+    })
+
+    it('claims nothing after a failed read', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        query.mockRejectedValue(new Error('boom'))
+        const w = await mountPanel()
+        for (const id of ['external-keys-not-served', 'external-keys-token-url', 'external-keys-token-url-missing']) {
+            expect(w.find('[data-testid="' + id + '"]').exists(), id).toBe(false)
+        }
+        expect(notify).toHaveBeenCalledWith('error', 'Error', expect.any(String))
+        errors.mockRestore()
+    })
+
+    it('ReARM Pro keeps its words', async () => {
+        edition = 'SAAS'
+        const w = await mountWith(TEA_ID, null)
+        expect(w.find('[data-testid="external-keys-not-served"]').exists()).toBe(false)
+        expect(w.find('[data-testid="external-keys-token-url-missing"]').text())
+            .toBe("the organization's TEA id is minted when the first external key is created")
     })
 })

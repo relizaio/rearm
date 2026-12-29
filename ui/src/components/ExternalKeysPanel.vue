@@ -9,9 +9,10 @@
                     <code data-testid="external-keys-token-url">{{ tokenUrl }}</code>
                     <n-button size="tiny" class="ml-2" data-testid="external-keys-token-url-copy" @click="copyTokenUrl">Copy</n-button>
                 </template>
-                <span v-else data-testid="external-keys-token-url-missing">
+                <span v-else-if="proEdition" data-testid="external-keys-token-url-missing">
                     the organization's TEA id is minted when the first external key is created
                 </span>
+                <span v-else-if="discovery" data-testid="external-keys-not-served">{{ TEA_CE_NO_URL }}</span>
             </div>
         </n-alert>
         <div class="programmaticAccessBlock mt-4">
@@ -59,6 +60,8 @@ import {
     apiKeyIdsColumn, apiKeyInstantSorter, apiKeySorters, apiKeyTypeColumn, createApiKeyControls, externalGrantsSummary,
     EXTERNAL_GRANTS_NONE, filterApiKeysBySearch, teaTokenUrl
 } from '@/utils/apiKeyControls'
+import { isProEdition } from '@/utils/editionCapabilities'
+import { TEA_CE_NO_URL } from '@/utils/teaProfile'
 import { uuidCopyColumn } from '@/utils/uuidCopyColumn'
 import { escapeHtml } from '@/utils/escapeHtml'
 import { apiKeyGroupsOfKey } from '@/utils/apiKeyGroupInput'
@@ -94,6 +97,8 @@ const customersSupported = ref(false)
 const showCustomers = ref(false)
 const customersKey = ref<any>(null)
 
+// The page passes no installation type, so the edition is read where the page reads it.
+const proEdition = computed(() => isProEdition(store.getters.myuser?.installationType))
 const tokenUrl = computed(() => teaTokenUrl(discovery.value?.apiBase))
 const productUuids = computed(() => new Set<string>((store.getters.productsOfOrg(props.orgUuid) || []).map((p: any) => p.uuid)))
 

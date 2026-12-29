@@ -70,6 +70,7 @@ interface Rig {
     saveError?: any
     drift?: boolean
     answers?: boolean[]
+    installationType?: string
 }
 
 function rig (o: Rig = {}) {
@@ -105,7 +106,7 @@ function rig (o: Rig = {}) {
         confirms.push(c)
         return answers.length ? answers.shift()! : true
     }
-    const run = (offer: any[]) => teaTurnOnChildren({ client, org: 'o1', installationType: 'SAAS',
+    const run = (offer: any[]) => teaTurnOnChildren({ client, org: 'o1', installationType: o.installationType ?? 'SAAS',
         componentOf: (r: string) => COMPONENT_OF[r] ?? null, names: {}, confirm }, offer)
     return { run, calls, docs, confirms }
 }
@@ -308,5 +309,25 @@ describe('teaTurnOnChildren errors (row 50 (v))', () => {
         expect(teaServerAnswered(ANSWERED('  '))).toBe(false)
         expect(teaServerAnswered(new TypeError('Failed to fetch'))).toBe(false)
         expect(teaServerAnswered(null)).toBe(false)
+    })
+})
+
+describe('teaTurnOnChildren on ReARM CE', () => {
+    const UNTIL_SERVED = ' If this organization is not served on TEA, nobody can read them until it is.'
+
+    it('both Public confirmations say that nobody reads the releases until the organization is served', async () => {
+        // A Public row, whatever the dry-run says; then a Private row whose save turns Public by the dry-run.
+        const ce = rig({ installationType: 'OSS', exposure: { cp: SAME, ca: WIDENS } })
+        await ce.run([PUB, ADA])
+        expect(ce.confirms).toHaveLength(2)
+        expect(ce.confirms[0]).toEqual({ ...PUBCONFIRM, text: PUBTEXT + UNTIL_SERVED })
+        expect(ce.confirms[1].title).toBe('Make this TEA profile public?')
+
+        const pro = rig({ exposure: { cp: SAME, ca: WIDENS } })
+        await pro.run([PUB, ADA])
+        expect(pro.confirms).toHaveLength(2)
+        expect(pro.confirms[0]).toEqual(PUBCONFIRM)
+        expect(pro.confirms[1].text).not.toContain('not served on TEA')
+        expect(ce.confirms[1]).toEqual({ ...pro.confirms[1], text: pro.confirms[1].text + UNTIL_SERVED })
     })
 })

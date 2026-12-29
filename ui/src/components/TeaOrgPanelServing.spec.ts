@@ -4,7 +4,8 @@
 // assigned domain or the notice without one, the serving mode (NONE, the legacy TEA id path, the
 // assigned domain) saved on change with the effective API base the server answers, the
 // /.well-known/tea hosting choice with its URL, the not-served states, the refusal text with the
-// server's state re-read, and, on CE, the Discovery block of before with no serving control. The
+// server's state re-read, and, on CE, the two choices it offers with the notice while publishing is
+// enabled and nothing is served. The
 // GraphQL client is mocked and answers by operation with clones of the fixtures; the profile editor
 // is stubbed; the edition rows take installationType from the real store. Task TPF-151 (rows 1, 7a, 7c,
 // 9, 14, 15, 16): the legacy TEA id path is offered without a TEA id, since the server mints one on a
@@ -26,7 +27,7 @@ vi.mock('./TeaProfileEditor.vue', () => ({ default: { name: 'TeaProfileEditor', 
 const { default: Panel } = await import('./TeaOrgPanel.vue')
 const store = (await import('@/store')).default.store
 const graphqlQueries = (await import('@/utils/graphqlQueries')).default
-const { TEA_SERVING_DESCRIPTIONS } = await import('@/utils/teaProfile')
+const { TEA_CE_OTHER_MODE, TEA_CE_PUBLISHING_NOT_SERVED, TEA_CE_SERVING_DESCRIPTIONS, TEA_SERVING_DESCRIPTIONS } = await import('@/utils/teaProfile')
 
 const ORG = '44444444-4444-4444-8444-444444444444'
 const TEA = '55555555-5555-4555-8555-555555555555'
@@ -44,7 +45,6 @@ const DOMAIN_HOSTED = { ...DOMAIN_SERVED, teaWellKnownHosting: 'DOMAIN', wellKno
 const LEGACY_DOMAIN = { ...NONE_DOMAIN, teaServing: 'LEGACY_UUID', apiBase: LEGACY_API, wellKnownDocument: doc(LEGACY_API) }
 const DOMAIN_NO_ID = { ...NONE_DOMAIN, teaUuid: null, teaServing: 'DOMAIN' }
 const DOMAIN_LOST = { ...NONE_NO_DOMAIN, teaServing: 'DOMAIN' }
-const CE_DISCOVERY = { org: ORG, teaUuid: TEA, apiBase: LEGACY_API, wellKnownDocument: doc(LEGACY_API) }
 const LEGACY_NO_DOMAIN = { ...LEGACY_DOMAIN, assignedHost: null }
 const NONE_NO_ID = { ...NONE_NO_DOMAIN, teaUuid: null }
 const NONE_DOMAIN_NO_ID = { ...NONE_DOMAIN, teaUuid: null }
@@ -61,24 +61,7 @@ const TEA_HOSTING_NEEDS_DOMAIN = 'The instance hosts /.well-known/tea on the dom
 const TEA_SERVING_PUBLIC_NOTE = "Choosing a serving mode makes this organization's public TEA content reachable at the API base below at once."
 const NO_DOMAIN_REFUSAL = 'No TEA domain is assigned to this organization; a global administrator assigns one'
 const PRO_NOT_MINTED = 'Not minted yet: choosing a serving mode other than Not served mints it, as does enabling publishing on a profile.'
-const CE_NOT_MINTED = 'Organization TEA id: not minted yet: enable publishing on a profile to mint it.'
 
-// TeaOrgPanel.vue lines 6-16 at 76021180, the Discovery block before TPF-144 (the CE branch keeps it).
-const CE_MARKUP_76021180 = `<div v-if="discovery?.teaUuid">
-<div><strong>Organization TEA id:</strong> <code data-testid="tea-org-uuid">{{ discovery.teaUuid }}</code></div>
-<div><strong>TEA API base:</strong> <code data-testid="tea-api-base">{{ discovery.apiBase }}</code></div>
-<p class="text-muted mt-2">Host this document at https://&lt;your TEI domain&gt;/.well-known/tea</p>
-<n-input data-testid="tea-well-known" type="textarea" readonly :value="discovery.wellKnownDocument"
-:autosize="{ minRows: 3, maxRows: 8 }" />
-<n-button size="small" class="mt-2" data-testid="tea-well-known-copy" @click="copyWellKnown">Copy</n-button>
-</div>
-<div v-else data-testid="tea-org-uuid-missing" class="text-muted">
-Organization TEA id: not minted yet: enable publishing on a profile to mint it.
-</div>`
-
-const PRO_TESTIDS = ['tea-assigned-domain', 'tea-no-domain-notice', 'tea-serving-mode', 'tea-effective-base', 'tea-not-served',
-    'tea-not-served-no-id', 'tea-domain-lost', 'tea-well-known-hosting', 'tea-hosting-help', 'tea-well-known-hosted',
-    'tea-well-known-url', 'tea-well-known-self-host', 'tea-serving-error']
 
 /** A refusal as Apollo 4 hands it over: the server's entry, then graphql-java's null-propagation entry. */
 function refusal (msg: string) {
@@ -99,6 +82,7 @@ const inputDisabled = (w: any, id: string) => (byId(w, id).find('input').element
 const missingText = (w: any) => byId(w, 'tea-org-uuid-missing').text().replace(/\s+/g, ' ').trim()
 
 /** The n-th TeaOrgServing read answers the n-th discovery (the last repeats; a function is called and may throw). */
+let profileRows: any[] = []
 function answers (...discoveries: any[]) {
     let n = 0
     query.mockImplementation(async (opts: any) => {
@@ -107,8 +91,7 @@ function answers (...discoveries: any[]) {
             const d = discoveries[Math.min(n++, discoveries.length - 1)]
             return { data: { teaOrgDiscovery: structuredClone(typeof d === 'function' ? d() : d) } }
         }
-        case 'TeaOrgDiscovery': return { data: { teaOrgDiscovery: structuredClone(CE_DISCOVERY) } }
-        case 'TeaProfilesOfOrg': return { data: { teaProfilesOfOrg: [] } }
+        case 'TeaProfilesOfOrg': return { data: { teaProfilesOfOrg: structuredClone(profileRows) } }
         default: throw new Error('unexpected query ' + operation(opts))
         }
     })
@@ -145,6 +128,7 @@ describe('TeaOrgPanel serving choices', () => {
     beforeEach(() => {
         query.mockReset()
         mutate.mockReset()
+        profileRows = []
         store.commit('SET_MY_USER', {})
         errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     })
@@ -326,8 +310,7 @@ describe('TeaOrgPanel serving choices', () => {
         // (b)
         expect(source).toContain('graphqlQueries.TeaOrgServingGql')
         expect(source).toContain('graphqlQueries.SetTeaOrgServingGql')
-        expect(count('graphqlQueries.TeaOrgDiscoveryGql')).toBe(1)
-        expect(count('proEdition.value ? graphqlQueries.TeaOrgServingGql : graphqlQueries.TeaOrgDiscoveryGql')).toBe(1)
+        expect(source).not.toContain('TeaOrgDiscoveryGql')
         // (c)
         expect(source).not.toContain('v-html')
         // (d)
@@ -338,8 +321,6 @@ describe('TeaOrgPanel serving choices', () => {
         }
         // (g)
         expect(count(PRO_NOT_MINTED)).toBe(1)
-        expect(count(CE_NOT_MINTED)).toBe(1)
-        expect(source.indexOf(CE_NOT_MINTED)).toBeLessThan(source.indexOf('<template v-else>'))
         // (h)
         expect(source).not.toContain('disabled: !discovery.value?.teaUuid')
         expect(source).not.toContain('LEGACY_UUID needs a TEA id')
@@ -452,53 +433,6 @@ describe('TeaOrgPanel serving choices', () => {
         expect(errors).not.toHaveBeenCalled()
     })
 
-    it('11: CE renders the Discovery block of before and sends only the TeaOrgDiscovery read', async () => {
-        store.commit('SET_MY_USER', { uuid: 'u1', installationType: 'OSS' })
-        answers(NONE_DOMAIN)
-        const w = await mountPanel({ installationType: store.getters.myuser.installationType })
-        // (a)
-        const ce = callsOf('TeaOrgDiscovery')
-        expect(ce).toHaveLength(1)
-        expect(ce[0][0].query).toBe(graphqlQueries.TeaOrgDiscoveryGql)
-        const body = ce[0][0].query.loc.source.body
-        expect(body).toContain('teaOrgDiscovery(org: $org)')
-        for (const f of ['assignedHost', 'teaServing', 'teaWellKnownHosting', 'wellKnownUrl']) expect(body).not.toContain(f)
-        expect(callsOf('TeaOrgServing')).toHaveLength(0)
-        expect([...new Set(query.mock.calls.map(c => operation(c[0])))].sort()).toEqual(['TeaOrgDiscovery', 'TeaProfilesOfOrg'])
-        // (b)
-        expect(byId(w, 'tea-org-uuid').text()).toBe(TEA)
-        expect(byId(w, 'tea-api-base').text()).toBe(LEGACY_API)
-        expect(byId(w, 'tea-discovery').text()).toContain('Host this document at https://<your TEI domain>/.well-known/tea')
-        expect((byId(w, 'tea-well-known').find('textarea').element as HTMLTextAreaElement).value).toBe(doc(LEGACY_API))
-        expect(byId(w, 'tea-well-known-copy').exists()).toBe(true)
-        expect(byId(w, 'tea-docs-link').exists()).toBe(true)
-        // (c)
-        for (const id of PRO_TESTIDS) expect(byId(w, id).exists(), id).toBe(false)
-        expect(w.findAll('[data-testid^="tea-serving-option-"]')).toHaveLength(0)
-        expect(w.findAll('[data-testid^="tea-hosting-option-"]')).toHaveLength(0)
-        expect(w.findAllComponents(NRadioGroup)).toHaveLength(0)
-        // (d)
-        expect(w.findAllComponents(NRadio)).toHaveLength(0)
-        expect(mutate).not.toHaveBeenCalled()
-        expect(errors).not.toHaveBeenCalled()
-    })
-
-    it('11e: CE without a TEA id shows the not-minted line and no Pro state', async () => {
-        store.commit('SET_MY_USER', { uuid: 'u1', installationType: 'OSS' })
-        answers(NONE_DOMAIN)
-        const base = query.getMockImplementation()!
-        query.mockImplementation(async (opts: any) => operation(opts) === 'TeaOrgDiscovery'
-            ? { data: { teaOrgDiscovery: { org: ORG, teaUuid: null, apiBase: null, wellKnownDocument: null } } }
-            : base(opts))
-        const w = await mountPanel({ installationType: store.getters.myuser.installationType })
-        expect(byId(w, 'tea-org-uuid-missing').text().replace(/\s+/g, ' ').trim())
-            .toBe('Organization TEA id: not minted yet: enable publishing on a profile to mint it.')
-        for (const id of PRO_TESTIDS) expect(byId(w, id).exists(), id).toBe(false)
-        expect(w.findAll('[data-testid^="tea-serving-option-"]')).toHaveLength(0)
-        expect(w.findAll('[data-testid^="tea-hosting-option-"]')).toHaveLength(0)
-        expect(errors).not.toHaveBeenCalled()
-    })
-
     it('12: Pro sends the serving read and renders the controls', async () => {
         store.commit('SET_MY_USER', { uuid: 'u1', installationType: 'MANAGED_SERVICE' })
         answers(NONE_DOMAIN)
@@ -517,20 +451,6 @@ describe('TeaOrgPanel serving choices', () => {
         expect(errors).not.toHaveBeenCalled()
     })
 
-    it('12: an absent installationType takes the default OSS and behaves as CE', async () => {
-        answers(NONE_DOMAIN)
-        const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:any(.*)*', component: { render: () => null } }] })
-        const w = mount(defineComponent({ render: () => h(NNotificationProvider, () => h(Panel,
-            { orgUuid: ORG, isOrgAdmin: true, components: [], perspectives: [] })) }), { global: { plugins: [router] } })
-        mounted.push(w)
-        await flushPromises()
-        expect(callsOf('TeaOrgDiscovery')).toHaveLength(1)
-        expect(callsOf('TeaOrgDiscovery')[0][0].query).toBe(graphqlQueries.TeaOrgDiscoveryGql)
-        expect(callsOf('TeaOrgServing')).toHaveLength(0)
-        expect(byId(w, 'tea-serving-mode').exists()).toBe(false)
-        expect(errors).not.toHaveBeenCalled()
-    })
-
     it('13: edition wiring pins', () => {
         const source = readFileSync(resolve(__dirname, 'TeaOrgPanel.vue'), 'utf8')
         const org = readFileSync(resolve(__dirname, 'OrgSettings.vue'), 'utf8')
@@ -539,21 +459,244 @@ describe('TeaOrgPanel serving choices', () => {
         expect(count(source, "import { isProEdition } from '@/utils/editionCapabilities'")).toBe(1)
         expect(count(source, 'isProEdition(props.installationType)')).toBe(1)
         // (b)
-        const guard = 'if (!proEdition.value || !props.isOrgAdmin || !discovery.value) return'
+        const guard = 'if (!props.isOrgAdmin || !discovery.value) return'
         expect(count(source, guard)).toBe(1)
         expect(source.indexOf(guard)).toBeLessThan(source.indexOf('graphqlQueries.SetTeaOrgServingGql'))
-        // (c)
-        const open = '<template v-if="!proEdition">'
-        expect(count(source, open)).toBe(1)
-        const start = source.indexOf(open)
-        const branch = source.slice(start, source.indexOf('</template>', start))
-        const strip = (s: string) => s.split('\n').map(l => l.replace(/^\s+/, '')).join('\n')
-        expect(strip(branch)).toContain(CE_MARKUP_76021180)
-        // (d)
-        expect(source).not.toMatch(/catch[\s\S]{0,200}TeaOrgDiscoveryGql/)
         // (e)
         expect(org).toContain('const myUser: ComputedRef<any> = computed((): any => store.getters.myuser)')
         const tag = org.slice(org.indexOf('<TeaOrgPanel'), org.indexOf('/>', org.indexOf('<TeaOrgPanel')))
         expect(tag).toContain(':installation-type="myUser.installationType"')
+    })
+})
+
+describe('TeaOrgPanel serving choices on ReARM CE', () => {
+    let errors: any
+
+    const NOTICE = 'Nothing is served. Publishing is enabled in a TEA profile of this organization, but Serving mode is Not served. '
+        + 'To serve it, an organization administrator chooses Served at the organization TEA id above; what is already published '
+        + 'becomes reachable at once.'
+    const OTHER_MODE = 'A serving mode that ReARM CE does not offer is stored for this organization. An organization administrator can '
+        + 'replace it with one of the two above.'
+    const HELP = {
+        NONE: "The organization's TEA API answers nothing, whatever its TEA profiles publish.",
+        LEGACY_UUID: "TEA clients reach the organization's TEA API at <your ReARM URL>/tea/<organization TEA id>. Its TEA profiles "
+            + 'decide what they can read there: Public releases without a key, Private ones with an external key.',
+    }
+    /** What only Pro has: the rows of an assigned domain and of the hosting on it. */
+    const PRO_ONLY = ['tea-assigned-domain', 'tea-no-domain-notice', 'tea-serving-option-DOMAIN', 'tea-serving-help-DOMAIN',
+        'tea-not-served-no-id', 'tea-domain-lost', 'tea-well-known-hosting', 'tea-hosting-option-NONE', 'tea-hosting-option-DOMAIN',
+        'tea-hosting-help', 'tea-well-known-hosted', 'tea-well-known-url']
+
+    const profileRow = (scope: string, changes: Record<string, any> = {}) => ({ uuid: 'row-' + scope, scope,
+        object: scope === 'ORGANIZATION' ? null : 'c1', mode: scope === 'COMPONENT' ? 'OVERRIDE' : null,
+        publishing: 'ENABLED', visibility: 'PRIVATE', ...changes })
+    const COMPONENTS = [{ uuid: 'c1', name: 'widget', status: 'ACTIVE', type: 'COMPONENT' }]
+    const optionLabels = (w: any) => w.findAll('[data-testid^="tea-serving-option-"]').map((o: any) => o.text())
+    const checkedModes = (w: any) => ['NONE', 'LEGACY_UUID'].filter(m => checked(w, 'tea-serving-option-' + m))
+    const notice = (w: any) => byId(w, 'tea-publishing-not-served')
+
+    /** The panel as the page mounts it: the installation type comes from the store. */
+    async function mountCe (discovery: any, props: Record<string, any> = {}) {
+        store.commit('SET_MY_USER', { uuid: 'u1', installationType: 'OSS' })
+        answers(discovery)
+        return mountPanel({ installationType: store.getters.myuser.installationType, components: COMPONENTS, ...props })
+    }
+
+    /** One click on a choice, as a person makes it. */
+    async function choose (w: any, mode: string) {
+        await byId(w, 'tea-serving-option-' + mode).find('input').setValue(true)
+        await flushPromises()
+    }
+
+    async function editorEvent (w: any, event: 'saved' | 'removed') {
+        w.findComponent({ name: 'TeaProfileEditor' }).vm.$emit(event)
+        await flushPromises()
+    }
+
+    beforeEach(() => {
+        query.mockReset()
+        mutate.mockReset()
+        profileRows = []
+        store.commit('SET_MY_USER', {})
+        errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+        mounted.splice(0).forEach(w => w.unmount())
+        errors.mockRestore()
+    })
+
+    it('offers exactly two choices, Not served checked, with or without an installation type', async () => {
+        for (const props of [{}, { installationType: undefined }]) {
+            query.mockClear()
+            const w = await mountCe(NONE_NO_ID, props)
+            expect(optionLabels(w)).toEqual(['Not served', 'Served at the organization TEA id'])
+            expect(checkedModes(w)).toEqual(['NONE'])
+            for (const m of ['NONE', 'LEGACY_UUID'] as const) {
+                expect(byId(w, 'tea-serving-help-' + m).attributes('aria-label')).toBe(HELP[m])
+                expect(TEA_CE_SERVING_DESCRIPTIONS[m]).toBe(HELP[m])
+                expect(inputDisabled(w, 'tea-serving-option-' + m)).toBe(false)
+            }
+            expect(byId(w, 'tea-serving-public-note').text()).toBe(TEA_SERVING_PUBLIC_NOTE)
+            expect(missingText(w)).toBe(PRO_NOT_MINTED)
+            expect(byId(w, 'tea-not-served').text()).toBe(TEA_NOT_SERVED)
+            for (const id of [...PRO_ONLY, 'tea-api-base', 'tea-well-known', 'tea-serving-other-mode', 'tea-publishing-not-served']) {
+                expect(byId(w, id).exists(), id).toBe(false)
+            }
+            expect(query.mock.calls.map(c => operation(c[0])).sort()).toEqual(['TeaOrgServing', 'TeaProfilesOfOrg'])
+            expect(mutate).not.toHaveBeenCalled()
+        }
+        expect(errors).not.toHaveBeenCalled()
+    })
+
+    it('one click serves the organization at its TEA id, and one click stops it', async () => {
+        const w = await mountCe(NONE_NO_ID)
+        setResult(LEGACY_MINTED)
+        await choose(w, 'LEGACY_UUID')
+        expect(operation(mutate.mock.calls[0][0])).toBe('SetTeaOrgServing')
+        expect(mutate.mock.calls[0][0].variables).toEqual({ org: ORG, teaServing: 'LEGACY_UUID', teaWellKnownHosting: 'NONE' })
+        expect(checkedModes(w)).toEqual(['LEGACY_UUID'])
+        expect(byId(w, 'tea-org-uuid').text()).toBe(TEA)
+        expect(byId(w, 'tea-api-base').text()).toBe(LEGACY_API)
+        expect(byId(w, 'tea-not-served').exists()).toBe(false)
+        expect((byId(w, 'tea-well-known').find('textarea').element as HTMLTextAreaElement).value).toBe(doc(LEGACY_API))
+        expect(byId(w, 'tea-well-known-self-host').exists()).toBe(true)
+        expect(byId(w, 'tea-well-known-copy').exists()).toBe(true)
+
+        setResult(NONE_NO_DOMAIN)
+        await choose(w, 'NONE')
+        expect(mutate).toHaveBeenCalledTimes(2)
+        expect(mutate.mock.calls[1][0].variables).toEqual({ org: ORG, teaServing: 'NONE', teaWellKnownHosting: 'NONE' })
+        expect(checkedModes(w)).toEqual(['NONE'])
+        expect(byId(w, 'tea-org-uuid').text()).toBe(TEA)
+        expect(byId(w, 'tea-not-served').text()).toBe(TEA_NOT_SERVED)
+        for (const id of ['tea-api-base', 'tea-well-known', 'tea-well-known-copy']) expect(byId(w, id).exists(), id).toBe(false)
+        expect(errors).not.toHaveBeenCalled()
+    })
+
+    it('a stored choice at the organization TEA id is shown as served, with no act needed', async () => {
+        const w = await mountCe(LEGACY_NO_DOMAIN)
+        expect(checkedModes(w)).toEqual(['LEGACY_UUID'])
+        expect(byId(w, 'tea-api-base').text()).toBe(LEGACY_API)
+        expect(mutate).not.toHaveBeenCalled()
+    })
+
+    it('a refused switch shows the text of the server, keeps the stored choice and reads the state again', async () => {
+        const w = await mountCe(NONE_NO_DOMAIN)
+        mutate.mockRejectedValueOnce(refusal('Not authorized'))
+        await choose(w, 'LEGACY_UUID')
+        expect(byId(w, 'tea-serving-error').text()).toBe('Not authorized')
+        expect(checkedModes(w)).toEqual(['NONE'])
+        expect(callsOf('TeaOrgServing')).toHaveLength(2)
+        expect(byId(w, 'tea-api-base').exists()).toBe(false)
+    })
+
+    // DOMAIN can be stored on a CE: through the API, or in a database that came from ReARM Pro.
+    it('a stored mode CE does not offer checks neither choice, says so, and each choice leaves it', async () => {
+        expect(TEA_CE_OTHER_MODE).toBe(OTHER_MODE)
+        for (const [stored, base] of [[DOMAIN_SERVED, DOMAIN_API], [DOMAIN_HOSTED, DOMAIN_API], [DOMAIN_LOST, null]] as const) {
+            for (const mode of ['NONE', 'LEGACY_UUID']) {
+                mutate.mockReset()
+                const w = await mountCe(stored)
+                expect(optionLabels(w)).toHaveLength(2)
+                expect(checkedModes(w)).toEqual([])
+                expect(byId(w, 'tea-serving-other-mode').text()).toBe(OTHER_MODE)
+                if (base) expect(byId(w, 'tea-api-base').text()).toBe(base)
+                else expect(byId(w, 'tea-not-served').text()).toBe(TEA_NOT_SERVED)
+                setResult(mode === 'NONE' ? NONE_NO_DOMAIN : LEGACY_NO_DOMAIN)
+                await choose(w, mode)
+                expect(mutate).toHaveBeenCalledTimes(1)
+                expect(mutate.mock.calls[0][0].variables).toEqual({ org: ORG, teaServing: mode, teaWellKnownHosting: 'NONE' })
+                expect(checkedModes(w)).toEqual([mode])
+                expect(byId(w, 'tea-serving-other-mode').exists()).toBe(false)
+            }
+        }
+        expect(errors).not.toHaveBeenCalled()
+    })
+
+    it('the notice stands where publishing is enabled and nothing is served, and nowhere else', async () => {
+        expect(TEA_CE_PUBLISHING_NOT_SERVED).toBe(NOTICE)
+        const org = (c = {}) => profileRow('ORGANIZATION', c)
+        const component = (c = {}) => profileRow('COMPONENT', c)
+        const off = { publishing: 'DISABLED' }
+        const follows = { mode: 'FOLLOW_PERSPECTIVE', publishing: null, visibility: null }
+        const cases: [string, any[], any, Record<string, any>, boolean][] = [
+            ['the organization, Private', [org()], NONE_NO_DOMAIN, {}, true],
+            ['the organization, Public', [org({ visibility: 'PUBLIC' })], NONE_NO_DOMAIN, {}, true],
+            ['an override alone', [org(off), component()], NONE_NO_DOMAIN, {}, true],
+            ['an override with no organization row', [component()], NONE_NO_ID, {}, true],
+            ['no row', [], NONE_NO_DOMAIN, {}, false],
+            ['all disabled', [org(off), component(off)], NONE_NO_DOMAIN, {}, false],
+            ['a following row', [org(off), component(follows)], NONE_NO_DOMAIN, {}, false],
+            ['served', [org()], LEGACY_NO_DOMAIN, {}, false],
+            ['another stored mode', [org()], DOMAIN_LOST, {}, false],
+            ['another stored mode that serves', [org()], DOMAIN_SERVED, {}, false],
+            ['Pro', [org({ visibility: 'PUBLIC' })], NONE_NO_DOMAIN, { installationType: 'MANAGED_SERVICE' }, false],
+        ]
+        for (const [what, rows, discovery, props, shown] of cases) {
+            profileRows = rows
+            const w = await mountCe(discovery, props)
+            expect(notice(w).exists(), what).toBe(shown)
+            if (shown) expect(notice(w).text(), what).toBe(NOTICE)
+        }
+        expect(errors).not.toHaveBeenCalled()
+    })
+
+    it('the notice follows a save, a removal and the switch on the open page', async () => {
+        const w = await mountCe(NONE_NO_DOMAIN)
+        expect(notice(w).exists()).toBe(false)
+        profileRows = [profileRow('ORGANIZATION')]
+        await editorEvent(w, 'saved')
+        expect(notice(w).exists()).toBe(true)
+
+        setResult(LEGACY_NO_DOMAIN)
+        await choose(w, 'LEGACY_UUID')
+        expect(notice(w).exists()).toBe(false)
+        setResult(NONE_NO_DOMAIN)
+        await choose(w, 'NONE')
+        expect(notice(w).exists()).toBe(true)
+
+        profileRows = [profileRow('ORGANIZATION', { publishing: 'DISABLED' })]
+        await editorEvent(w, 'saved')
+        expect(notice(w).exists()).toBe(false)
+        profileRows = [profileRow('ORGANIZATION')]
+        await editorEvent(w, 'saved')
+        expect(notice(w).exists()).toBe(true)
+        profileRows = []
+        await editorEvent(w, 'removed')
+        expect(notice(w).exists()).toBe(false)
+        expect(errors).not.toHaveBeenCalled()
+    })
+
+    it('someone who is not an administrator reads the state and the notice and changes nothing', async () => {
+        profileRows = [profileRow('ORGANIZATION')]
+        const w = await mountCe(NONE_NO_DOMAIN, { isOrgAdmin: false })
+        expect(checkedModes(w)).toEqual(['NONE'])
+        expect(notice(w).text()).toBe(NOTICE)
+        for (const m of ['NONE', 'LEGACY_UUID']) expect(inputDisabled(w, 'tea-serving-option-' + m)).toBe(true)
+        await emitServing(w, 'LEGACY_UUID')
+        expect(mutate).not.toHaveBeenCalled()
+    })
+
+    it('CE never speaks of an assigned domain or a legacy path, whatever is stored', async () => {
+        // The TEI domain, where an organization hosts its own document, is another thing and may be named.
+        const words = (w: any) => byId(w, 'tea-discovery').text().replace('https://<your TEI domain>/', '')
+        const clean = (w: any, what: string) => {
+            expect(words(w), what).not.toMatch(/domain|assign|legacy|\bpath\b/i)
+            for (const el of byId(w, 'tea-discovery').findAll('[aria-label]')) {
+                expect(el.attributes('aria-label'), what).not.toMatch(/domain|assign|legacy|\bpath\b/i)
+            }
+            for (const id of PRO_ONLY) expect(byId(w, id).exists(), what + ' ' + id).toBe(false)
+            expect(w.findAllComponents(NRadioGroup), what).toHaveLength(1)
+        }
+        const states = { NONE_NO_ID, NONE_NO_DOMAIN, NONE_DOMAIN, LEGACY_NO_DOMAIN, DOMAIN_SERVED, DOMAIN_LOST, DOMAIN_LOST_NO_ID }
+        for (const [name, state] of Object.entries(states)) {
+            for (const isOrgAdmin of [true, false]) clean(await mountCe(state, { isOrgAdmin }), name + ' ' + isOrgAdmin)
+        }
+        const w = await mountCe(NONE_NO_DOMAIN)
+        mutate.mockRejectedValueOnce(refusal('Not authorized'))
+        await choose(w, 'LEGACY_UUID')
+        expect(byId(w, 'tea-serving-error').exists()).toBe(true)
+        clean(w, 'a refused switch')
     })
 })

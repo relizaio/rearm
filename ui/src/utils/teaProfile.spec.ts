@@ -657,3 +657,47 @@ describe('FDAW-39 row 36: the paused banner, the turn-on confirmation and the st
         expect(teaConfirmBeforeMembership({ ...pub, autoPublishStarts: false }, ['Payments'], [], { p1: 'Payments' })).toEqual(today)
     })
 })
+
+describe('the Public texts on ReARM CE', () => {
+    const names = { p1: 'Payments' }
+    const UNTIL_SERVED = ' If this organization is not served on TEA, nobody can read them until it is.'
+    const PRO = ['SAAS', 'DEMO', 'MANAGED_SERVICE', undefined, null]
+
+    it('the banner names its condition on CE, own and inherited, and reads as before elsewhere', () => {
+        const own = { stored: { visibility: 'PUBLIC' } }
+        const inherited = { stored: null, effective: { source: 'PERSPECTIVE', sourceObject: 'p1', profile: { visibility: 'PUBLIC' } } }
+        expect(teaPublicBanner(own, names, 'OSS')).toBe('This TEA profile is PUBLIC: while this organization is served on TEA, '
+            + 'releases resolving to it are readable without authentication.')
+        expect(teaPublicBanner(inherited, names, 'OSS')).toBe('This TEA profile is PUBLIC, inherited from perspective Payments: while '
+            + 'this organization is served on TEA, releases resolving to it are readable without authentication.')
+        expect(teaPublicBanner({ stored: { visibility: 'PRIVATE' } }, names, 'OSS')).toBeNull()
+        for (const t of PRO) {
+            expect(teaPublicBanner(own, names, t)).toBe('This TEA profile is PUBLIC: releases resolving to it are readable without authentication.')
+            expect(teaPublicBanner(inherited, names, t)).toBe('This TEA profile is PUBLIC, inherited from perspective Payments: releases '
+                + 'resolving to it are readable without authentication.')
+        }
+    })
+
+    it('the confirmations on save and on removal end with the condition on CE only', () => {
+        for (const publishedReleases of [0, 3]) {
+            const save = exposure('PRIVATE', 'PUBLIC', 'ROW_PUBLIC', { publishedReleases })
+            const removal = exposure('PRIVATE', 'PUBLIC', 'REMOVAL_RESOLVES_PUBLIC', { publishedReleases, afterSource: 'ORGANIZATION',
+                autoPublishStarts: true })
+            const saveText = teaConfirmBeforeSave(save, 'component', names)!.text
+            const removalText = teaConfirmBeforeRemoval(removal, 'component', names).text
+            expect(saveText + removalText).not.toContain('served on TEA')
+            expect(teaConfirmBeforeSave(save, 'component', names, null, 'OSS')!.text).toBe(saveText + UNTIL_SERVED)
+            expect(teaConfirmBeforeRemoval(removal, 'component', names, 'OSS').text).toBe(removalText + UNTIL_SERVED)
+            for (const t of PRO) {
+                expect(teaConfirmBeforeSave(save, 'component', names, null, t)!.text).toBe(saveText)
+                expect(teaConfirmBeforeRemoval(removal, 'component', names, t).text).toBe(removalText)
+            }
+        }
+    })
+
+    it('a save or a removal that makes nothing Public adds nothing on CE', () => {
+        const none = exposure('PRIVATE', 'PRIVATE', 'NONE')
+        expect(teaConfirmBeforeSave(none, 'component', names, null, 'OSS')).toBeNull()
+        expect(teaConfirmBeforeRemoval(none, 'component', names, 'OSS')).toEqual(teaConfirmBeforeRemoval(none, 'component', names))
+    })
+})

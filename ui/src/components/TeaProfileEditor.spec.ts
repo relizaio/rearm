@@ -897,3 +897,43 @@ describe('TeaProfileEditor: publish at shipped (FDAW-39 row 49)', () => {
         expect(mutate.mock.calls[0][0].variables.profile).toEqual({ mode: 'FOLLOW_PERSPECTIVE', followedPerspective: 'p1' })
     })
 })
+
+describe('the editor on ReARM CE', () => {
+    beforeEach(() => {
+        query.mockReset()
+        mutate.mockReset()
+        fire.mockReset()
+        mutate.mockResolvedValue({ data: { saveTeaProfile: { uuid: 'saved' } } })
+    })
+
+    it('banner and Public confirmation name the condition; ReARM Pro keeps its words', async () => {
+        const x = { ...NONE, before: 'PRIVATE', after: 'PUBLIC', path: 'ROW_PUBLIC', publishedReleases: 2 }
+        for (const [installationType, ce] of [['OSS', true], ['SAAS', false]] as const) {
+            fire.mockReset()
+            fire.mockResolvedValue({ isConfirmed: false })
+            const w = await mountWith(view({ stored: profile({ mode: 'OVERRIDE', visibility: 'PUBLIC' }) }), { installationType }, x)
+            expect(w.find('[data-testid="tea-public-banner"]').text()).toBe('This TEA profile is PUBLIC: '
+                + (ce ? 'while this organization is served on TEA, ' : '') + 'releases resolving to it are readable without authentication.')
+            await w.find('[data-testid="tea-save"]').trigger('click')
+            await flushPromises()
+            expect(fire).toHaveBeenCalledTimes(1)
+            expect(fire.mock.calls[0][0].text.endsWith(' If this organization is not served on TEA, nobody can read them until it is.')).toBe(ce)
+            expect(mutate).not.toHaveBeenCalled()
+        }
+    })
+
+    it('the component page and the release page hand the installation type over', () => {
+        const source = (f: string) => readFileSync(resolve(__dirname, f), 'utf8')
+        const component = source('ComponentView.vue')
+        const release = source('ReleaseView.vue')
+        expect(component).toContain('teaPublicBanner(resp.data.teaProfileEditorView, teaPerspectiveNames(), myUser.installationType)')
+        expect(release).toContain('{{ teaPublicUrlText(teaView, myUser?.installationType) }}')
+        expect(release).toContain('teaPublicationBanner(teaView.value, myUser?.installationType)')
+        const flow = release.slice(release.indexOf('await runTeaPublishFlow('))
+        const names = flow.slice(flow.indexOf('names: {'), flow.indexOf('mutation:'))
+        expect(names).toContain('installationType: myUser?.installationType')
+        for (const s of [component, release]) {
+            expect(s.match(/teaPublicBanner\(|teaPublicUrlText\(|teaPublicationBanner\(/g)).toHaveLength(s === component ? 1 : 2)
+        }
+    })
+})

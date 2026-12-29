@@ -22,6 +22,8 @@ Go to **Organization Settings -> Admin Settings -> Transparency Exchange API** a
 
 Click **Save**, then confirm with **Make it public**. Saving publishes nothing by itself.
 
+Your ReARM does not answer TEA requests yet. To turn that on, choose **Served at the organization TEA id** in **Serving mode**, above the settings you just saved. The change is saved at once, and **TEA API base** shows the address.
+
 ::: tip Public means no login
 Anyone who can reach your ReARM and knows the address can read what you publish under these settings. For real releases you can choose **Private** and give each customer an [external key](/configure/programmatic-access#external-keys-tea) instead.
 :::
@@ -135,7 +137,7 @@ On macOS, use `shasum -a 256` in place of `sha256sum`.
 
 ## Congratulations!
 
-You published an SBOM over TEA, and any TEA 1.0.0 client can now read it. To stop serving the release, click the **Hide from TEA** icon next to its name.
+You published an SBOM over TEA, and any TEA 1.0.0 client can now read it. To stop serving the release, click the **Hide from TEA** icon next to its name. To stop serving everything, set **Serving mode** back to **Not served**; what you published is kept and comes back when you turn serving on again.
 
 ## Next steps
 
