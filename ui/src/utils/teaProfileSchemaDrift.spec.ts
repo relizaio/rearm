@@ -15,7 +15,7 @@ import profilesQueries from './profilesQueries'
 import { MEDICAL_DEVICE_SETUP_STATUS_QUERY, SET_UP_MEDICAL_DEVICE } from './medicalDeviceSetup'
 import { withoutAdditiveFields } from './graphqlDriftFallback'
 import { teaCoreDocument } from './teaDocuments'
-import { TEA_AUTO_PUBLISH_OPTIONS } from './teaProfile'
+import { TEA_AUTO_PUBLISH_OPTIONS, TEA_CE_SERVING_LABELS } from './teaProfile'
 import { TEA_CHILD_REFUSAL_REASONS, TEA_CHILD_SKIP_REASONS, TEA_SHARE_REFUSAL_TEXTS, TEA_SHARE_STATES } from './teaPublication'
 import { COMPONENT_DEVICE_WINDOW_QUERY } from './componentDeviceWindow'
 import submissionQueries from './submissionQueries'
@@ -828,5 +828,13 @@ describe('FDAW-39 TEA documents and tables against the Pro schema (row 52 (i) to
     it('(m) with REARM_PRO_SCHEMA set, the Pro schema loaded', () => {
         if (process.env.REARM_PRO_SCHEMA) expect(proSchema).not.toBeNull()
         else expect(process.env.REARM_PRO_SCHEMA ?? '').toBe('')
+    })
+})
+
+describe('the serving control on the CE schema', () => {
+    it('the read and the mutation behind it are valid there, and its enum has both modes CE offers', () => {
+        for (const d of [graphqlQueries.TeaOrgServingGql, graphqlQueries.SetTeaOrgServingGql]) expect(validate(ceSchema, d)).toEqual([])
+        expect(Object.keys(TEA_CE_SERVING_LABELS)).toEqual(['NONE', 'LEGACY_UUID'])
+        for (const m of Object.keys(TEA_CE_SERVING_LABELS)) expect(enumValuesOf(ceSchema, 'TeaServing')).toContain(m)
     })
 })

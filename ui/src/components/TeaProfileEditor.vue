@@ -173,7 +173,7 @@ const shown = computed((): TeaProfileForm => inherits.value ? teaInheritedForm(v
 const showProductComponents = computed(() => props.scope !== 'COMPONENT' || props.objectIsProduct)
 const sourceLine = computed(() => teaSourceLine(view.value, perspectiveNames.value, form.value.mode))
 const inheritHint = computed(() => teaInheritConflictHint(props.scope, form.value.mode, props.perspectiveOptions.length, view.value))
-const banner = computed(() => teaPublicBanner(view.value, perspectiveNames.value))
+const banner = computed(() => teaPublicBanner(view.value, perspectiveNames.value, props.installationType))
 const autoPublishBanner = computed(() => teaAutoPublishBanner(view.value, scopeWord.value, perspectiveNames.value))
 const conflictNames = computed(() => (view.value?.parent?.conflictingPerspectives ?? []).map((p: any) => p.name).join(', '))
 const scopeWord = computed(() => props.objectIsProduct ? 'product' : props.scope.toLowerCase())
@@ -256,7 +256,7 @@ async function save () {
     const exposure = await exposureOf(profile)
     if (!exposure) return
     if (!await confirmed(teaConfirmBeforeSave(exposure, scopeWord.value, perspectiveNames.value,
-        follows.value ? form.value.followedPerspective : null))) return
+        follows.value ? form.value.followedPerspective : null, props.installationType))) return
     if (!await confirmed(teaTurnOnConfirm(view.value, profile, exposure, scopeWord.value, perspectiveNames.value))) return
     saving.value = true
     try {
@@ -282,7 +282,7 @@ async function remove (askedToInherit = false) {
     const exposure = await exposureOf(null)
     if (!exposure) return
     if (!(askedToInherit && !teaNeedsPublicConfirm(exposure) && !teaStartsAutoPublish(exposure))
-        && !await confirmed(teaConfirmBeforeRemoval(exposure, scopeWord.value, perspectiveNames.value))) return
+        && !await confirmed(teaConfirmBeforeRemoval(exposure, scopeWord.value, perspectiveNames.value, props.installationType))) return
     try {
         await graphqlClient.mutate({
             mutation: graphqlQueries.DeleteTeaProfileGql,

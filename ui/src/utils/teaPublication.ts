@@ -4,7 +4,7 @@
 // ReleaseView.vue, with no Vue import, so teaPublication.spec.ts runs it.
 
 import { graphqlErrorEntries, graphqlRefusalText, NULL_PROPAGATION_CLASSIFICATION } from './graphqlErrorText'
-import { listedNames, teaPublicConfirmText, teaSourceLabel } from './teaProfile'
+import { listedNames, TEA_CE_NO_URL, teaPublicConfirmText, teaSourceLabel, teaUntilServedText } from './teaProfile'
 import { artifactDownloadRef, type ArtifactDownloadRef } from './artifactDownload'
 import { labelOrLower, lowerEnum } from './fdaLabels'
 import { labelOf, SUBMISSION_STATE_LABELS } from './submissions'
@@ -16,6 +16,8 @@ export interface TeaPublishNames {
     component: string
     version: string
     perspectives?: Record<string, string>
+    /** Absent reads as ReARM Pro. */
+    installationType?: string | null
 }
 
 /** The Swal options of a confirmation; showCancelButton is always set, so Cancel sends nothing. */
@@ -49,13 +51,18 @@ const trimBase = (apiBase: string) => apiBase.replace(/\/+$/, '')
  * The TEA URL of the release object: the publication's own once it exists, else the URL it will
  * have (`<apiBase>/v1.0.0/<productRelease|componentRelease>/<id assigned on publish>`; the id
  * does not exist until the publication row does), else a note that the organization has no TEA
- * id yet.
+ * id yet, on CE that it is not served.
  */
-export function teaPublicUrlText (view: any): string {
+export function teaPublicUrlText (view: any, installationType?: string | null): string {
     const known = view?.publication?.publicUrl || view?.publicUrl
     if (known) return known
     if (view?.apiBase) return trimBase(view.apiBase) + '/v1.0.0/' + kindPath(view) + '/' + ID_PLACEHOLDER
-    return 'no TEA URL yet: the organization has no TEA id'
+    return isProEdition(installationType) ? 'no TEA URL yet: the organization has no TEA id' : TEA_CE_NO_URL
+}
+
+/** Whether the view says that nothing is served: on CE only, where the release page read no API base. */
+function notServedOnCe (view: any, installationType?: string | null): boolean {
+    return !isProEdition(installationType) && !view?.apiBase
 }
 
 function profileSourceText (view: any, perspectives: Record<string, string>): string {
@@ -219,8 +226,11 @@ export function teaPublishConfirm (view: any, names: TeaPublishNames,
         'Published as a TEA ' + kindWord(view) + ' release under '
             + profileSourceText(view, names?.perspectives || {}) + '.',
     ]
+    const publicReach = notServedOnCe(view, names?.installationType)
+        ? ' once this organization is served on TEA.'
+        : ': ' + teaPublicUrlText(view)
     parts.push(isPublic
-        ? 'Public: anyone who has the link can read it without signing in: ' + teaPublicUrlText(view)
+        ? 'Public: anyone who has the link can read it without signing in' + publicReach
         : 'Private: only an external key that covers this ' + kindWord(view) + ' can read it.')
     const cascade = cascadePart(view, partial)
     if (cascade) parts.push(cascade.text)
@@ -507,10 +517,11 @@ export function teaPublishedWithText (publication: any): string | null {
     return 'Published with product ' + (publication.cascadeOfLabel || publication.cascadeOf)
 }
 
-/** The persistent red banner of a release served on TEA to anyone, or null. */
-export function teaPublicationBanner (view: any): string | null {
+/** The persistent red banner of a release served on TEA to anyone, or null; on CE also null while nothing is served. */
+export function teaPublicationBanner (view: any, installationType?: string | null): string | null {
     const p = view?.publication
     if (!p || p.state !== 'PUBLISHED' || p.exposure !== 'PUBLIC') return null
+    if (notServedOnCe(view, installationType)) return null
     const url = p.publicUrl || view?.publicUrl
     return 'Public on TEA: this release is readable by anyone who knows its TEA URL'
         + (url ? ': ' + url : '.')
@@ -959,13 +970,14 @@ export function TEA_TURN_ON_PUBLIC_TEXT (component: string, child: string): stri
  * The red confirmation "Turn on for both" asks before it turns publishing on for a PUBLIC row (F-8),
  * whatever the dry-run says; null unless the input is PUBLIC. The focus is on Cancel.
  */
-export function teaTurnOnPublicConfirm (child: any, input: Record<string, any> | null | undefined, exposure: any): Record<string, any> | null {
+export function teaTurnOnPublicConfirm (child: any, input: Record<string, any> | null | undefined, exposure: any,
+    installationType?: string | null): Record<string, any> | null {
     if (input?.visibility !== 'PUBLIC') return null
     const component = teaOneLine(child?.componentName) || teaChildName(child)
     return {
         title: TEA_TURN_ON_PUBLIC_TITLE,
         text: TEA_TURN_ON_PUBLIC_TEXT(component, teaChildName(child)) + ' '
-            + teaPublicConfirmText(exposure?.publishedReleases, exposure?.publishedVersions),
+            + teaPublicConfirmText(exposure?.publishedReleases, exposure?.publishedVersions) + teaUntilServedText(installationType),
         confirmButtonText: TEA_TURN_ON_PUBLIC_BUTTON,
         confirmButtonColor: RED,
         focusCancel: true,

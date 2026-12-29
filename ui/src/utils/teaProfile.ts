@@ -4,6 +4,8 @@
 // since task TEA-9), plus how the org table names a row. Kept out of the .vue files so the specs
 // pin them.
 
+import { isProEdition } from './editionCapabilities'
+
 export type TeaScope = 'ORGANIZATION' | 'PERSPECTIVE' | 'COMPONENT'
 
 /**
@@ -57,6 +59,41 @@ export const TEA_SERVING_DESCRIPTIONS: Record<TeaServing, string> = {
     NONE: "The organization's TEA API answers nothing: no TEA path of this instance serves it, whatever its TEA profiles publish.",
     LEGACY_UUID: "Served on this instance's host at /tea/<organization TEA id>/v1.0.0/. The TEA id is part of every URL, so no domain is needed; it is not served on a custom domain.",
     DOMAIN: 'Served at https://<assigned domain>/tea/v1.0.0/, without the TEA id in the URL. Needs a domain a global administrator assigned to this organization; only in this mode can the instance also host /.well-known/tea on that domain.',
+}
+
+/** The serving modes ReARM CE offers: never DOMAIN, since CE assigns no domains. */
+export type TeaCeServing = Exclude<TeaServing, 'DOMAIN'>
+
+/** The label of each serving mode on ReARM CE. */
+export const TEA_CE_SERVING_LABELS: Record<TeaCeServing, string> = {
+    NONE: 'Not served',
+    LEGACY_UUID: 'Served at the organization TEA id',
+}
+
+/** What each serving mode does on ReARM CE, for the help next to its option. */
+export const TEA_CE_SERVING_DESCRIPTIONS: Record<TeaCeServing, string> = {
+    NONE: "The organization's TEA API answers nothing, whatever its TEA profiles publish.",
+    LEGACY_UUID: "TEA clients reach the organization's TEA API at <your ReARM URL>/tea/<organization TEA id>. Its TEA profiles decide what they can read there: Public releases without a key, Private ones with an external key.",
+}
+
+/** CE, under the choices, while the stored mode is one CE does not offer. */
+export const TEA_CE_OTHER_MODE = 'A serving mode that ReARM CE does not offer is stored for this organization. An organization '
+    + 'administrator can replace it with one of the two above.'
+
+/** CE: publishing is enabled somewhere in the organization while nothing is served. */
+export const TEA_CE_PUBLISHING_NOT_SERVED = 'Nothing is served. Publishing is enabled in a TEA profile of this organization, but Serving '
+    + 'mode is ' + TEA_CE_SERVING_LABELS.NONE + '. To serve it, an organization administrator chooses '
+    + TEA_CE_SERVING_LABELS.LEGACY_UUID + ' above; what is already published becomes reachable at once.'
+
+/** CE, in the place of a TEA URL, while the organization has no API base. */
+export const TEA_CE_NO_URL = 'none yet: this organization is not served on TEA. An organization administrator can turn serving on '
+    + 'under Organization Settings, Admin Settings, Transparency Exchange API.'
+
+const TEA_CE_UNTIL_SERVED = ' If this organization is not served on TEA, nobody can read them until it is.'
+
+/** What a confirmation that makes releases Public adds on CE: true whether the organization is served or not. */
+export function teaUntilServedText (installationType?: string | null): string {
+    return isProEdition(installationType) ? '' : TEA_CE_UNTIL_SERVED
 }
 
 /**
@@ -309,19 +346,21 @@ export function teaSourceLine (view: any, names: Record<string, string> = {}, mo
 /**
  * The persistent red banner, or null when nothing here is public. A stored row with its own fields decides by its
  * own visibility; a FOLLOW_PERSPECTIVE row stores no fields, so like no row at all it is decided by the effective
- * profile it resolves to.
+ * profile it resolves to. On CE the text names its condition, the organization being served.
  */
-export function teaPublicBanner (view: any, names: Record<string, string> = {}): string | null {
+export function teaPublicBanner (view: any, names: Record<string, string> = {}, installationType?: string | null): string | null {
+    const readable = ': ' + (isProEdition(installationType) ? '' : 'while this organization is served on TEA, ')
+        + 'releases resolving to it are readable without authentication.'
     const stored = view?.stored
     if (stored && stored.mode !== 'FOLLOW_PERSPECTIVE') {
         return stored.visibility === 'PUBLIC'
-            ? 'This TEA profile is PUBLIC: releases resolving to it are readable without authentication.'
+            ? 'This TEA profile is PUBLIC' + readable
             : null
     }
     const eff = view?.effective
     if (eff?.profile?.visibility === 'PUBLIC') {
         return 'This TEA profile is PUBLIC, inherited from ' + teaSourceLabel(eff.source, eff.sourceObject, names)
-            + ': releases resolving to it are readable without authentication.'
+            + readable
     }
     return null
 }
@@ -441,7 +480,8 @@ export function teaNeedsPublicConfirm (exposure: TeaExposureChange | null | unde
  * perspective (from the form) and the profile it resolves to; a PUBLIC row carries the count only.
  */
 export function teaConfirmBeforeSave (exposure: TeaExposureChange | null | undefined, scopeWord: string,
-    names: Record<string, string> = {}, followedPerspective: string | null = null): TeaConfirm | null {
+    names: Record<string, string> = {}, followedPerspective: string | null = null,
+    installationType?: string | null): TeaConfirm | null {
     if (!exposure || !teaNeedsPublicConfirm(exposure)) return null
     let path = ''
     if (exposure.path === 'FOLLOW_RESOLVES_PUBLIC') {
@@ -449,7 +489,8 @@ export function teaConfirmBeforeSave (exposure: TeaExposureChange | null | undef
         path = 'Following perspective ' + followed + ' resolves this ' + scopeWord + ' to the PUBLIC profile of '
             + teaSourceLabel(exposure.afterSource, exposure.afterSourceObject, names) + '. '
     }
-    return { title: PUBLIC_CONFIRM_TITLE, text: path + teaPublicConfirmText(exposure.publishedReleases, exposure.publishedVersions),
+    return { title: PUBLIC_CONFIRM_TITLE, text: path + teaPublicConfirmText(exposure.publishedReleases, exposure.publishedVersions)
+        + teaUntilServedText(installationType),
         confirmButtonText: 'Make it public' }
 }
 
@@ -547,7 +588,7 @@ export function teaAutoPublishStartText (exposure: TeaExposureChange | null | un
  * PUBLIC profile (named, up to five).
  */
 export function teaConfirmBeforeRemoval (exposure: TeaExposureChange | null | undefined, scopeWord: string,
-    names: Record<string, string> = {}): TeaConfirm {
+    names: Record<string, string> = {}, installationType?: string | null): TeaConfirm {
     const start = teaAutoPublishStartText(exposure, 'removal', scopeWord, names)
     const withStart = (text: string) => start ? text + ' ' + start : text
     if (!exposure || !teaNeedsPublicConfirm(exposure)) {
@@ -566,7 +607,8 @@ export function teaConfirmBeforeRemoval (exposure: TeaExposureChange | null | un
         text += 'Removing the override lets this ' + scopeWord + ' resolve to the PUBLIC profile of '
             + teaSourceLabel(exposure.afterSource, exposure.afterSourceObject, names) + '. '
     }
-    return { title: PUBLIC_CONFIRM_TITLE, text: withStart(text + teaPublicConfirmText(exposure.publishedReleases, exposure.publishedVersions)),
+    return { title: PUBLIC_CONFIRM_TITLE, text: withStart(text + teaPublicConfirmText(exposure.publishedReleases, exposure.publishedVersions))
+        + teaUntilServedText(installationType),
         confirmButtonText: objectWidens ? 'Remove and make it public' : 'Remove and make them public' }
 }
 

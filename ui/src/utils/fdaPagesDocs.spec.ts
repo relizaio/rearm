@@ -100,17 +100,19 @@ describe('Page A and the sidebar (FDAW-214 T-21)', () => {
         }
     })
 
-    it('the sidebar lists the four pages in order right after Regulatory Packages and Submissions', () => {
+    it('the sidebar lists the FDA pages in order right after Regulatory Packages and Submissions', () => {
         const config = readFileSync(resolve(DOCS, '.vitepress/config.mjs'), 'utf8')
         const lines = config.split('\n').map(l => l.trim())
         const at = lines.indexOf("{text: 'Regulatory Packages and Submissions', link: '/workflows/regulatory-packages'},")
         expect(at).toBeGreaterThan(-1)
-        expect(lines.slice(at + 1, at + 5)).toEqual([
+        expect(lines.slice(at + 1, at + 6)).toEqual([
             "{text: 'FDA premarket, start to finish', link: '/workflows/fda-premarket-walkthrough'},",
+            "{text: 'Awareness date and the 30/60-day flag', link: '/workflows/fda-awareness-date'},",
             "{text: 'Residual risk conclusion and update plan', link: '/workflows/fda-residual-risk-and-update-plan'},",
             "{text: 'Record of review, not a signature', link: '/workflows/fda-record-of-review'},",
             "{text: 'Validating ReARM for FDA', link: '/workflows/fda-validation-support'},",
         ])
-        expect(lines[at + 5]).toBe("{text: 'FDA checker rules', link: '/workflows/fda-checker-rules'},")
+        expect(lines[at + 6]).toBe("{text: 'Readiness rules', link: '/workflows/readiness-rules'},")
+        expect(lines).toContain("{text: 'FDA checker rules', link: '/workflows/fda-checker-rules'},")
     })
 })

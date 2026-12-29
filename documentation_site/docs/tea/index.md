@@ -2,7 +2,7 @@
 
 The Transparency Exchange API defines a standard, format agnostic API for the exchange of product related artefacts, like BOMs, between systems. ReARM serves the CycloneDX TEA 1.0.0 specification; see [TEA GitHub Repository](https://github.com/CycloneDX/transparency-exchange-api/) for the specification itself.
 
-ReARM serves TEA 1.0.0 for what an organization publishes: an organization defines SBOM profiles (named recipes of an aggregated SBOM), sets TEA publishing settings that say which profiles are published, whether and to whom, publishes releases, and hands external keys to the parties that may read what is private. ReARM Pro and ReARM Community Edition both serve it, from the Transparency Exchange API tab of the organization's settings; on Community Edition an organization keeps the one SBOM profile `default` and its TEA publishing settings name exactly that profile, and regulatory packages and submissions, perspectives, [serving modes and custom domains](#custom-domains-rearm-pro) are ReARM Pro only (see [Edition differences](#edition-differences)).
+ReARM serves TEA 1.0.0 for what an organization publishes: an organization defines SBOM profiles (named recipes of an aggregated SBOM), sets TEA publishing settings that say which profiles are published, whether and to whom, publishes releases, and hands external keys to the parties that may read what is private. ReARM Pro and ReARM Community Edition both serve it, from the Transparency Exchange API tab of the organization's settings; on Community Edition an organization keeps the one SBOM profile `default` and its TEA publishing settings name exactly that profile, and regulatory packages and submissions, perspectives and [custom domains](#custom-domains-rearm-pro) are ReARM Pro only (see [Edition differences](#edition-differences)). On both editions an organization is not served until its administrator turns that on (see [Serving modes](#serving-modes)).
 
 New to TEA in ReARM? Start with the tutorial [Publish Your First SBOM over TEA](../tutorials/publish-over-tea).
 
@@ -10,13 +10,31 @@ New to TEA in ReARM? Start with the tutorial [Publish Your First SBOM over TEA](
 
 ### TEA ids
 
-Nothing on the Transparency Exchange API carries an internal ReARM uuid. Each organization gets a TEA id the first time it saves TEA publishing settings with publishing ENABLED, when its first [external key](../configure/programmatic-access#external-keys-tea) is created, or, on ReARM Pro, when an organization administrator chooses a [serving mode](#serving-modes) other than **Not served**, whichever comes first; each component gets one on its first publication; neither ever changes.
+Nothing on the Transparency Exchange API carries an internal ReARM uuid. Each organization gets a TEA id the first time it saves TEA publishing settings with publishing ENABLED, when its first [external key](../configure/programmatic-access#external-keys-tea) is created, or when an organization administrator chooses a [serving mode](#serving-modes) other than **Not served**, whichever comes first; each component gets one on its first publication; neither ever changes.
 
 ### The organization's API base
 
-The organization's TEA API base is `<your ReARM URL>/tea/<organization TEA id>`, for example `https://rearm.example.com/tea/55555555-5555-4555-8555-555555555555`. On ReARM Pro this is the base of the serving mode **Legacy path with the organization TEA id**; an organization served on a custom domain has the base `https://<domain>/tea` instead, and an organization that is **Not served**, the default, has none (see [Custom domains](#custom-domains-rearm-pro)). Organization Settings, Admin Settings, Transparency Exchange API shows the base the organization is served at.
+The organization's TEA API base is `<your ReARM URL>/tea/<organization TEA id>`, for example `https://rearm.example.com/tea/55555555-5555-4555-8555-555555555555`. An organization that is **Not served**, the default, has none (see [Serving modes](#serving-modes)); on ReARM Pro an organization served on a [custom domain](#custom-domains-rearm-pro) has the base `https://<domain>/tea` instead. Organization Settings, Admin Settings, Transparency Exchange API shows the base the organization is served at.
 
 The endpoints of TEA 1.0.0 are under `<API base>/v1.0.0/`, on every shape of the base. A client appends `/v1.0.0` to the base itself, as the `versions` of the `.well-known/tea` document below and the `servers[].versions` of a discovery answer tell it.
+
+### Serving modes
+
+Each organization has a serving mode, chosen by an organization administrator under **Organization Settings -> Admin Settings -> Transparency Exchange API**, in **Serving mode**:
+
+| Serving mode | API base | `/.well-known/tea` |
+|---|---|---|
+| **Not served** (the default) | none: every TEA path of the organization answers `404` with `OBJECT_UNKNOWN` | none |
+| **Served at the organization TEA id** (on ReARM Pro the choice is named **Legacy path with the organization TEA id**) | `<your ReARM URL>/tea/<organization TEA id>` | hosted by the organization on its TEI domain, as [below](#hosting-well-known-tea-on-your-tei-domain); ReARM Community Edition also lists the base in [its own](#the-instance-s-own-well-known-tea) |
+| **On the assigned domain** (ReARM Pro, offered once a domain is assigned) | `https://<domain>/tea` | the organization's choice, see [Hosting `/.well-known/tea` on the domain](#hosting-well-known-tea-on-the-domain) |
+
+Every organization starts as **Not served**, existing organizations included, also where publishing was enabled before: an upgrade never turns serving on, and after the upgrade that brings serving modes, an organization's TEA API answers nothing, at the earlier base too, until its administrator chooses a mode. To keep serving at the earlier base, choose the mode at the organization TEA id; the base and the TEA ids do not change.
+
+Enabling publishing and publishing releases do not turn serving on, and creating an external key does not either. Choosing a serving mode does, at once: everything published under TEA publishing settings that are PUBLIC becomes readable by anyone who can reach ReARM, releases published earlier included, and everything published under PRIVATE ones by the holders of external keys that cover it. It also mints the organization's TEA id if it has none. The panel shows the resulting **TEA API base** exactly as the server advertises it, and the change is saved as soon as it is made.
+
+To stop serving, choose **Not served**: every TEA path of the organization then answers `404` to everybody, holders of external keys included. The TEA id, what is published, the TEA publishing settings and the external keys are kept, and choosing the same mode again serves them at the same base.
+
+The same choice is available through GraphQL as `setTeaOrgServing(org, teaServing, teaWellKnownHosting)`, with `teaServing` one of `NONE`, `LEGACY_UUID`, `DOMAIN` and `teaWellKnownHosting` one of `NONE`, `DOMAIN`; it takes ADMIN on the organization. `teaOrgDiscovery(org)` answers the effective `apiBase` (null while not served), the assigned host and, while the instance hosts it, `wellKnownUrl`.
 
 ### Hosting `.well-known/tea` on your TEI domain
 
@@ -35,7 +53,7 @@ A consumer that holds a TEI, `tei://<TEI domain>/uuid/<TEA release id>`, finds t
 }
 ```
 
-Organization Settings, Transparency Exchange, Discovery shows the organization's own document, with its own API base as `url`, in the compact form the server builds, ready to copy:
+While the organization is served, Organization Settings, Admin Settings, Transparency Exchange API shows under Discovery the organization's own document, with its own API base as `url`, in the compact form the server builds, ready to copy:
 
 ```
 {"schemaVersion":1,"endpoints":[{"url":"https://rearm.example.com/tea/55555555-5555-4555-8555-555555555555","versions":["1.0.0"],"priority":1}]}
@@ -47,7 +65,7 @@ On ReARM Pro, when the TEI domain is the organization's [custom domain](#custom-
 
 ### The instance's own `/.well-known/tea`
 
-ReARM also answers `GET /.well-known/tea` on its own host. On an installation of type OSS it lists one endpoint per organization that has a TEA id and is not archived, sorted by `url`, with `Cache-Control: public, max-age=300`; while no organization has a TEA id yet it answers `404` with `{"error": "OBJECT_UNKNOWN"}`. On any other installation it answers `404` with `{"error": "NOT_IMPLEMENTED"}`: each organization hosts its own `/.well-known/tea` document on its TEI domain, as above. The exception on ReARM Pro is a host assigned to an organization that is served on it and has chosen to have the instance host its document: there `/.well-known/tea` answers that organization's document (see [Hosting `/.well-known/tea` on the domain](#hosting-well-known-tea-on-the-domain)); this applies to the ReARM host too once a global administrator assigns it.
+ReARM also answers `GET /.well-known/tea` on its own host. On an installation of type OSS it lists one endpoint per organization that is served and not archived, sorted by `url`, with `Cache-Control: public, max-age=300`; while no organization is served it answers `404` with `{"error": "OBJECT_UNKNOWN"}`. On any other installation it answers `404` with `{"error": "NOT_IMPLEMENTED"}`: each organization hosts its own `/.well-known/tea` document on its TEI domain, as above. The exception on ReARM Pro is a host assigned to an organization that is served on it and has chosen to have the instance host its document: there `/.well-known/tea` answers that organization's document (see [Hosting `/.well-known/tea` on the domain](#hosting-well-known-tea-on-the-domain)); this applies to the ReARM host too once a global administrator assigns it.
 
 ### Discovery
 
@@ -58,25 +76,9 @@ ReARM also answers `GET /.well-known/tea` on its own host. On an installation of
 ::: warning ReARM Pro only
 :::
 
-An organization can serve its TEA API on a domain of its own, for example `tea.acme.example`, instead of at a path of the ReARM URL. On that domain the API base is `https://tea.acme.example/tea`, with no TEA id in it, and the instance can host the domain's `/.well-known/tea` document for the organization. Three people take part: the operator lists the domains in the ReARM Pro Helm chart, a global administrator assigns each domain to one organization, and that organization's administrator chooses how the organization is served.
-
-### Serving modes
-
-Each organization has a serving mode, chosen by an organization administrator under **Organization Settings -> Admin Settings -> Transparency Exchange API**, in **Serving mode**:
-
-| Serving mode | API base | `/.well-known/tea` |
-|---|---|---|
-| **Not served** (the default) | none: every TEA path of the organization answers `404` with `OBJECT_UNKNOWN` | none |
-| **Legacy path with the organization TEA id** | `<your ReARM URL>/tea/<organization TEA id>` | hosted by the organization on its TEI domain, as [above](#hosting-well-known-tea-on-your-tei-domain) |
-| **On the assigned domain** (offered once a domain is assigned) | `https://<domain>/tea` | the organization's choice, see [Hosting `/.well-known/tea` on the domain](#hosting-well-known-tea-on-the-domain) |
-
-Every organization starts as **Not served**, existing organizations included: after the upgrade that brings serving modes, an organization's TEA API answers nothing, at the earlier base too, until its administrator chooses a mode. To keep serving at the earlier base, choose **Legacy path with the organization TEA id**; the base and the TEA ids do not change.
-
-Choosing a serving mode makes this organization's public TEA content reachable at the API base below at once. Choosing **Legacy path** or **On the assigned domain** also mints the organization's TEA id at once if it has none, so the organization is served right away. Choosing **Not served** never removes the TEA id. The panel shows the resulting **TEA API base** exactly as the server advertises it, and the change is saved as soon as it is made.
+An organization can serve its TEA API on a domain of its own, for example `tea.acme.example`, instead of at a path of the ReARM URL. On that domain the API base is `https://tea.acme.example/tea`, with no TEA id in it, and the instance can host the domain's `/.well-known/tea` document for the organization. Three people take part: the operator lists the domains in the ReARM Pro Helm chart, a global administrator assigns each domain to one organization, and that organization's administrator chooses how the organization is served (see [Serving modes](#serving-modes)).
 
 A client appends `/v1.0.0` to the base on every shape, so on a domain the endpoints are `https://<domain>/tea/v1.0.0/...`, for example `https://tea.acme.example/tea/v1.0.0/products`, and the token endpoint of the [external keys](#authentication) is `https://<domain>/tea/v1.0.0/token`. On a custom domain the host alone names the organization: a path with a TEA id in it, `https://<domain>/tea/<TEA id>/v1.0.0/...`, is answered `404` with `OBJECT_UNKNOWN`. (The ReARM host, even when assigned, keeps serving the legacy paths of the organizations served at the legacy path.)
-
-The same choice is available through GraphQL as `setTeaOrgServing(org, teaServing, teaWellKnownHosting)`, with `teaServing` one of `NONE`, `LEGACY_UUID`, `DOMAIN` and `teaWellKnownHosting` one of `NONE`, `DOMAIN`; it takes ADMIN on the organization. `teaOrgDiscovery(org)` answers the effective `apiBase` (null while not served), the assigned host and, while the instance hosts it, `wellKnownUrl`.
 
 ### Assigning a domain to an organization
 
@@ -250,8 +252,9 @@ The only table of edition differences for TEA, SBOM profiles and regulatory pack
 
 | Where | ReARM Pro | ReARM Community Edition |
 |---|---|---|
-| The Transparency Exchange API surface, publishing, external keys | Served | Served, at `<your ReARM URL>/tea/<organization TEA id>` (no serving modes); the Transparency Exchange API and External Keys tabs show on both editions |
-| [Custom domains](#custom-domains-rearm-pro): serving modes, domain assignment, `/.well-known/tea` on the domain | Supported: an organization is Not served, served at the legacy path or on its assigned domain; global administrators assign the domains the Helm chart lists | Not offered: no serving modes and no domain assignment; one organization on the ReARM domain, served at the legacy path (System Settings has no TEA Custom Domains section, and the Transparency Exchange API tab has no serving mode or domain choice) |
+| The Transparency Exchange API surface, publishing, external keys | Served | Served, at `<your ReARM URL>/tea/<organization TEA id>`; the Transparency Exchange API and External Keys tabs show on both editions |
+| [Serving modes](#serving-modes) | **Not served** (the default), **Legacy path with the organization TEA id** or **On the assigned domain** | **Not served** (the default) or **Served at the organization TEA id** |
+| [Custom domains](#custom-domains-rearm-pro): domain assignment, `/.well-known/tea` on the domain | Supported: global administrators assign the domains the Helm chart lists | Not offered: one organization on the ReARM domain (System Settings has no TEA Custom Domains section, and the Transparency Exchange API tab has no domain choice) |
 | SBOM profiles | Organization, perspective and component scope | Organization and component scope (CE has no perspectives) and one SBOM profile, `default` (a save under another name stores `default`), with the same recipe fields and resolution |
 | SBOM profiles a TEA publishing settings row names | Up to 10, one aggregated SBOM each | Exactly one SBOM profile (a save naming more is refused with the reason) |
 | [Regulatory packages and submissions](../workflows/regulatory-packages) | Supported (`FDA_PREMARKET`) | Not offered: no package settings and no submissions, in the UI or from the server (a submission read answers an empty list and a submission act answers `EDITION_UNSUPPORTED`; package settings are ReARM Pro only) |
@@ -320,7 +323,7 @@ When the TEI setting of the TEA publishing settings is UUID, the publication car
 
 ### On the release page and in the API
 
-The release page header offers Publish on TEA, and once published a TEA badge with the collection version (red when the release is public), Re-publish on TEA and Hide from TEA. Each asks for confirmation first; PUBLIC settings are called out with the URL anyone can read. A public release also shows a red banner under its title. The Transparency Exchange (TEA) section of the release page shows the state (and why it is concealed, when it is), the TEA release id and URL, the TEA publishing settings applied and their revision (or the product it was published with), and for each aggregated SBOM the SBOM profile that produced it, the TEI, the last publish, and every collection version with its artifacts. The release History tab records each publish, re-publish and hide.
+The release page header offers Publish on TEA, and once published a TEA badge with the collection version (red when the release is public), Re-publish on TEA and Hide from TEA. Each asks for confirmation first; PUBLIC settings are called out with the URL anyone can read, once there is one. A public release also shows a red banner under its title; on ReARM Community Edition only while the organization is served. The Transparency Exchange (TEA) section of the release page shows the state (and why it is concealed, when it is), the TEA release id and URL, the TEA publishing settings applied and their revision (or the product it was published with), and for each aggregated SBOM the SBOM profile that produced it, the TEI, the last publish, and every collection version with its artifacts. The release History tab records each publish, re-publish and hide.
 
 The same acts are available through GraphQL: `publishReleaseOnTea`, `republishReleaseOnTea`, `hideReleaseOnTea` and the query `releaseTeaPublicationView`, and for API keys `publishReleaseOnTeaProgrammatic`, `republishReleaseOnTeaProgrammatic`, `hideReleaseOnTeaProgrammatic` and `releaseTeaPublicationViewProgrammatic`. Notification subscriptions can listen for Release published on TEA and Release hidden from TEA. The publication view lists `aggregateArtifacts { profileName artifact }`, one per published SBOM profile in order; each collection entry carries `sbomProfileName`, `sbomProfileUuid` and `sbomProfileRevision` (null on uploaded artifacts and on revisions published before SBOM profiles were named); the publish preview lists the names in `profiles`. `aggregateArtifact` is deprecated and answers the `default` profile's artifact, else the first.
 
@@ -351,7 +354,7 @@ A release has one VEX serial per release SBOM, and a new VEX version is publishe
 
 ### The Public confirmation
 
-Making TEA publishing settings public exposes every collection version already published under them, earlier ones included, with every document in them (SBOMs, VEX documents, device support statements, published artifacts); the confirmation before the save names the number of published releases and of their collection versions. While publishing is off, nothing under the settings can be read on TEA, so turning publishing on for settings that are already public makes their published releases readable by anyone again. The settings page shows its red banner for such settings and asks before publishing is turned on for them; "Turn on for both" (below) asks before it does this.
+Making TEA publishing settings public exposes every collection version already published under them, earlier ones included, with every document in them (SBOMs, VEX documents, device support statements, published artifacts); the confirmation before the save names the number of published releases and of their collection versions. While the organization is **Not served**, nobody can read them until serving is turned on (see [Serving modes](#serving-modes)). While publishing is off, nothing under the settings can be read on TEA, so turning publishing on for settings that are already public makes their published releases readable by anyone again. The settings page shows its red banner for such settings and asks before publishing is turned on for them; "Turn on for both" (below) asks before it does this.
 
 ### A product publish that leaves component releases behind
 
@@ -396,7 +399,7 @@ Every TEA error body carries `error` and optionally `message`:
 
 | Status | `error` | When |
 |---|---|---|
-| `404` | `OBJECT_UNKNOWN` | The object is unknown, hidden or not published, the caller's key does not cover it, a discovery query resolves no served product release, the organization TEA id in the base is unknown, malformed or archived, or (ReARM Pro) the organization is not served at that base: Not served, served at the other shape, or a custom domain that is unassigned or carries a TEA id in the path. |
+| `404` | `OBJECT_UNKNOWN` | The object is unknown, hidden or not published, the caller's key does not cover it, a discovery query resolves no served product release, the organization TEA id in the base is unknown, malformed or archived, or the organization is not served at that base: it is Not served, or (ReARM Pro) served at the other shape, or the base is a custom domain that is unassigned or carries a TEA id in the path. |
 | `400` | `INVALID_REQUEST` | A parameter is wrong, a query value is not valid UTF-8 or percent-encoding, or a download `mediaType` is not a media type. |
 | `400` | `INVALID_PAGE_TOKEN` | A `pageToken` is sent. |
 | `406` | `NO_ACCEPTABLE_FORMAT` | A download `mediaType` is absent, blank, a wildcard or names no format of the revision. |
@@ -478,7 +481,7 @@ rearm tea full_tea_flow --tei tei://demo.rearmhq.com/uuid/b9f115fb-6688-4a3f-a26
 Each command fetches `https://<TEI domain>/.well-known/tea`, asks the discovery endpoint of the API base that document names, and reads from the server the discovery answer names (see [Discovery and the API base](#discovery-and-the-api-base)). `tea full_tea_flow` prints the name, version, lifecycle events and artifacts of the product release and of each of its component releases. It prints artifact URLs and downloads nothing.
 
 - **The TEI** has the form `tei://<TEI domain>/<type>/<id>`, with `<type>` one of `uuid`, `purl`, `hash`, `eanupc`, `gtin`, `asin` and `udi`; the TEIs ReARM stamps are of the type `uuid` (see [TEI](#tei)). No other form is accepted: the earlier `urn:tei:<type>:<domain>:<id>` is refused before any request is sent, with exit code 2 and the line `Error: the urn:tei: form is no longer accepted; write the TEI as tei://<domain>/<type>/<id>`.
-- **Plain http is for a local server only.** `--usehttp --useport <port>` allows plain http on the one origin `http://<TEI domain>:<port>`, and `--usehttp` alone means port 80 (`--useport` without `--usehttp` only moves the https port of the well-known document). The `/.well-known/tea` of that origin must name an API base on the same origin: a plain-http URL on any other host or port is refused. Against a ReARM on your own machine with one organization that has a TEA id (with several, the instance's own `/.well-known/tea` lists them all and the CLI asks only one of them), for example the Docker Compose installation at `http://localhost:8092` (host name `localhost`, port `8092`):
+- **Plain http is for a local server only.** `--usehttp --useport <port>` allows plain http on the one origin `http://<TEI domain>:<port>`, and `--usehttp` alone means port 80 (`--useport` without `--usehttp` only moves the https port of the well-known document). The `/.well-known/tea` of that origin must name an API base on the same origin: a plain-http URL on any other host or port is refused. Against a ReARM on your own machine with one organization that is served (with several, the instance's own `/.well-known/tea` lists them all and the CLI asks only one of them), for example the Docker Compose installation at `http://localhost:8092` (host name `localhost`, port `8092`):
 
   ```bash
   rearm tea discovery --tei tei://<host name>/uuid/<TEA release id> --usehttp --useport <port>
@@ -528,10 +531,10 @@ ReARM Pro can do this reading itself: an organization adds a supplier's TEA serv
 
 ## Deploying TEA
 
-The TEA endpoints are always mounted on ReARM Pro, but an organization is served only once its administrator chooses a [serving mode](#serving-modes): every organization starts as **Not served**, existing organizations included after the upgrade that brings serving modes, and answers `404` with `OBJECT_UNKNOWN` on every TEA path until then. On ReARM Community Edition there are no serving modes: an organization is served at `<your ReARM URL>/tea/<organization TEA id>` once it has a TEA id. Custom domains take the steps of [Upgrading and the order of steps](#upgrading-and-the-order-of-steps). What a consumer meets on the base the organization is served at depends on the organization:
+The TEA endpoints are always mounted, but an organization is served only once its administrator chooses a [serving mode](#serving-modes): every organization starts as **Not served**, existing organizations included after the upgrade that brings serving modes, and answers `404` with `OBJECT_UNKNOWN` on every TEA path until then. Custom domains (ReARM Pro) take the steps of [Upgrading and the order of steps](#upgrading-and-the-order-of-steps). What a consumer meets on the base the organization is served at depends on the organization:
 
-- Before the organization has a TEA id there is no base: any path under `/tea/<id>` is answered `404` with `OBJECT_UNKNOWN`, and on an installation of type OSS the instance's `/.well-known/tea` is `404` with `OBJECT_UNKNOWN` while no organization has a TEA id. The TEA id is minted when an organization saves TEA publishing settings with publishing ENABLED, when its first external key is created, or when its administrator chooses a serving mode other than **Not served**.
-- Once the TEA id exists, the base answers: the four listings answer `200` with an empty list; discovery answers `404` with `OBJECT_UNKNOWN` for a TEI or purl that resolves no served product release, which, with nothing published, is every query (the specification allows no empty discovery answer); every object is `404` with `OBJECT_UNKNOWN`; the token endpoint issues tokens for the organization's external keys; and on an installation of type OSS the instance's `/.well-known/tea` lists the base. Nothing is served until a release is published, by hand or by a TEA_PUBLISH action.
+- While the organization is **Not served** there is no base: any path under `/tea/<id>` is answered `404` with `OBJECT_UNKNOWN`, the token endpoint included, and on an installation of type OSS the instance's `/.well-known/tea` is `404` with `OBJECT_UNKNOWN` while no organization is served. A TEA id alone serves nothing. It is minted when an organization saves TEA publishing settings with publishing ENABLED, when its first external key is created, or when its administrator chooses a serving mode other than **Not served**.
+- Once the organization is served, the base answers: the four listings answer `200` with an empty list; discovery answers `404` with `OBJECT_UNKNOWN` for a TEI or purl that resolves no served product release, which, with nothing published, is every query (the specification allows no empty discovery answer); every object is `404` with `OBJECT_UNKNOWN`; the token endpoint issues tokens for the organization's external keys; and on an installation of type OSS the instance's `/.well-known/tea` lists the base. There is nothing to read until a release is published, by hand or by a TEA_PUBLISH action.
 
 A consumer who reaches an empty listing has the right base. A `404` with `OBJECT_UNKNOWN` from discovery alone does not mean a wrong base: a listing on the same base tells the two apart.
 
@@ -540,7 +543,7 @@ Behind a proxy:
 - A redirect `Location` near the 4096-octet bound needs `proxy_buffer_size 16k` on the `location /tea` of the UI front's nginx until the shipped UI front carries that setting; without it such a redirect is answered `502`.
 - The per-address limit counts the first `X-Forwarded-For` entry. The edge in front of ReARM must set `X-Forwarded-For` itself and must not pass on a value the client sent (Traefik does this by default for untrusted sources; an nginx edge uses `$remote_addr`, not `$proxy_add_x_forwarded_for`).
 
-On ReARM Community Edition the TEA surface, SBOM profiles, TEA publishing settings and external keys work as this page describes, at `<your ReARM URL>/tea/<organization TEA id>`, with the one SBOM profile `default`; regulatory packages and submissions, perspectives, serving modes and custom domains are ReARM Pro only (see [Edition differences](#edition-differences)). The earlier 0.4.0 beta and its switch are retired.
+On ReARM Community Edition the TEA surface, SBOM profiles, TEA publishing settings and external keys work as this page describes, at `<your ReARM URL>/tea/<organization TEA id>`, once the organization is served, with the one SBOM profile `default`; regulatory packages and submissions, perspectives and custom domains are ReARM Pro only (see [Edition differences](#edition-differences)). The earlier 0.4.0 beta and its switch are retired.
 
 ## Not implemented yet
 

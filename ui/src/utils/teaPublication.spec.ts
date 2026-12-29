@@ -1288,3 +1288,46 @@ describe('teaNoAggregateText (T-894)', () => {
         expect(teaNoAggregateText(view({ publication: publication({ latestVersion: null }), collections: collections([]) }))).toBe(LINE)
     })
 })
+
+describe('a release while ReARM CE serves nothing', () => {
+    const NO_URL = 'none yet: this organization is not served on TEA. An organization administrator can turn serving on under '
+        + 'Organization Settings, Admin Settings, Transparency Exchange API.'
+    const notServed = (over: Record<string, any> = {}) => view({ apiBase: null, effectiveVisibility: 'PUBLIC', ...over })
+    const published = { publication: publication({ exposure: 'PUBLIC', publicUrl: null }) }
+    const PRO = ['SAAS', 'DEMO', 'MANAGED_SERVICE', undefined, null]
+    const names = (installationType?: string | null) => ({ ...NAMES, installationType })
+
+    it('the TEA URL line says that the organization is not served and where that is changed', () => {
+        expect(teaPublicUrlText(notServed(), 'OSS')).toBe(NO_URL)
+        expect(teaPublicUrlText(notServed(published), 'OSS')).toBe(NO_URL)
+        for (const t of PRO) expect(teaPublicUrlText(notServed(), t)).toBe('no TEA URL yet: the organization has no TEA id')
+    })
+
+    it('shows no red banner: nobody can read the release', () => {
+        expect(teaPublicationBanner(notServed(published), 'OSS')).toBeNull()
+        for (const t of PRO) {
+            expect(teaPublicationBanner(notServed(published), t)).toBe('Public on TEA: this release is readable by anyone who knows its TEA URL.')
+        }
+    })
+
+    it('the confirmation before a Public publish names the condition in the place of the URL', () => {
+        const lead = 'Published as a TEA component release under the organization TEA profile (revision 3). '
+        expect(teaPublishConfirm(notServed(), names('OSS')).text)
+            .toBe(lead + 'Public: anyone who has the link can read it without signing in once this organization is served on TEA.')
+        for (const t of PRO) {
+            expect(teaPublishConfirm(notServed(), names(t)).text).toBe(lead + 'Public: anyone who has the link can read it without '
+                + 'signing in: no TEA URL yet: the organization has no TEA id')
+        }
+        const priv = notServed({ effectiveVisibility: 'PRIVATE' })
+        expect(teaPublishConfirm(priv, names('OSS'))).toEqual(teaPublishConfirm(priv, NAMES))
+    })
+
+    it('with a base CE reads as every edition does', () => {
+        for (const v of [view({ effectiveVisibility: 'PUBLIC' }), view({ effectiveVisibility: 'PUBLIC', publication: publication({ exposure: 'PUBLIC' }) })]) {
+            expect(teaPublicUrlText(v, 'OSS')).toBe(teaPublicUrlText(v))
+            expect(teaPublicationBanner(v, 'OSS')).toBe(teaPublicationBanner(v))
+            expect(teaPublishConfirm(v, names('OSS'))).toEqual(teaPublishConfirm(v, NAMES))
+        }
+        expect(teaPublicationBanner(view({ publication: publication({ exposure: 'PUBLIC' }) }), 'OSS')).toContain('Public on TEA')
+    })
+})

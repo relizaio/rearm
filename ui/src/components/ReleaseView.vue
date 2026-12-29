@@ -2486,7 +2486,7 @@
                             <div><strong>TEA release id: </strong>{{ teaView.publication.uuid }}
                                 <Icon class="clickable" style="margin-left: 5px;" size="14" title="Copy" @click="copyToClipboard(teaView.publication.uuid)"><Copy20Regular/></Icon>
                             </div>
-                            <div><strong>TEA URL: </strong>{{ teaPublicUrlText(teaView) }}
+                            <div><strong>TEA URL: </strong>{{ teaPublicUrlText(teaView, myUser?.installationType) }}
                                 <Icon v-if="teaView.publication.publicUrl" class="clickable" style="margin-left: 5px;" size="14" title="Copy" @click="copyToClipboard(teaView.publication.publicUrl)"><Copy20Regular/></Icon>
                             </div>
                             <div v-if="teaView.publication.cascadeOf" data-testid="tea-published-with">{{ teaPublishedWithText(teaView.publication) }}</div>
@@ -5204,7 +5204,7 @@ async function loadRegulatoryPackageKinds () {
     }
 }
 
-const teaBanner: ComputedRef<string | null> = computed(() => teaPublicationBanner(teaView.value))
+const teaBanner: ComputedRef<string | null> = computed(() => teaPublicationBanner(teaView.value, myUser?.installationType))
 const teaConcealedLine: ComputedRef<string | null> = computed(() => teaConcealedText(teaView.value?.publication,
     updatedRelease.value?.lifecycle))
 // A served publication whose latest collection lists no aggregated SBOM (TPF-257).
@@ -5352,7 +5352,8 @@ async function runTeaPublish (mutation: any, noSbomMutation: any, field: string,
         componentOf: (release: string) => updatedRelease.value?.parentReleases?.find((p: any) => p.release === release)?.releaseDetails?.componentDetails?.uuid ?? null,
     }, {
         view,
-        names: { component: updatedRelease.value?.componentDetails?.name ?? '', version: updatedRelease.value?.version ?? '', perspectives: teaPerspectiveNames() },
+        names: { component: updatedRelease.value?.componentDetails?.name ?? '', version: updatedRelease.value?.version ?? '', perspectives: teaPerspectiveNames(),
+            installationType: myUser?.installationType },
         mutation: askNoSbom ? noSbomMutation : mutation,
         variables: askNoSbom ? teaPublishVariables(view.release, withoutSbom) : { release: view.release },
         withoutSbom,

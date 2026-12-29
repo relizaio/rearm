@@ -78,8 +78,8 @@ export async function teaTurnOnChildren (deps: TeaTurnOnDeps, offer: any[]): Pro
         // 5. The Public confirmation for a PUBLIC row whatever the dry-run says (F-8), else the editor's;
         // never both. Then the turn-on confirmation.
         const publicConfirm = input.visibility === 'PUBLIC'
-            ? teaTurnOnPublicConfirm(child, input, exposure)
-            : teaConfirmBeforeSave(exposure, 'component', deps.names)
+            ? teaTurnOnPublicConfirm(child, input, exposure, deps.installationType)
+            : teaConfirmBeforeSave(exposure, 'component', deps.names, null, deps.installationType)
         if (publicConfirm && !await deps.confirm(publicConfirm)) return stop('declined')
         const turnOn = teaTurnOnConfirm(view, input, exposure, 'component', deps.names)
         if (turnOn && !await deps.confirm(turnOn)) return stop('declined')
