@@ -99,6 +99,7 @@ function sidebar() {
             {text: 'Dependency-Track', link: '/integrations/dtrack',
               items: [
                 {text: 'Dependency-Track 5 Helm Chart', link: '/integrations/dtrackChart'},
+                {text: 'Moving to the Internal Dependency-Track', link: '/integrations/dtrackMove'},
                 {text: 'Package Rules (ReARM Pro)', link: '/integrations/dtrackPackageRules'}
               ]
             },

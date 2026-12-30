@@ -1,0 +1,269 @@
+[
+ {
+  "uuid": "a902f56f-817f-5478-9277-35ca8d81ec0a",
+  "name": "limited to a project",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "1e1cc65d-74c0-59c2-90d5-3011bc0edb08",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "091d991e-816d-50cc-bced-82775d6738d7"
+   }
+  ],
+  "projects": [
+   {
+    "uuid": "319b5feb-adf3-50e4-9293-6bd46576c8c1",
+    "name": "rearm-synthetic-example",
+    "version": "bucket-0"
+   }
+  ],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "uuid": "e960b7eb-29b6-5edc-8ee0-dc941a86de26",
+  "name": "limited to a tag",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "1e1cc65d-74c0-59c2-90d5-3011bc0edb08",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "091d991e-816d-50cc-bced-82775d6738d7"
+   }
+  ],
+  "projects": [],
+  "tags": [
+   {
+    "name": "prod"
+   }
+  ],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "uuid": "5b722509-58a4-518d-be6f-d9bba017c6ee",
+  "name": "latest only",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "1e1cc65d-74c0-59c2-90d5-3011bc0edb08",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "091d991e-816d-50cc-bced-82775d6738d7"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": true
+ },
+ {
+  "uuid": "c3d7d153-d7d0-5852-bfb8-286a85dec535",
+  "name": "no condition",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "uuid": "78eeef1a-29d6-508f-91b4-100e03baecca",
+  "name": "copyleft or critical",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "bcdc1d41-bdd9-5301-93ef-57b471fcc160",
+    "subject": "SEVERITY",
+    "operator": "IS",
+    "value": "CRITICAL"
+   },
+   {
+    "uuid": "1e1cc65d-74c0-59c2-90d5-3011bc0edb08",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "091d991e-816d-50cc-bced-82775d6738d7"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "uuid": "67b0ca68-747a-5456-b232-5c7b24245d8b",
+  "name": "copyleft and critical",
+  "operator": "ALL",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "bcdc1d41-bdd9-5301-93ef-57b471fcc160",
+    "subject": "SEVERITY",
+    "operator": "IS",
+    "value": "CRITICAL"
+   },
+   {
+    "uuid": "1e1cc65d-74c0-59c2-90d5-3011bc0edb08",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "091d991e-816d-50cc-bced-82775d6738d7"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "uuid": "d813380c-b948-54c1-8e6c-8b6c58ec14d6",
+  "name": "critical only",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "bcdc1d41-bdd9-5301-93ef-57b471fcc160",
+    "subject": "SEVERITY",
+    "operator": "IS",
+    "value": "CRITICAL"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "uuid": "b0264e43-facf-590f-92a3-c73e828d962c",
+  "name": "matches",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "09de2e34-dcb9-52f8-92df-abc8dda821d1",
+    "subject": "LICENSE",
+    "operator": "MATCHES",
+    "value": "50b6c527-232c-5954-a386-da0ed7fc57e4"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "uuid": "82b25d54-eb01-5fde-99ef-2279180e7590",
+  "name": "agpl or matches",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "27141e37-8fae-59db-a77f-62c68d2570a9",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "2a55d6e6-ea8f-5f2d-9790-e2f59028ecdc"
+   },
+   {
+    "uuid": "09de2e34-dcb9-52f8-92df-abc8dda821d1",
+    "subject": "LICENSE",
+    "operator": "MATCHES",
+    "value": "50b6c527-232c-5954-a386-da0ed7fc57e4"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "uuid": "6532cc82-e161-5ab2-8b51-acb1f2d80c93",
+  "name": "agpl and matches",
+  "operator": "ALL",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "27141e37-8fae-59db-a77f-62c68d2570a9",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "2a55d6e6-ea8f-5f2d-9790-e2f59028ecdc"
+   },
+   {
+    "uuid": "09de2e34-dcb9-52f8-92df-abc8dda821d1",
+    "subject": "LICENSE",
+    "operator": "MATCHES",
+    "value": "50b6c527-232c-5954-a386-da0ed7fc57e4"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "uuid": "0123dea2-abb6-576d-afc1-62f90a4e1e76",
+  "name": "unresolved",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "dc9d5bd5-e601-5bef-b97b-40de1b93da86",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "unresolved"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "uuid": "9a633d48-d70e-5749-851d-592bbc772bc3",
+  "name": "unknown or copyleft",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "dc9d5bd5-e601-5bef-b97b-40de1b93da86",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "unresolved"
+   },
+   {
+    "uuid": "1e1cc65d-74c0-59c2-90d5-3011bc0edb08",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "091d991e-816d-50cc-bced-82775d6738d7"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "uuid": "a4c4fcb9-5c89-552b-adfe-aac5844a4eda",
+  "name": "any recognized license",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "uuid": "23e90e02-8e8c-58cd-8574-ecd127d74925",
+    "subject": "LICENSE",
+    "operator": "IS_NOT",
+    "value": "unresolved"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ }
+]
