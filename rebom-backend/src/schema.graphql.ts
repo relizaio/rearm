@@ -28,6 +28,10 @@ const typeDefs = gql`
     # already that context's; error code RAW_BOM_UNAVAILABLE when the raw copy it is re-derived from is missing.
     bomByIdForHolder(id: ID!, org: ID!, version: Int, context: RebomOptions!): Object
     parseHbomById(id: ID!, org: ID!): ParsedHbom
+    # CBOM-3: the cryptographic assets of version "version" of lineage "id" (serial number) in "org", read from
+    # that version's processed copy, and the JSON pointers (never values) of any secret material. Error code
+    # BOM_NOT_FOUND when there is no such version.
+    parseCbomById(id: ID!, org: ID!, version: Int!): ParsedCbom!
     bomDiff(fromIds: [ID], toIds: [ID], org: ID!): BomDiffResult
     parseSarifContent(sarifContent: String!): [Weakness]
     parseCycloneDxContent(vdrContent: String!): [Vulnerability]
@@ -629,6 +633,67 @@ const typeDefs = gql`
 
   type ParsedHbom {
     components: [HbomComponent]!
+  }
+
+  # CBOM-3 3.9: what parseCbomById returns. Strings are cut to 1024 UTF-16 units; a string that holds
+  # secret material is [redacted]. No field carries a material value.
+  enum CbomParseStatus { PARSED UNSUPPORTED_SPEC }
+  enum CbomAssetType { ALGORITHM CERTIFICATE PROTOCOL RELATED_MATERIAL UNKNOWN }
+  enum CbomScope { APPLICATION TRUST_STORE OS_PACKAGE_KEY TEST UNKNOWN }
+  enum CbomUsage { DIRECT LIBRARY SUBPROCESS CONFIG PROTOCOL MATERIAL UNKNOWN }
+  enum CbomProducerKind { SCANNER CURATED UPLOADED MIXED }
+  enum CbomSecretRule { TYPE_VALUE PEM_PRIVATE_KEY JWK_PRIVATE }
+  enum CbomSecretScanSource { RAW PROCESSED }
+
+  type ParsedCbom {
+    parserVersion: Int!
+    status: CbomParseStatus!
+    bomVersion: Int!
+    specVersion: String
+    cryptoAssetCount: Int!
+    otherComponentCount: Int!
+    assetTotal: Int!
+    assetsTruncated: Boolean!
+    unresolvedRefCount: Int!
+    producerKind: CbomProducerKind!
+    producers: [CbomProducer!]!
+    assets: [CbomAsset!]!
+    secretMaterial: CbomSecretMaterial!
+  }
+  type CbomProducer { name: String, version: String }
+  type CbomSecretMaterial { source: CbomSecretScanSource!, total: Int!, truncated: Boolean!, paths: [CbomSecretPath!]! }
+  type CbomSecretPath { pointer: String!, rule: CbomSecretRule! }
+  type CbomOccurrence { location: String!, line: Int, usage: CbomUsage!, scope: CbomScope! }
+  type CbomToolVerdict { name: String!, value: String }
+  type CbomCipherSuite { name: String, algorithms: [String!]! }
+  type CbomAlgorithm { canonicalName: String!, family: String, primitive: String, parameterSetIdentifier: String,
+    curve: String, mode: String, padding: String, cryptoFunctions: [String!]!,
+    classicalSecurityLevel: Int, nistQuantumSecurityLevel: Int }
+  type CbomCertificate { subjectName: String, issuerName: String, notValidBefore: String, notValidAfter: String,
+    signatureAlgorithm: String, subjectPublicKey: String, format: String, selfSigned: Boolean! }
+  type CbomProtocol { type: String, version: String, cipherSuites: [CbomCipherSuite!]!, relatedAssets: [String!]! }
+  type CbomMaterial { type: String, size: Int, state: String, format: String, expirationDate: String,
+    algorithm: String, securedByMechanism: String, securedByAlgorithm: String }
+  type CbomAsset {
+    identityKey: String!
+    assetType: CbomAssetType!
+    rawName: String
+    displayName: String
+    oid: String
+    bomRefs: [String!]!
+    componentCount: Int!
+    scope: CbomScope!
+    usages: [CbomUsage!]!
+    occurrences: [CbomOccurrence!]!
+    occurrenceTotal: Int!
+    occurrencesTruncated: Boolean!
+    usedBy: [String!]!
+    usedByTotal: Int!
+    toolVerdicts: [CbomToolVerdict!]!
+    algorithm: CbomAlgorithm
+    certificate: CbomCertificate
+    protocol: CbomProtocol
+    material: CbomMaterial
   }
 
   type Weakness {
