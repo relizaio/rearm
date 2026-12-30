@@ -266,6 +266,20 @@ export async function sendWithLatchedFallback<T> (opts: LatchedFallbackOptions<T
 }
 
 /**
+ * Sends a document, and sends it again without its #additive-field lines when the backend does not know them. Nothing is
+ * remembered: the next call tries the whole document again, so a page that stays open follows an upgrade of the backend.
+ * A document that fails validation was not executed, so this serves mutations too.
+ */
+export async function sendOrWithoutAdditiveFields<T> (doc: DocumentNode, send: (doc: DocumentNode) => Promise<T>): Promise<T> {
+    try {
+        return await send(doc)
+    } catch (err: any) {
+        if (!isSchemaDriftError(err)) throw err
+        return await send(withoutAdditiveFields(doc))
+    }
+}
+
+/**
  * The session latch of the artifact scan state (TPF-127): the two sides sendWithLatchedFallback needs,
  * defined once for a store action's context and for a component's useStore() instance. The flag and the
  * mutation it names are declared in store.ts (state artifactScanStateSupported, mutation

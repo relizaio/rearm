@@ -11,6 +11,7 @@ import {
     stripAdditiveFields,
     withoutAdditiveFields,
     sendWithLatchedFallback,
+    sendOrWithoutAdditiveFields,
     artifactScanStateLatch,
     ADDITIVE_FIELD_MARKER,
     BOM_SCAN_FIELD_MARKER,
@@ -564,5 +565,33 @@ describe('releaseBomScanLatch (TPF-133)', () => {
         expect(String(errSpy.mock.calls[0][0])).toContain('bomScan')
         expect(errSpy.mock.calls[0][1]).toBe(err)
         expect(releaseBomScanLatch({ state: { releaseBomScanSupported: false }, commit: vi.fn() }).supported()).toBe(false)
+    })
+})
+
+describe('sendOrWithoutAdditiveFields', () => {
+    const DOC = gql`
+        query q {
+            thing { a }
+            added #additive-field
+        }`
+    const asked = (send: any) => send.mock.calls.map((c: any[]) => print(c[0]).includes('added'))
+
+    it('sends the whole document once to a backend that knows it', async () => {
+        const send = vi.fn().mockResolvedValue('whole')
+        expect(await sendOrWithoutAdditiveFields(DOC, send)).toBe('whole')
+        expect(asked(send)).toEqual([true])
+    })
+
+    it('sends it without the added lines after a validation error, and tries the whole one again the next time', async () => {
+        const send = vi.fn().mockRejectedValueOnce(validationError('added')).mockResolvedValue('less')
+        expect(await sendOrWithoutAdditiveFields(DOC, send)).toBe('less')
+        await sendOrWithoutAdditiveFields(DOC, send)
+        expect(asked(send)).toEqual([true, false, true])
+    })
+
+    it('does not send again what failed for another reason', async () => {
+        const send = vi.fn().mockRejectedValue(new Error('down'))
+        await expect(sendOrWithoutAdditiveFields(DOC, send)).rejects.toThrow('down')
+        expect(send).toHaveBeenCalledTimes(1)
     })
 })

@@ -1,5 +1,6 @@
 import gql from 'graphql-tag'
-import type { InternalDtrackSharing } from './internalDtrack'
+import { joinParagraphs } from './confirmation'
+import type { DtrackRoutingMode, InternalDtrackSharing } from './internalDtrack'
 
 // The license policy of an internal Dependency-Track: the list of allowed and denied licenses an administrator keeps
 // for the instance, by its name or for an organization that is assigned to it, and the read-only view a member of an
@@ -82,6 +83,8 @@ export const DEPENDENCY_TRACK_LICENSE_POLICY_QUERY = gql`
 
 /** The longest license name the server takes. */
 export const MAX_LICENSE_NAME_LENGTH = 255
+/** The most entries it saves. */
+export const MAX_LICENSE_ENTRIES = 2000
 
 export const DISPOSITION_TEXT: Record<LicenseDisposition, string> = { ALLOWED: 'Allowed', DENIED: 'Denied' }
 export const KIND_TEXT: Record<LicenseEntryKind, string> = { SPDX: 'SPDX id', NAME: 'Name' }
@@ -109,9 +112,12 @@ const CONFIRM_REST = 'Releases can start to fail rules that read the number of l
 /** What the editor says to an organization whose instance others can use too. */
 export const SHARED_EDITOR_HINT = 'This Dependency-Track is shared. The policy applies to every organization that uses it, and '
     + 'administrators of other organizations can change it too.'
-/** Beside the state of the policy, for an organization that is assigned an instance and still has an external integration. */
-export const EXTERNAL_HINT = 'This list applies when the organization uses the internal Dependency-Track. Until then its '
-    + 'external Dependency-Track decides.'
+/** Beside the state of the policy, for an organization that is assigned an instance and does not use it; null for one that does. */
+export function notUsedHint (mode: DtrackRoutingMode): string | null {
+    if (mode === 'INTERNAL') return null
+    return 'This list applies when the organization uses the internal Dependency-Track. Until then '
+        + (mode === 'EXTERNAL' ? 'its external Dependency-Track decides.' : 'nothing scans this organization.')
+}
 export const NOT_ASSIGNED_TEXT = 'This organization does not use an internal Dependency-Track.'
 export const EDIT_UNASSIGNED_TITLE = 'Assign the instance to an organization, or set it to shared, first'
 
@@ -153,16 +159,30 @@ export function leftoverText (n: number): string {
         + 'components use them. A component that declares one of them is treated as having a license that is on neither list.'
 }
 
+/** What a save changes that the page asks about first. */
+export interface PolicyChange {
+    /** it starts to report more violations, see needsConfirmation */
+    isStricter: boolean
+    /** how many licenses an import allows that are reported today */
+    newlyAllowed: number
+}
+
 /**
- * The question before a save that starts to report more violations.
+ * The question before a save that starts to report more violations, or stops to report some because of an import.
  *
  * @param sharing how the instance is used; null when it is not known, and the text then speaks of every organization
- * @param isExternal whether the organization that saves still has an external Dependency-Track
+ * @param isUsed whether the organization that saves uses the instance now
  */
-export function confirmText (sharing: InternalDtrackSharing | null, isExternal = false): string {
+export function confirmText (sharing: InternalDtrackSharing | null, isUsed: boolean, change: PolicyChange): string {
     const whose = sharing === 'EXCLUSIVE' ? 'the organization that uses' : 'every organization that uses'
-    return `This changes the license violations of ${whose} this Dependency-Track. ${CONFIRM_REST}`
-        + (isExternal ? ' For this organization it takes effect when it uses the internal Dependency-Track.' : '')
+    return joinParagraphs(`This changes the license violations of ${whose} this Dependency-Track.`
+        + (change.isStricter ? ` ${CONFIRM_REST}` : '')
+        + (isUsed ? '' : ' For this organization it takes effect when it uses the internal Dependency-Track.'),
+    change.newlyAllowed > 0 && newlyAllowedText(change.newlyAllowed))
+}
+
+export function newlyAllowedText (n: number): string {
+    return n === 1 ? '1 license that is reported today will be allowed.' : `${n} licenses that are reported today will be allowed.`
 }
 
 /** Who sets the policy, and what a member can do; the mode is known to administrators of the organization only. */

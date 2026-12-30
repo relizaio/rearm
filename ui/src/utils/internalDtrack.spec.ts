@@ -1,7 +1,8 @@
 // What the pages say about each thing that can be wrong with the scanning of an internal Dependency-Track: in full to a
-// global administrator, one sentence without any detail to the administrators of an organization.
+// global administrator, one sentence without any detail to the administrators of an organization. And what they say before
+// an organization goes to the internal Dependency-Track or deletes the connection to its own.
 import { describe, expect, it } from 'vitest'
-import { orgScanAlerts, scanAlertText, type InternalDtrackScanProfileAlert, type InternalDtrackScanProfileAlertKind } from './internalDtrack'
+import { deleteDtrackText, notScannedText, orgScanAlerts, scanAlertText, useInternalText, type InternalDtrackScanProfileAlert, type InternalDtrackScanProfileAlertKind } from './internalDtrack'
 
 const KINDS: InternalDtrackScanProfileAlertKind[] = ['SETTINGS_INVALID', 'GITHUB_TOKEN_MISSING', 'TRIVY_TOKEN_REFUSED', 'TRIVY_UNREACHABLE',
     'TRIVY_UNEXPECTED_RESPONSE', 'PASS_FAILING', 'DOWNLOAD_FAILED', 'DOWNLOAD_LATE', 'NEWER_VERSION']
@@ -111,4 +112,117 @@ describe('the alert for the administrators of an organization', () => {
     it('the same sentence once, under the first kind that has it', () => {
         expect(orgScanAlerts(KINDS).map(a => a.kind)).toEqual(['SETTINGS_INVALID', 'GITHUB_TOKEN_MISSING', 'TRIVY_TOKEN_REFUSED', 'PASS_FAILING', 'DOWNLOAD_FAILED'])
     })
+})
+
+const PRESSES = '"Use the internal Dependency-Track"'
+const ADDRESS = 'Note the address first, and keep the API key: ReARM does not show it again, and you need both to go back.'
+
+describe('before an organization uses the internal Dependency-Track', () => {
+    const CHECK = { canUseInternal: true, targetHasData: true, licenseList: 'IN_EFFECT' as const }
+    const USES = 'This organization will use the internal Dependency-Track.'
+    const REMOVED = ` The connection to your own Dependency-Track is removed in the same step: ReARM forgets its address and key. ${ADDRESS} `
+        + 'Its projects and ReARM\'s API key stay in your Dependency-Track until you delete them there.'
+    const SCANNING = 'ReARM uploads all its packages there and then shows what that one finds. Findings will differ. Until a package has been scanned '
+        + 'there, its releases show the earlier findings, and new releases can wait for their scan; on an installation with several organizations, '
+        + 'scans of the others wait until this organization\'s packages are uploaded.'
+    const RULES = 'For every release whose findings change, shipped and old ones included, the release\'s rules are evaluated again: a rule can reject a '
+        + 'release, lock it, start a build, publish or send an email, and most of these are not taken back. Every vulnerability that is new to this '
+        + 'organization sends one notification to each subscription that matches. This can be many at once, also for findings you had suppressed in your '
+        + 'Dependency-Track: ReARM never saw those suppressions and lists the findings again.'
+    const policies = (more: string) => 'The policies of your Dependency-Track do not move. License violations will come from the license list of the '
+        + `internal Dependency-Track${more}; other policies no longer report. Assessments made under a distribution's id no longer apply, and `
+        + 'assessments made under a CVE id can close findings that are open today.'
+    const BACK = 'To go back, enter the address and key of your Dependency-Track again while it still runs: its findings return, and what rules did and '
+        + 'what was sent stays.'
+    const NO_DATA = 'The internal Dependency-Track has not loaded its vulnerability data yet. You can switch now. Until the data is loaded, packages '
+        + 'ReARM already knows keep the vulnerabilities they have today, no new vulnerability is found for them, and a release with a package that was '
+        + 'never scanned waits. If the data does not load, this stays so; a global administrator sees the cause under System Settings.'
+    const NO_LIST = 'No license list is in effect on the internal Dependency-Track. After the move no license violation is reported, also for packages '
+        + 'you add later. Save and enforce a list first.'
+    const NOT_IN_EFFECT = 'A license list is saved on the internal Dependency-Track and is not in effect yet. Wait until it is.'
+    const REGISTRIES = 'The internal Dependency-Track asks public package registries about your packages by name and, if a Trivy server is configured, '
+        + 'sends it the package list. Patterns for private packages set in your own Dependency-Track are not carried over.'
+
+    it('with an integration: what is removed and what stays behind', () => {
+        expect(useInternalText(true, CHECK, false).split('\n\n')).toEqual([USES + REMOVED, SCANNING, RULES, policies(''), BACK, REGISTRIES])
+    })
+    it('without one: nothing about a connection that is removed', () => {
+        expect(useInternalText(false, CHECK, false).split('\n\n')).toEqual([USES, SCANNING, RULES, policies(''), BACK, REGISTRIES])
+    })
+    it('an edition with package rules names those of the instance, one without them says nothing', () => {
+        expect(useInternalText(false, CHECK, true).split('\n\n')[3]).toBe(policies(', and its package rules apply'))
+        expect(useInternalText(false, CHECK, false)).not.toContain('package rules')
+    })
+    it.each([
+        ['no data yet', { targetHasData: false }, [NO_DATA]],
+        ['no list', { licenseList: 'NO_LIST' }, [NO_LIST]],
+        ['a list that is not enforced', { licenseList: 'INACTIVE' }, [NO_LIST]],
+        ['a list that is not applied', { licenseList: 'NOT_IN_EFFECT' }, [NOT_IN_EFFECT]],
+        ['no data and no list', { targetHasData: false, licenseList: 'NO_LIST' }, [NO_DATA, NO_LIST]],
+        ['nothing known of either', { targetHasData: null, licenseList: null }, []]
+    ])('%s', (_name, more, lines) => {
+        expect(useInternalText(true, { ...CHECK, ...more } as any, false).split('\n\n').slice(5)).toEqual([...lines, REGISTRIES])
+    })
+    it.each(['NO_LIST', 'INACTIVE'] as const)('%s, with package rules: a rule can still report license violations', licenseList => {
+        expect(useInternalText(true, { ...CHECK, licenseList }, true).split('\n\n')[5]).toBe('No license list is in effect on the internal Dependency-Track. '
+            + 'After the move license violations are reported only by package rules with the violation type License, also for packages you add later. '
+            + 'Save and enforce a list first.')
+    })
+})
+
+describe('before the external integration is deleted', () => {
+    const EXTERNAL = { mode: 'EXTERNAL', state: 'READY', internalState: 'READY', version: 'V4', dtrackRelease: null } as const
+    const CAN = { canUseInternal: true, targetHasData: true, licenseList: null }
+    const CANNOT = { canUseInternal: false, targetHasData: null, licenseList: null }
+    const STAYS = 'Findings stored so far stay and are no longer updated. Release rules, approvals and exported vulnerability reports go on using them, '
+        + 'and new vulnerabilities are not found.'
+    const STOPS = ['Deleting this integration stops scanning for this organization.', STAYS + ' Projects on the external Dependency-Track are not removed.', ADDRESS]
+    const INSTEAD = `To scan on the internal Dependency-Track of this installation instead, cancel and use ${PRESSES}.`
+    const NONE_ASSIGNED = 'Deleting this integration stops scanning. This ReARM installation runs its own Dependency-Track, and none is assigned to this organization. '
+    const AFTER = `the organization is scanned there only after ${PRESSES} is pressed on this page.`
+
+    it.each([
+        ['an instance is assigned', EXTERNAL, 'ASSIGNED', CAN, [...STOPS, INSTEAD]],
+        ['there is no internal instance', { ...EXTERNAL, internalState: null }, 'NO_INTERNAL_INSTANCE', CANNOT, STOPS],
+        ['none is assigned', EXTERNAL, 'UNASSIGNED', CANNOT, [`${NONE_ASSIGNED}If one is assigned to it later, ${AFTER}`, STAYS, ADDRESS]],
+        ['the first assignment is on its way', EXTERNAL, 'AUTOMATIC_PENDING', CANNOT,
+            [`${NONE_ASSIGNED}This installation may assign its own Dependency-Track to this organization by itself; ${AFTER}`, STAYS, ADDRESS]],
+        ['the check could not be read', EXTERNAL, 'ASSIGNED', undefined, STOPS],
+        ['the status could not be read', undefined, 'ASSIGNED', CAN, STOPS],
+        ['nothing could be read', undefined, undefined, undefined, STOPS]
+    ] as const)('%s', (_name, status, assignment, check, paragraphs) => {
+        expect(deleteDtrackText(status, assignment, check).split('\n\n')).toEqual(paragraphs)
+    })
+
+    // there the delete is still what takes the organization to the internal instance
+    it.each([
+        ['READY', EXTERNAL, 'ASSIGNED', /^Deleting this integration does not stop scanning\. .* its SBOM data will be uploaded there\./],
+        ['NOT_READY', { ...EXTERNAL, internalState: 'NOT_READY' }, 'ASSIGNED', /^Deleting this integration stops scanning for now\./],
+        ['no internal instance', { ...EXTERNAL, internalState: null }, undefined, /^This will remove the integration configuration\.$/],
+        ['none assigned', EXTERNAL, 'UNASSIGNED', /none is assigned to this organization\.$/],
+        ['a status that could not be read', undefined, undefined, /^This will remove the integration configuration\. ReARM could not check/]
+    ] as const)('a backend without the check keeps its texts: %s', (_name, status, assignment, text) => {
+        expect(deleteDtrackText(status, assignment, 'UNSUPPORTED')).toMatch(text)
+    })
+})
+
+describe('the banner of an organization that is not scanned', () => {
+    const NOT_SCANNED = 'This organization is not scanned for vulnerabilities and license violations. '
+    const OWN = 'This ReARM installation runs its own Dependency-Track, and none is assigned to this organization. A global administrator can assign one in System Settings'
+    const CONNECT = 'rganization administrator can connect an external Dependency-Track on the Integrations page.'
+    const SINCE = '2026-12-01T10:00:00Z'
+    it.each([
+        ['none assigned', { assignment: 'UNASSIGNED', mode: 'NONE', internalNotUsedSince: null }, `${NOT_SCANNED}${OWN}; an o${CONNECT}`],
+        ['none assigned, on a backend without the field', { assignment: 'UNASSIGNED', mode: 'NONE' }, `${NOT_SCANNED}${OWN}; an o${CONNECT}`],
+        ['none assigned, and a connection deleted before', { assignment: 'UNASSIGNED', mode: 'NONE', internalNotUsedSince: SINCE },
+            `${NOT_SCANNED}${OWN}. After that, an organization administrator presses ${PRESSES} on the Integrations page to start scanning. An o${CONNECT}`],
+        ['assigned and not used', { assignment: 'ASSIGNED', mode: 'NONE', internalNotUsedSince: SINCE }, NOT_SCANNED + 'An internal Dependency-Track is '
+            + 'assigned to it and it does not use it. An organization administrator can switch to it, or connect an external Dependency-Track, on the Integrations page.'],
+        ['assigned, on a backend without the field', { assignment: 'ASSIGNED', mode: 'NONE' }, null],
+        ['in use', { assignment: 'ASSIGNED', mode: 'INTERNAL', internalNotUsedSince: null }, null],
+        ['an external one', { assignment: 'UNASSIGNED', mode: 'EXTERNAL', internalNotUsedSince: null }, null],
+        ['the first assignment is on its way', { assignment: 'AUTOMATIC_PENDING', mode: 'NONE', internalNotUsedSince: SINCE }, null],
+        ['no internal instance', { assignment: 'NO_INTERNAL_INSTANCE', mode: 'NONE', internalNotUsedSince: SINCE }, null],
+        ['nothing known', undefined, null]
+    ])('%s', (_name, served, text) => expect(notScannedText(served as any)).toBe(text))
 })

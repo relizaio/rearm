@@ -28,6 +28,7 @@ vi.mock('naive-ui', async (original) => ({
 }))
 
 const { default: OrgIntegrations } = await import('./OrgIntegrations.vue')
+const { scanningChanges } = await import('../utils/internalDtrackApi')
 
 const ORG = '11111111-1111-4111-8111-111111111111'
 const NONE = { mode: 'NONE', state: null, internalState: null, version: null, dtrackRelease: null }
@@ -54,6 +55,8 @@ let policyForAdmin: any
 let rules: any
 /** the organization's instance as its administrators read it; an Error is a refused query */
 let assigned: any
+/** the check before the internal instance is chosen; an Error is a refused query, by default as of a backend without the choice */
+let moveCheck: any
 /** the kinds of what is wrong with the scanning; an Error is a failed query */
 let kinds: any
 /** the batches at rest; an Error is a failed query */
@@ -76,6 +79,7 @@ beforeEach(() => {
     policy = null
     policyForAdmin = new Error('Validation error')
     assigned = new Error('Validation error')
+    moveCheck = new Error('Validation error')
     kinds = []
     batches = []
     query.mockImplementation(async (o: any) => {
@@ -86,6 +90,9 @@ beforeEach(() => {
         case 'dependencyTrackInstance':
             if (assigned instanceof Error) throw assigned
             return { data: { dependencyTrackInstance: assigned } }
+        case 'dependencyTrackMoveCheck':
+            if (moveCheck instanceof Error) throw moveCheck
+            return { data: { dependencyTrackMoveCheck: moveCheck } }
         case 'dependencyTrackScanProfileAlertKinds':
             if (kinds instanceof Error) throw kinds
             return { data: { dependencyTrackScanProfileAlertKinds: kinds } }
@@ -458,7 +465,7 @@ describe('the package rules for administrators of the organization', () => {
     })
 })
 
-describe('the delete confirmation says what happens to scanning', () => {
+describe('the delete confirmation where the delete is the move (a backend without the choice)', () => {
     const NOT_REMOVED = 'Projects on the external Dependency-Track are not removed.'
     it.each([
         ['no internal instance', EXTERNAL, 'This will remove the integration configuration.'],
@@ -880,4 +887,233 @@ describe('batches of packages at rest, for the administrators of the organizatio
             expect(confirm.mock.calls[0][0]).toMatch(/^Force re-upload ALL .* Use for recovery only\.$/)
             expect(mutationsSent()).toEqual(['forceReuploadDtrackData'])
         })
+})
+
+describe('moving to the internal Dependency-Track', () => {
+    const BUTTON = '[data-testid="dtrack-use-internal"]'
+    const AVAILABLE = '[data-testid="dtrack-internal-available"]'
+    const NOT_USED = '[data-testid="dtrack-internal-not-used"]'
+    const CAN = { canUseInternal: true, targetHasData: true, licenseList: 'IN_EFFECT' }
+    const CANNOT = { canUseInternal: false, targetHasData: null, licenseList: null }
+    const ASSIGNED = { assignment: 'ASSIGNED', mode: 'NONE', instanceName: 'default', sharing: 'EXCLUSIVE', state: 'READY', health: 'REACHABLE' }
+    const BESIDE = { ...EXTERNAL, internalState: 'READY' }
+    const DOWN = () => new Error('down')
+    const press = async (card: any, selector = BUTTON) => {
+        await card().find(selector).trigger('click')
+        await flushPromises()
+    }
+    const checks = () => query.mock.calls.filter(c => operation(c[0]) === 'dependencyTrackMoveCheck').map(c => c[0].variables)
+
+    it('with an external integration: what the delete does not do, and the button', async () => {
+        moveCheck = CAN
+        const { card } = await mountCard(BESIDE)
+        expect(card().find(AVAILABLE).text()).toBe('This installation also runs an internal Dependency-Track. This organization does not use it while this '
+            + 'integration is set, and deleting the integration does not switch to it: use "Use the internal Dependency-Track".')
+        expect(card().find(BUTTON).text()).toBe('Use the internal Dependency-Track')
+        expect(card().text()).not.toContain('It is used when no external integration is set')
+        expect(checks()).toEqual([{ org: ORG }])
+    })
+
+    it.each([
+        ['nothing can be chosen', CANNOT, false], ['the check fails', DOWN(), false], ['the backend has no such choice', new Error('Validation error'), true]
+    ])('with an external integration, when %s: no button', async (_name, served, isOldLine) => {
+        moveCheck = served
+        const { card } = await mountCard(BESIDE)
+        expect(card().find(BUTTON).exists()).toBe(false)
+        expect(card().find(AVAILABLE).exists()).toBe(isOldLine)
+        if (isOldLine) expect(card().find(AVAILABLE).text()).toBe(EXTRA_LINE)
+    })
+
+    it.each([['OSS', false], ['SAAS', true]])('without an integration, %s: nothing scans, the button, both lists and the form', async (installationType, isPro) => {
+        moveCheck = CAN
+        assigned = ASSIGNED
+        policyForAdmin = { status: 'INACTIVE', unlistedLicenses: 'IGNORE', entries: [], revision: 0, syncState: 'NOT_STORED' }
+        rules = { rules: [], revision: 0 }
+        const { card } = await mountCard(NONE, { installationType })
+        expect(card().find('.pill').text()).toBe('Not scanned')
+        expect(card().find(NOT_USED).text()).toBe('An internal Dependency-Track is assigned to this organization and it does not use it. Nothing scans this organization.')
+        expect(card().find(BUTTON).exists()).toBe(true)
+        expect(card().find('.dtrack-prepared').exists()).toBe(true)
+        expect(query.mock.calls.some(c => operation(c[0]) === 'dependencyTrackLicensePolicyForAdmin' || operation(c[0]) === 'dependencyTrackComponentRules')).toBe(true)
+        expect(query.mock.calls.some(c => operation(c[0]) === 'dependencyTrackComponentRules')).toBe(isPro)
+        expect(card().find('.card-foot').text()).toContain('Or connect an external one')
+        await press(card, '[data-testid="add-channel-DEPENDENCYTRACK"]')
+        expect(document.body.textContent).toContain('Add Dependency-Track Integration')
+        expect(document.body.querySelector('[data-testid="dtrack-leave-internal"]')).toBeNull()
+    })
+
+    it.each([['nothing can be chosen', CANNOT], ['the check fails', DOWN()], ['the backend has no such choice', new Error('Validation error')]])('without an integration, when %s: the card as before', async (_name, served) => {
+        moveCheck = served
+        const { card } = await mountCard(NONE)
+        for (const x of [BUTTON, NOT_USED, '.dtrack-prepared']) expect(card().find(x).exists()).toBe(false)
+        expect(card().find('.pill').text()).toBe('Available')
+        expect(card().find('.card-foot').text()).toContain('Not configured')
+    })
+
+    it.each([['NONE', NONE], ['EXTERNAL', BESIDE]])('%s, a member who is no administrator: not asked, no button', async (_name, served) => {
+        moveCheck = CAN
+        const { card } = await mountCard(served, { isOrgAdmin: false })
+        expect(checks()).toEqual([])
+        expect(card().find(BUTTON).exists()).toBe(false)
+    })
+
+    it('is not asked for by an organization that uses it', async () => {
+        moveCheck = CAN
+        const { card } = await mountCard(INTERNAL)
+        expect(checks()).toEqual([])
+        expect(card().find(BUTTON).exists()).toBe(false)
+    })
+
+    it('not without the status, which says what would be removed', async () => {
+        moveCheck = CAN
+        const { card } = await mountCard(DOWN())
+        expect(card().find(BUTTON).exists()).toBe(false)
+    })
+
+    it('asks first, and cancelling sends nothing', async () => {
+        moveCheck = CAN
+        const { card } = await mountCard(BESIDE)
+        await press(card)
+        expect(fire).toHaveBeenCalledTimes(1)
+        expect(fire.mock.calls[0][0]).toMatchObject({ titleText: 'Use the internal Dependency-Track?', icon: 'warning', showCancelButton: true, confirmButtonText: 'Yes, use it' })
+        expect(fire.mock.calls[0][0].text).toContain('The connection to your own Dependency-Track is removed in the same step')
+        expect(fire.mock.calls[0][0]).not.toHaveProperty('html')
+        expect(mutate).not.toHaveBeenCalled()
+        expect(card().find(BUTTON).attributes('disabled')).toBeUndefined()
+    })
+
+    it('says what is true when it is pressed: an integration that somebody entered since, a list and data that are not there', async () => {
+        moveCheck = CAN
+        assigned = ASSIGNED
+        const { card } = await mountCard(NONE)
+        status = BESIDE
+        moveCheck = { ...CAN, targetHasData: false, licenseList: 'NO_LIST' }
+        await press(card)
+        const text = fire.mock.calls[0][0].text
+        for (const part of ['ReARM forgets its address and key', 'has not loaded its vulnerability data yet', 'No license list is in effect']) expect(text).toContain(part)
+        // and the card is the one of that integration then
+        expect(card().find(DELETE).exists()).toBe(true)
+    })
+
+    it.each([['OSS', false], ['SAAS', true]])('%s: package rules are named where there are some', async (installationType, isPro) => {
+        moveCheck = CAN
+        const { card } = await mountCard(BESIDE, { installationType })
+        await press(card)
+        expect(fire.mock.calls[0][0].text.includes('package rules')).toBe(isPro)
+    })
+
+    it('confirming sends one request for the organization, and the card turns into the internal one', async () => {
+        moveCheck = CAN
+        const { card } = await mountCard(BESIDE)
+        const before = scanningChanges.value
+        fire.mockResolvedValue({ isConfirmed: true })
+        mutate.mockImplementation(async () => { status = INTERNAL; return { data: { useInternalDependencyTrack: true } } })
+        await press(card)
+        expect(mutationsSent()).toEqual(['useInternalDependencyTrack'])
+        expect(mutate.mock.calls[0][0].variables).toEqual({ org: ORG })
+        expect(card().text()).toContain('Internal Dependency-Track (managed by ReARM)')
+        expect(card().find(BUTTON).exists()).toBe(false)
+        expect(scanningChanges.value).toBe(before + 1)
+        expect(notify.mock.calls[0][0].content).toBe('This organization uses the internal Dependency-Track now.')
+    })
+
+    it('a refusal is shown, and the card is read again', async () => {
+        moveCheck = CAN
+        const { card } = await mountCard(BESIDE)
+        const before = scanningChanges.value
+        fire.mockResolvedValue({ isConfirmed: true })
+        mutate.mockImplementation(async () => { moveCheck = CANNOT; throw new Error('No instance is assigned') })
+        await press(card)
+        expect(JSON.stringify(notify.mock.calls)).toContain('No instance is assigned')
+        expect(card().find(BUTTON).exists()).toBe(false)
+        expect(scanningChanges.value).toBe(before)
+    })
+
+    it.each([
+        ['it is gone', CANNOT, 'This organization already uses the internal Dependency-Track, or none is assigned to it any more. Nothing was changed.'],
+        ['it cannot be read', DOWN(), 'Could not read how this organization is scanned. Nothing was changed.']
+    ])('when %s since the page was opened: no question, and why', async (_name, served, why) => {
+        moveCheck = CAN
+        const { card } = await mountCard(BESIDE)
+        moveCheck = served
+        await press(card)
+        expect(fire).not.toHaveBeenCalled()
+        expect(mutate).not.toHaveBeenCalled()
+        expect(JSON.stringify(notify.mock.calls)).toContain(why)
+        expect(card().find(BUTTON).exists()).toBe(false)
+    })
+
+    it('when somebody else moved it since the page was opened: says so, asks nothing, and shows the internal card', async () => {
+        moveCheck = CAN
+        const { card } = await mountCard(BESIDE)
+        status = INTERNAL
+        moveCheck = CANNOT
+        await press(card)
+        expect(fire).not.toHaveBeenCalled()
+        expect(mutate).not.toHaveBeenCalled()
+        expect(notify.mock.calls.map(c => c[0].content)).toEqual([
+            'This organization already uses the internal Dependency-Track, or none is assigned to it any more. Nothing was changed.'])
+        expect(card().text()).toContain('Internal Dependency-Track (managed by ReARM)')
+    })
+
+    it('cannot be pressed twice', async () => {
+        moveCheck = CAN
+        const { card } = await mountCard(BESIDE)
+        let answer!: (v: any) => void
+        fire.mockImplementation(() => new Promise(r => { answer = r }))
+        await press(card)
+        expect(card().find(BUTTON).attributes('disabled')).toBeDefined()
+        answer({ isConfirmed: false })
+        await flushPromises()
+        expect(card().find(BUTTON).attributes('disabled')).toBeUndefined()
+    })
+
+    it('another organization starts without the choice of the former', async () => {
+        moveCheck = CAN
+        const { page, card } = await mountCard(BESIDE)
+        moveCheck = CANNOT
+        await page.setProps({ orguuid: '22222222-2222-4222-8222-222222222222' })
+        await flushPromises()
+        expect(card().find(BUTTON).exists()).toBe(false)
+    })
+
+    it('the delete says that scanning stops and names the button, from what is read when it is pressed', async () => {
+        moveCheck = CANNOT
+        const { card } = await mountCard(BESIDE)
+        moveCheck = CAN
+        assigned = { ...ASSIGNED, mode: 'EXTERNAL' }
+        const before = scanningChanges.value
+        fire.mockResolvedValue({ isConfirmed: true })
+        mutate.mockImplementation(async () => { status = NONE; return { data: { deleteBaseIntegration: true } } })
+        await press(card, DELETE)
+        const { text } = fire.mock.calls[0][0]
+        expect(text).toContain('Deleting this integration stops scanning for this organization.')
+        expect(text).toContain('Note the address first, and keep the API key')
+        expect(text).toContain('To scan on the internal Dependency-Track of this installation instead, cancel and use "Use the internal Dependency-Track".')
+        expect(mutationsSent()).toEqual(['deleteBaseIntegration'])
+        expect(scanningChanges.value).toBe(before + 1)
+        expect(card().find('.pill').text()).toBe('Not scanned')
+        expect(card().find(BUTTON).exists()).toBe(true)
+    })
+
+    it.each([['the check', () => { moveCheck = DOWN() }], ['the status', () => { status = DOWN() }]])('the delete promises nothing when %s cannot be read', async (_name, fail) => {
+        moveCheck = CAN
+        const { card } = await mountCard(BESIDE)
+        fail()
+        await press(card, DELETE)
+        expect(fire.mock.calls[0][0].text).toContain('stops scanning for this organization')
+        expect(fire.mock.calls[0][0].text).not.toContain('Use the internal')
+    })
+
+    it('entering an external one says what it takes the organization off, and the banner is asked to read again', async () => {
+        const { card } = await mountCard(INTERNAL)
+        const before = scanningChanges.value
+        await press(card, '[data-testid="dtrack-use-external"]')
+        expect(document.body.querySelector('[data-testid="dtrack-leave-internal"]')!.textContent).toContain('This takes the organization off the internal Dependency-Track.')
+        const button = [...document.body.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Submit')!
+        button.click()
+        await flushPromises()
+        expect(mutationsSent()).toEqual(['createIntegration'])
+        expect(scanningChanges.value).toBe(before + 1)
+    })
 })

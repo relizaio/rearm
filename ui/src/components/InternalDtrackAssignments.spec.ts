@@ -89,7 +89,8 @@ describe('what is shown', () => {
         expect(inBlock(w, 'one', 'organizations').text()).toContain('Acme(assigned automatically: the only organization)')
         expect(inBlock(w, 'one', 'not-using').exists()).toBe(false)
         expect(inBlock(w, 'two', 'sharing').text()).toBe('Shared')
-        for (const text of ['<b>Beta</b>', 'u-gamma', '(1 of them do not use it: an external Dependency-Track is set, or the organization is archived)']) {
+        for (const text of ['<b>Beta</b>', 'u-gamma', '(1 of them do not use it: an external Dependency-Track is set, the organization is archived, or its administrators deleted '
+            + 'their connection to a Dependency-Track and have not chosen the internal one)']) {
             expect(inBlock(w, 'two', 'organizations').text()).toContain(text)
         }
         expect(inBlock(w, 'two', 'organizations').text()).not.toContain('automatically')
@@ -188,6 +189,11 @@ describe('the assign dialog', () => {
     })
 })
 
+const FIRST_SCAN = 'If another Dependency-Track scanned it before, its findings are replaced by those of one, license violations then come only from the '
+    + 'license policy of one, and the rules of its releases are evaluated again, which can reject, lock or publish a release or send emails.\n\n'
+    + 'The internal Dependency-Track asks public package registries about your packages by name and, if a Trivy server is configured, sends it the '
+    + 'package list.\n\n'
+
 describe('assigning', () => {
     async function chosen (instances: any[], name: string, org: string) {
         const w = await open(instances)
@@ -200,8 +206,8 @@ describe('assigning', () => {
         const w = await chosen([instance('one', 'EXCLUSIVE')], 'one', 'u-acme')
         await proceed()
         expect(confirmations()).toEqual([{ titleText: 'Assign Acme to one?', icon: 'warning', showCancelButton: true, confirmButtonText: 'Yes, assign',
-            text: 'Acme will be scanned by one: its SBOM data is uploaded there. It starts with the license policy it had when it last used an '
-                + 'internal Dependency-Track, if any; its administrators can change it.' }])
+            customClass: { htmlContainer: 'confirmation-paragraphs' }, text: 'Acme will be scanned by one: its SBOM data is uploaded there.\n\n' + FIRST_SCAN
+                + 'It starts with the license policy it had when it last used an internal Dependency-Track, if any; its administrators can change it.' }])
         expect(w.findComponent(NSelect).exists()).toBe(false)
         expect(mutate).not.toHaveBeenCalled()
 
@@ -218,8 +224,8 @@ describe('assigning', () => {
         await chosen([instance('one', 'SHARED', [ACME])], 'one', 'u-beta')
         await proceed()
         expect(confirmations()[0].titleText).toBe('Assign <b>Beta</b> to one?')
-        expect(confirmations()[0].text).toBe('<b>Beta</b> will be scanned by one, together with Acme: its SBOM data is uploaded there. '
-            + 'The license policy of one applies to it. Its administrators can change that policy, for every organization on one. '
+        expect(confirmations()[0].text).toBe('<b>Beta</b> will be scanned by one, together with Acme: its SBOM data is uploaded there.\n\n'
+            + FIRST_SCAN + 'The license policy of one applies to it. Its administrators can change that policy, for every organization on one. '
             + 'A license policy kept for <b>Beta</b> from earlier is removed.')
         expect(confirmations()[0].html).toBeUndefined()
     })
@@ -236,7 +242,7 @@ describe('assigning', () => {
         served.internalDtrackLicensePolicy = (v: any) => ({ policy: { syncState: v.name === 'two' ? 'FAILED' : 'IN_EFFECT' } })
         await chosen([instance('one', 'SHARED'), instance('two', 'SHARED')], 'two', 'u-gamma')
         await proceed()
-        expect(confirmations()[0].text).toContain('Gamma is assigned to two. It uses an external Dependency-Track now; two is used only if that integration is deleted.')
+        expect(confirmations()[0].text).toContain('Gamma is assigned to two. It uses an external Dependency-Track now; two is used only when an administrator of Gamma chooses it on the Integrations page.')
         expect(confirmations()[0].text).toContain('could not be applied in its Dependency-Track (FAILED)')
     })
 
@@ -314,13 +320,13 @@ describe('assigning', () => {
 })
 
 describe('removing an organization', () => {
-    const KEPT = ' Its license policy is kept and applies again when it is assigned an instance of its own; one is left without one.'
+    const KEPT = '\n\nIts license policy is kept and applies again when it is assigned an instance of its own; one is left without one.'
 
     it('asks first, then removes', async () => {
         const w = await open([instance('one', 'EXCLUSIVE', [ACME])])
         await press(w, 'one', 'remove')
         expect(confirmations()).toEqual([{ titleText: 'Remove Acme from one?', icon: 'warning', showCancelButton: true, confirmButtonText: 'Yes, remove',
-            text: 'Acme will no longer be scanned by an internal Dependency-Track, and will see a warning that says so. Findings already stored '
+            customClass: { htmlContainer: 'confirmation-paragraphs' }, text: 'Acme will no longer be scanned by an internal Dependency-Track, and will see a warning that says so. Findings already stored '
                 + 'stay and are no longer updated.' + KEPT }])
         expect(mutate).not.toHaveBeenCalled()
         fire.mockResolvedValue({ isConfirmed: true })
@@ -329,8 +335,8 @@ describe('removing an organization', () => {
     })
 
     it.each([
-        ['external', [ACME], 'EXTERNAL', 'CONFIGURED', 'Acme is no longer assigned to one. It uses an external Dependency-Track now and nothing changes for it until that integration is deleted.'],
-        ['external, on an instance that left the configuration', [ACME], 'EXTERNAL', 'ABSENT', 'Acme is no longer assigned to one. It uses an external Dependency-Track now and nothing changes for it until that integration is deleted.'],
+        ['external', [ACME], 'EXTERNAL', 'CONFIGURED', 'Acme is no longer assigned to one. It uses an external Dependency-Track now and nothing changes for it.'],
+        ['external, on an instance that left the configuration', [ACME], 'EXTERNAL', 'ABSENT', 'Acme is no longer assigned to one. It uses an external Dependency-Track now and nothing changes for it.'],
         ['archived', [BETA], 'NONE', 'CONFIGURED', 'Acme is archived and is no longer assigned to one.'],
         ['archived with an external integration', [BETA], 'EXTERNAL', 'CONFIGURED', 'Acme is archived and is no longer assigned to one.'],
         ['archived, on an instance that left the configuration', [BETA], 'NONE', 'ABSENT', 'Acme is archived and is no longer assigned to one.'],
@@ -338,7 +344,7 @@ describe('removing an organization', () => {
         ['a backend that does not list the organizations', REFUSED, 'EXTERNAL', 'CONFIGURED', 'Acme is no longer assigned to one, which it did not use. Nothing else changes for it.']
     ])('%s', async (_n, all, mode, configPresence, text) => {
         served.AllOrganizations = all
-        served.dependencyTrackAssignment = { mode }
+        served.dependencyTrackAssignment = { assignment: 'ASSIGNED', mode }
         const w = await open([instance('one', 'EXCLUSIVE', [ACME], { configPresence, organizationCount: 0 })])
         await press(w, 'one', 'remove')
         expect(confirmations()[0].text).toBe(text + KEPT)
@@ -381,6 +387,86 @@ describe('removing an organization', () => {
         answer({ mode: 'NONE' })
         await flushPromises()
         expect(fire).not.toHaveBeenCalled()
+    })
+})
+
+describe('an organization that had a Dependency-Track of its own and has not chosen the internal one', () => {
+    const WAITS = { assignment: 'ASSIGNED', mode: 'NONE', internalNotUsedSince: AT }
+    const NOTE = `not scanned: its administrators deleted their connection to a Dependency-Track (recorded ${new Date(AT).toLocaleString('en-CA', { hour12: false })}). `
+        + 'Scanning starts when "Use the internal Dependency-Track" is pressed on its Integrations page.'
+
+    it('has a note beside it, below its instance and in the list of the unassigned; the others have none', async () => {
+        served.internalDtrackUnassignedOrganizations = [GAMMA, { ...BETA, internalNotUsedSince: AT }]
+        const w = await open([instance('one', 'SHARED', [{ ...ACME, internalNotUsedSince: AT }, { ...GAMMA, internalNotUsedSince: null }])])
+        expect(w.findAll('[data-testid="not-chosen"]').map(n => n.text())).toEqual([NOTE])
+        expect(inBlock(w, 'one', 'organization-u-acme').text()).toContain(NOTE)
+        const notes = w.findAll('[data-testid="unassigned-not-chosen"]')
+        expect(notes).toHaveLength(1)
+        expect(notes[0].text()).toMatch(/^<b>Beta<\/b> had a connection to a Dependency-Track of its own \(recorded .+\): after an assignment it is scanned only when/)
+        expect(w.find('[data-testid="unassigned-organizations"]').text()).toContain('Assign each an instance, or leave it so.')
+    })
+
+    it.each([
+        ['has none', [], { ...WAITS, assignment: 'UNASSIGNED' }, 'It is not scanned there yet: it had a connection', 'will be scanned by'],
+        ['is on another one', [instance('one', 'EXCLUSIVE', [ACME])], WAITS, 'will not be scanned there either', 'will be uploaded'],
+        ['is on one that left the configuration', [instance('one', 'EXCLUSIVE', [ACME], { configPresence: 'ABSENT', organizationCount: 0 })],
+            { ...WAITS, assignment: 'UNASSIGNED' }, 'It is not scanned there yet: it had a connection', 'will be uploaded']
+    ])('an assignment of one that %s says that nothing scans it', async (_n, others, answer, says, saysNot) => {
+        served.dependencyTrackAssignment = answer
+        const w = await open([...others, instance('two', 'EXCLUSIVE')])
+        await press(w, 'two', 'assign')
+        await choose(w, 'u-acme')
+        await proceed()
+        expect(confirmations()[0].text).toContain(says)
+        expect(confirmations()[0].text).not.toContain(saysNot)
+        expect(confirmations()[0].text).not.toContain('public package registries')
+    })
+
+    it('a removal says that nothing scanned it and nothing will; an archived one keeps its text', async () => {
+        served.dependencyTrackAssignment = WAITS
+        const w = await open([instance('one', 'EXCLUSIVE', [ACME])])
+        await press(w, 'one', 'remove')
+        expect(confirmations()[0].text).toContain('Nothing scans it now, and that does not change')
+        expect(confirmations()[0].text).not.toContain('will no longer be scanned')
+        served.AllOrganizations = [BETA]
+        await press(w, 'one', 'remove')
+        expect(confirmations()[1].text).toMatch(/^Acme is archived and is no longer assigned to one\./)
+    })
+})
+
+describe('a backend that does not say who has chosen', () => {
+    /** Refuses every document that asks for the field, as a server does whose schema does not have it. */
+    function refuseTheField () {
+        const others = query.getMockImplementation()!
+        query.mockImplementation((o: any) => o.query.loc.source.body.includes('internalNotUsedSince') ? Promise.reject(REFUSED) : others(o))
+    }
+
+    it('the section, the list of the unassigned and the confirmations are as before', async () => {
+        refuseTheField()
+        served.internalDtrackUnassignedOrganizations = [GAMMA]
+        const w = await open([instance('one', 'EXCLUSIVE', [ACME]), instance('two', 'EXCLUSIVE')])
+        expect(w.find('[data-testid="unassigned-organizations"]').text()).toContain('Gamma')
+        for (const id of ['not-chosen', 'unassigned-not-chosen', 'internal-dtrack-load-error']) expect(w.find(`[data-testid="${id}"]`).exists(), id).toBe(false)
+        served.dependencyTrackAssignment = { assignment: 'ASSIGNED', mode: 'INTERNAL' }
+        await press(w, 'one', 'remove')
+        expect(confirmations()[0].text).toContain('Acme will no longer be scanned by an internal Dependency-Track')
+        await press(w, 'two', 'assign')
+        await choose(w, 'u-gamma')
+        await proceed()
+        expect(confirmations()[1].text).toContain('Gamma will be scanned by two')
+    })
+
+    it('an instance that is being set up is still read again', async () => {
+        vi.useFakeTimers()
+        try {
+            refuseTheField()
+            await open([instance('one', 'EXCLUSIVE', [], { state: 'PENDING' })])
+            const before = reads('internalDependencyTrackInstances').length
+            await vi.advanceTimersByTimeAsync(10_000)
+            expect(reads('internalDependencyTrackInstances').length).toBeGreaterThan(before)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })
 

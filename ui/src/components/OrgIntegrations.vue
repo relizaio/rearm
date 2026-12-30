@@ -68,6 +68,13 @@
                         <!-- AVAILABLE state -->
                         <template v-if="!isCardConfigured(card)">
                             <div class="card-desc">{{ card.description }}</div>
+                            <template v-if="card.id === 'DEPENDENCYTRACK' && dtrackMoveCheck?.canUseInternal">
+                                <div class="instance-disabled-reason" data-testid="dtrack-internal-not-used">{{ INTERNAL_NOT_USED_TEXT }}</div>
+                                <button class="add-another" :disabled="dtrackMoving" data-testid="dtrack-use-internal" @click="useInternalDtrack">{{ USE_INTERNAL }}</button>
+                                <!-- can be prepared before the organization uses the instance; it reads the instance itself -->
+                                <OrgInternalDtrackPolicies :key="orguuid" class="muted-12 dtrack-prepared"
+                                    :org="orguuid" :package-rules="isProEdition(installationType)" @outdated="loadConfiguredIntegrations(false)" />
+                            </template>
                             <div class="card-foot">
                                 <span class="muted-12">{{ cardFootHint(card) }}</span>
                                 <!-- externalConfig kinds (SendGrid) are configured on a
@@ -219,9 +226,12 @@
                                         <div v-if="dtrackStatus?.state === 'REFUSED'" class="instance-disabled-reason" data-testid="dtrack-refused">
                                             This Dependency-Track URL is not allowed. Scanning is stopped until the integration is replaced.
                                         </div>
-                                        <div v-if="dtrackStatus?.internalState" class="muted-12" data-testid="dtrack-internal-available">
-                                            This installation also runs an internal Dependency-Track. It is used when no external integration is set.
-                                        </div>
+                                        <template v-if="dtrackMoveCheck?.canUseInternal">
+                                            <div class="muted-12" data-testid="dtrack-internal-available">{{ INTERNAL_AVAILABLE_TEXT }}</div>
+                                            <button class="add-another" :disabled="dtrackMoving" data-testid="dtrack-use-internal" @click="useInternalDtrack">{{ USE_INTERNAL }}</button>
+                                        </template>
+                                        <!-- a backend without the choice: there the delete of the integration is the move -->
+                                        <div v-else-if="isDtrackMoveUnsupported && dtrackStatus?.internalState" class="muted-12" data-testid="dtrack-internal-available">{{ INTERNAL_FOLLOWS_TEXT }}</div>
                                         <DtrackBatchesAtRest :batches="batchesAtRest" :loading="batchesLoading" :error="batchesError" @refresh="loadBatches" />
                                         <!-- both can be prepared before the organization uses the internal instance -->
                                         <OrgInternalDtrackPolicies v-if="dtrackStatus?.mode === 'EXTERNAL' && orgInstance?.assignment === 'ASSIGNED'"
@@ -598,11 +608,12 @@
 
         <!-- Dependency-Track -->
         <n-modal v-model:show="showDtModal" preset="dialog" :show-icon="false">
-            <n-card style="width: 600px" size="huge" title="Add Dependency-Track Integration" :bordered="false" role="dialog" aria-modal="true">
+            <n-card style="width: 600px; max-width: calc(100vw - 96px)" size="huge" title="Add Dependency-Track Integration" :bordered="false" role="dialog" aria-modal="true">
                 <n-form>
                     <n-text depth="3" style="font-size: 12px;">
                         Dependency-Track 5 is recommended; Dependency-Track 4 is also supported.
                     </n-text>
+                    <n-alert v-if="dtrackStatus?.mode === 'INTERNAL'" class="dtrack-leave-internal" type="warning" :show-icon="false" data-testid="dtrack-leave-internal">{{ LEAVE_INTERNAL_TEXT }}</n-alert>
                     <n-form-item label="Dependency-Track API Server URI">
                         <n-input v-model:value="createIntegrationObject.uri" required placeholder="Enter Dependency-Track API Server URI" />
                     </n-form-item>
@@ -926,13 +937,17 @@ import { FetchPolicy } from '@apollo/client'
 import Swal from 'sweetalert2'
 import graphqlClient from '../utils/graphql'
 import commonFunctions from '../utils/commonFunctions'
+import { PARAGRAPHS } from '../utils/confirmation'
 import { extractError, isConflictError, webhookAuthOptions } from '../utils/notificationsCommon'
 import { isSchemaDriftError, loadWithSchemaDriftFallback } from '../utils/graphqlDriftFallback'
 import {
-    DEPENDENCY_TRACK_INSTANCE_QUERY, DEPENDENCY_TRACK_SCAN_ALERT_KINDS_QUERY, DEPENDENCY_TRACK_STATUS_QUERY, REANALYZE_TITLE,
-    REQUEST_DEPENDENCY_TRACK_REANALYSIS, SCAN_ALERTS_LOAD_ERROR, deleteDtrackText, orgInstanceStateText, orgScanAlerts,
-    type DependencyTrackInstance, type DependencyTrackStatus, type InternalDtrackScanProfileAlertKind
+    CHOICE_GONE_TEXT, DEPENDENCY_TRACK_INSTANCE_QUERY, DEPENDENCY_TRACK_SCAN_ALERT_KINDS_QUERY, DEPENDENCY_TRACK_STATUS_QUERY,
+    INTERNAL_AVAILABLE_TEXT, INTERNAL_FOLLOWS_TEXT, INTERNAL_NOT_USED_TEXT, LEAVE_INTERNAL_TEXT, REANALYZE_TITLE,
+    REQUEST_DEPENDENCY_TRACK_REANALYSIS, SCAN_ALERTS_LOAD_ERROR, USE_INTERNAL, USE_INTERNAL_DEPENDENCY_TRACK, deleteDtrackText,
+    orgInstanceStateText, orgScanAlerts, useInternalText,
+    type DependencyTrackInstance, type DependencyTrackMoveCheck, type DependencyTrackStatus, type InternalDtrackScanProfileAlertKind
 } from '../utils/internalDtrack'
+import { readMoveCheck, scanningChanges } from '../utils/internalDtrackApi'
 import { DEPENDENCY_TRACK_LICENSE_POLICY_QUERY, type LicensePolicy } from '../utils/licensePolicy'
 import LicensePolicyLine from './LicensePolicyLine.vue'
 import OrgInternalDtrackPolicies from './OrgInternalDtrackPolicies.vue'
@@ -1278,7 +1293,7 @@ function ciInstancesForCard(card: CardConfig): any[] {
 
 function cardStatusLabel(card: CardConfig): string {
     if (cardLockedByEdition(card)) return 'Pro'
-    if (!isCardConfigured(card)) return 'Available'
+    if (!isCardConfigured(card)) return card.id === 'DEPENDENCYTRACK' && dtrackMoveCheck.value?.canUseInternal ? 'Not scanned' : 'Available'
     if (!isCardWorking(card)) return dtrackStatus.value?.state === 'REFUSED' ? 'Stopped' : 'Not ready'
     if (isChannelCard(card)) {
         const n = channelRowsForCard(card).length
@@ -1313,6 +1328,7 @@ function cardName(id: CardConfig['id']): string {
 function cardFootHint(card: CardConfig): string {
     if (card.externalConfig) return 'Set in System Settings'
     if (cardLockedByEdition(card)) return 'Available in ReARM Pro'
+    if (card.id === 'DEPENDENCYTRACK' && dtrackMoveCheck.value?.canUseInternal) return 'Or connect an external one'
     return 'Not configured'
 }
 
@@ -1458,6 +1474,7 @@ async function onAddBaseIntegration(type: string) {
             variables: { integration: { ...createIntegrationObject.value, frontendUri: createIntegrationObject.value.frontendUri.trim() || null } }
         })
         if (resp.data?.createIntegration?.uuid) await loadConfiguredIntegrations(false)
+        if (type === 'DEPENDENCYTRACK') scanningChanges.value++
         notify('success', 'Integration Added', `${kindLabel(type) || type} integration added.`)
     } catch (err: any) {
         notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
@@ -1655,14 +1672,16 @@ async function onDeleteBaseInstance(card: CardConfig) {
     if (card.id === 'DEPENDENCYTRACK') {
         // read again: the internal instance may have changed since the page was opened
         await loadDtrackStatus()
-        text = deleteDtrackText(dtrackStatus.value, (await loadOrgInstance())?.assignment)
+        const [instance, check] = await Promise.all([loadOrgInstance(), loadMoveCheck()])
+        text = deleteDtrackText(dtrackStatus.value, instance?.assignment, check)
     }
     const result = await Swal.fire({
         titleText: `Delete ${card.name} integration?`,
         text,
         icon: 'warning',
         showCancelButton: true,
-        confirmButtonText: 'Yes, delete'
+        confirmButtonText: 'Yes, delete',
+        customClass: PARAGRAPHS
     })
     if (!result.isConfirmed) return
     try {
@@ -1674,9 +1693,53 @@ async function onDeleteBaseInstance(card: CardConfig) {
             variables: { org: orguuid.value, type: card.id }
         })
         await loadConfiguredIntegrations(false)
+        if (card.id === 'DEPENDENCYTRACK') scanningChanges.value++
         notify('success', 'Deleted', `${card.name} integration removed.`)
     } catch (err: any) {
         notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
+    }
+}
+
+/**
+ * Asks, and has the internal Dependency-Track scan the organization from then on. The text comes from what is read now: an
+ * integration that somebody else entered since the page was opened is removed too, so it has to be named.
+ */
+async function useInternalDtrack() {
+    const org = orguuid.value
+    const mode = dtrackStatus.value?.mode
+    dtrackMoving.value = true
+    try {
+        await loadDtrackStatus()
+        const check = await loadMoveCheck()
+        if (org !== orguuid.value) return
+        // somebody else pressed the button since the page was opened; the check is not asked for then
+        if (dtrackStatus.value?.mode === 'INTERNAL') throw new Error(CHOICE_GONE_TEXT)
+        if (!dtrackStatus.value || !check) throw new Error('Could not read how this organization is scanned. Nothing was changed.')
+        if (check === 'UNSUPPORTED' || !check.canUseInternal) throw new Error(CHOICE_GONE_TEXT)
+        const result = await Swal.fire({
+            titleText: `${USE_INTERNAL}?`,
+            text: useInternalText(dtrackStatus.value.mode === 'EXTERNAL', check, isProEdition(props.installationType)),
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Yes, use it',
+            customClass: PARAGRAPHS,
+            width: '46em'
+        })
+        if (!result.isConfirmed) {
+            // the card is another one when an integration came or went meanwhile
+            if (org === orguuid.value && mode !== dtrackStatus.value?.mode) void loadConfiguredIntegrations(false)
+            return
+        }
+        await graphqlClient.mutate({ mutation: USE_INTERNAL_DEPENDENCY_TRACK, variables: { org }, fetchPolicy: 'no-cache' })
+        scanningChanges.value++
+        notify('success', 'Dependency-Track', 'This organization uses the internal Dependency-Track now.')
+        if (org === orguuid.value) await loadConfiguredIntegrations(false)
+    } catch (err: any) {
+        notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
+        // a refusal means that the page is out of date
+        if (org === orguuid.value) void loadConfiguredIntegrations(false)
+    } finally {
+        dtrackMoving.value = false
     }
 }
 
@@ -2500,6 +2563,7 @@ async function reanalyzeDtrack() {
 async function loadConfiguredIntegrations(useCache: boolean) {
     const cachePolicy: FetchPolicy = useCache ? 'cache-first' : 'network-only'
     await loadDtrackStatus()
+    void loadMoveCheck()
     void loadOrgInstance()
     void loadScanAlerts()
     void loadLicensePolicy()
@@ -2547,6 +2611,32 @@ async function loadDtrackStatus() {
         console.error(err)
         if (isWanted()) dtrackStatus.value = undefined
     }
+}
+
+// Whether the organization can choose the internal Dependency-Track, for its administrators: undefined while it is not known, when
+// it could not be read and when the organization uses it already. The card offers nothing then.
+const dtrackMoveCheck: Ref<DependencyTrackMoveCheck | undefined> = ref()
+const isDtrackMoveUnsupported = ref(false)
+/** the button was pressed and its question or its change is on the way */
+const dtrackMoving = ref(false)
+
+/** Reads the check and answers what was read, undefined when it failed. */
+async function loadMoveCheck(): Promise<DependencyTrackMoveCheck | 'UNSUPPORTED' | undefined> {
+    const isWanted = startRead('move')
+    const mode = dtrackStatus.value?.mode
+    let check: DependencyTrackMoveCheck | 'UNSUPPORTED' | undefined
+    if (isOrgAdmin.value && mode !== 'INTERNAL') {
+        try {
+            check = await readMoveCheck(orguuid.value)
+        } catch (err) {
+            console.error(err)
+        }
+    }
+    if (isWanted()) {
+        isDtrackMoveUnsupported.value = check === 'UNSUPPORTED'
+        dtrackMoveCheck.value = mode && check !== 'UNSUPPORTED' ? check : undefined
+    }
+    return check
 }
 
 // The internal instance the organization is assigned to, for its administrators; undefined while it is not known, and the
@@ -2754,6 +2844,8 @@ onMounted(async () => {
 watch(() => props.orguuid, async () => {
     // those of the former organization
     orgInstance.value = undefined
+    dtrackMoveCheck.value = undefined
+    isDtrackMoveUnsupported.value = false
     licensePolicy.value = undefined
     await Promise.all([
         loadConfiguredIntegrations(false),
@@ -2999,6 +3091,8 @@ watch(() => props.orguuid, async () => {
 
 /* ---- + Add another ------------------------------------------------------ */
 .dtrack-scan-alert { margin-top: 8px; }
+.dtrack-leave-internal { margin: 8px 0; }
+.dtrack-prepared { margin-bottom: 14px; }
 .add-another {
     margin-top: 10px;
     width: 100%;
@@ -3013,6 +3107,8 @@ watch(() => props.orguuid, async () => {
     transition: color .12s, border-color .12s;
 }
 .add-another:hover { color: var(--green); border-color: var(--green); }
+.add-another:disabled { cursor: default; opacity: .6; }
+.instance-disabled-reason + .add-another { margin-bottom: 14px; }
 
 /* ---- info banner -------------------------------------------------------- */
 .info-banner {

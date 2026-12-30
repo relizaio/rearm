@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
     ARTIFACT_SCAN_STATUS_QUERY, ENRICHMENT_FACT_TEXT, ageText, blockerRows, candidateLine, dateCell, enrichmentCell,
     enrichmentFactOf, enrichmentGatedText, enrichmentNote, factRows, formatInstant, loadArtifactScanStatus, reasonLabel,
@@ -7,7 +7,7 @@ import {
     REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION, requeueArtifactScanFanOut, canRequeueScanFanOut
 } from './artifactScanStatus'
 import type { ArtifactNotScannable, ArtifactScanStatus, ScanBlocker } from './artifactScanStatus'
-import { isDriftRejected } from './graphqlDriftFallback'
+import { isDriftRejected, withoutAdditiveFields } from './graphqlDriftFallback'
 
 // TPF-122 (architecture-3 section 5, rows 19 and 20): the probing loader and the pure helpers.
 
@@ -380,5 +380,57 @@ describe('stateLine of an incomplete scan', () => {
     })
     it('without uncovered components and without an earlier scan', () => {
         expect(stateLine({ ...incomplete, lastScanned: null }).text).toBe('findings may be missing; no scan was complete before')
+    })
+})
+
+describe('whether the findings are those of the present Dependency-Track', () => {
+    const row = (more: Partial<ArtifactScanStatus>) => factRows({ ...base, ...more }, NOW).filter(r => r.key === 'presentTargetRead')
+    const DATA = 'the first cycle there has not run, or the internal Dependency-Track is still loading its vulnerability data'
+
+    it.each([
+        ['read there', { presentTargetRead: 'YES', presentTargetWaiting: 0 }, 'yes'],
+        ['nothing to read', { presentTargetRead: 'NOTHING_TO_SCAN', presentTargetWaiting: 0 }, 'no package to scan'],
+        ['some wait, and the table lists what blocks', { presentTargetRead: 'NOT_YET', presentTargetWaiting: 3, blockerTotal: 2 }, 'not yet (3 packages wait)'],
+        ['one waits', { presentTargetRead: 'NOT_YET', presentTargetWaiting: 1, blockerTotal: 1 }, 'not yet (1 package waits)'],
+        ['some wait, and nothing is listed as blocking', { presentTargetRead: 'NOT_YET', presentTargetWaiting: 3 }, `not yet (3 packages wait: ${DATA})`],
+        ['none waits any more', { presentTargetRead: 'NOT_YET', presentTargetWaiting: 0 }, 'not yet (the result is about to be written)'],
+        ['not mapped, so nothing is counted', { presentTargetRead: 'NOT_YET', presentTargetWaiting: 0, mapped: false }, 'not yet'],
+        ['a value this page does not know', { presentTargetRead: 'LATER', presentTargetWaiting: 0 }, 'LATER']
+    ])('%s', (_name, more, value) => {
+        expect(row(more)).toEqual([{ key: 'presentTargetRead', label: 'Read from the present Dependency-Track', value }])
+        expect(factRows({ ...base, ...more }, NOW)).toHaveLength(13)
+    })
+
+    it('waiting never reads as a fault', () => {
+        for (const presentTargetWaiting of [0, 1, 3]) for (const blockerTotal of [0, 2]) {
+            expect(row({ presentTargetRead: 'NOT_YET', presentTargetWaiting, blockerTotal })[0].value).not.toMatch(/fail|error|wrong|problem|missing/i)
+        }
+    })
+
+    it('is no row where the server does not say it', () => {
+        expect(row({})).toEqual([])
+        expect(row({ presentTargetRead: null })).toEqual([])
+    })
+
+    const asksForIt = (doc: any) => doc.loc.source.body.includes('presentTargetRead')
+    it('a server without the two fields is asked again without them, for the status and after Re-apply findings', async () => {
+        const sent: any[] = []
+        const answer = async (doc: any, variables: any) => {
+            sent.push([doc, variables])
+            if (asksForIt(doc)) throw validationError('presentTargetRead')
+            return { data: { artifactScanStatus: base, requeueArtifactScanFanOut: base } }
+        }
+        expect(await loadArtifactScanStatus({ query: (o: any) => answer(o.query, o.variables) }, 'a1')).toEqual({ status: base, supported: true })
+        expect(scanStatusSupported.value).toBe(true)
+        expect(await requeueArtifactScanFanOut({ mutate: (o: any) => answer(o.mutation, o.variables) }, 'a1')).toBe(base)
+        expect(sent).toEqual([
+            [ARTIFACT_SCAN_STATUS_QUERY, { artifactUuid: 'a1' }], [withoutAdditiveFields(ARTIFACT_SCAN_STATUS_QUERY), { artifactUuid: 'a1' }],
+            [REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION, { artifactUuid: 'a1' }], [withoutAdditiveFields(REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION), { artifactUuid: 'a1' }]])
+    })
+
+    it('a requeue that is refused is not sent twice', async () => {
+        const mutate = vi.fn().mockRejectedValue(new Error('Not authorized'))
+        await expect(requeueArtifactScanFanOut({ mutate }, 'a1')).rejects.toThrow('Not authorized')
+        expect(mutate).toHaveBeenCalledTimes(1)
     })
 })

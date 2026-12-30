@@ -11,7 +11,7 @@
                     {{ syncStateText(view.policy) }}
                 </div>
             </template>
-            <div v-if="instance?.mode === 'EXTERNAL'" data-testid="license-policy-external">{{ EXTERNAL_HINT }}</div>
+            <div v-if="instance && notUsedHint(instance.mode)" data-testid="license-policy-external">{{ notUsedHint(instance.mode) }}</div>
             <div v-if="view.policy" class="text-muted" data-testid="license-policy-changed">{{ lastChangedText(view.policy) }}</div>
             <n-alert v-if="view.lastError" type="warning" :show-icon="false" data-testid="license-policy-error">
                 {{ syncErrorText(view.lastError, view.policy?.syncState) }}
@@ -39,8 +39,8 @@ import { DEPENDENCY_TRACK_INSTANCE_QUERY, type DependencyTrackInstance } from '@
 import { isSchemaDriftError } from '@/utils/graphqlDriftFallback'
 import LicensePolicyEditor from './LicensePolicyEditor.vue'
 import {
-    DEPENDENCY_TRACK_LICENSE_POLICY_FOR_ADMIN_QUERY, EXTERNAL_HINT, INTERNAL_DTRACK_LICENSE_POLICY_QUERY, NO_POLICY_TEXT,
-    formatTime, lastChangedText, leftoverText, policySummary, syncErrorText, syncStateText,
+    DEPENDENCY_TRACK_LICENSE_POLICY_FOR_ADMIN_QUERY, INTERNAL_DTRACK_LICENSE_POLICY_QUERY, NO_POLICY_TEXT,
+    formatTime, lastChangedText, leftoverText, notUsedHint, policySummary, syncErrorText, syncStateText,
     type InternalDtrackLicensePolicy, type LicensePolicySyncState
 } from '@/utils/licensePolicy'
 

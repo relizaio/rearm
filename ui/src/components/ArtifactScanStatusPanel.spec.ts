@@ -142,6 +142,13 @@ describe('ArtifactScanStatusPanel (row 22)', () => {
         expect(w.find(tid('fact-enrichmentGated')).text()).toBe('submission waits for BEAR enrichment')
     })
 
+    it('one more fact where the server says whether the present Dependency-Track was read', async () => {
+        const { w } = await mountPanel(served({ ...blocked, presentTargetRead: 'NOT_YET', presentTargetWaiting: 3 }))
+        expect(w.find(tid('fact-presentTargetRead')).text()).toBe('not yet (3 packages wait)')
+        expect(w.find(tid('facts')).text()).toContain('Read from the present Dependency-Track')
+        expect(w.find('.n-alert').exists()).toBe(false)
+    })
+
     it('(c) the canonical uuid is code with a copy button, never a link', async () => {
         const { w, notify } = await mountPanel(served(blocked))
         expect(w.find(`code${tid('canonical')}`).text()).toBe(CANONICAL)
