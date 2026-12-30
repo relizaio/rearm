@@ -2,6 +2,7 @@ import { joinParagraphs } from './confirmation'
 import type { DtrackRuleSyncState } from './dtrackRules'
 import { ASKS_REGISTRIES_TEXT, USE_INTERNAL, waitsForChoice, type DependencyTrackInstance, type InternalDtrackInstance, type InternalDtrackOrganization } from './internalDtrack'
 import { formatTime, type LicensePolicySyncState } from './licensePolicy'
+import { EXCLUSIONS_LEFT_BEHIND, exclusionsNotAppliedText } from './packageExclusions'
 
 // Which organizations use which internal Dependency-Track: what System Settings says about it, and what each change
 // does, for the confirmation a global administrator reads before it. Package rules follow an assignment as the license policy
@@ -130,11 +131,22 @@ function assignedScanningText (org: string, to: InternalDtrackInstance, from: In
  * What else follows when no instance scanned the organization until now: what replaces earlier findings, and what leaves the
  * installation. Between two instances neither changes, and without scanning there is neither.
  */
-function firstScanTexts (b: string, from: InternalDtrackInstance | undefined, use: AssignedUse): string[] {
+function firstScanTexts (to: InternalDtrackInstance, from: InternalDtrackInstance | undefined, use: AssignedUse): string[] {
     if (use !== 'INTERNAL' || (from && canOpen(from))) return []
-    return [`If another Dependency-Track scanned it before, its findings are replaced by those of ${b}, license violations then come only from the `
-        + `license policy of ${b}, and the rules of its releases are evaluated again, which can reject, lock or publish a release or send emails.`,
-    ASKS_REGISTRIES_TEXT]
+    const b = to.name
+    const findings = `If another Dependency-Track scanned it before, its findings are replaced by those of ${b}, license violations then come only from the `
+        + `license policy of ${b}, and the rules of its releases are evaluated again, which can reject, lock or publish a release or send emails.`
+    // on a shared instance the sentence on package exclusions says the same
+    return isExclusionsLost(to) ? [findings] : [findings, ASKS_REGISTRIES_TEXT]
+}
+
+/** Whether package exclusions do nothing on the instance; never on a backend without them. */
+const isExclusionsLost = (to: InternalDtrackInstance) => to.sharing === 'SHARED' && to.packageExclusionsOrganization !== undefined
+
+/** Whether the instance still has the package exclusions of an organization that is neither on it nor the one it gets. */
+function hasExclusionsLeft (i: InternalDtrackInstance, org?: string): boolean {
+    const of = i.packageExclusionsOrganization
+    return !!of && of !== org && !i.organizations.some(o => o.uuid === of)
 }
 
 /** What happens to license policies with that assignment. */
@@ -235,7 +247,8 @@ export function assignText (org: NamedOrganization, to: InternalDtrackInstance, 
     use: AssignedUse, policyState: LicensePolicySyncState | null, packageRules: boolean): string {
     const name = organizationName(org)
     const policyText = packageRules ? assignedPolicyAndRulesText : assignedPolicyText
-    return joinParagraphs(assignedScanningText(name, to, from, use), ...firstScanTexts(to.name, from, use),
+    return joinParagraphs(assignedScanningText(name, to, from, use), ...firstScanTexts(to, from, use),
+        isExclusionsLost(to) && exclusionsNotAppliedText(name), hasExclusionsLeft(to, org.uuid) && EXCLUSIONS_LEFT_BEHIND,
         policyText(name, to, from) + pendingPolicyText(name, to.name, policyState, packageRules))
 }
 
@@ -277,7 +290,13 @@ export function removeText (org: NamedOrganization, from: InternalDtrackInstance
 
 /** The confirmation before the mode of an instance is changed to the other one. */
 export function sharingText (i: InternalDtrackInstance, packageRules: boolean): string {
-    if (packageRules) return sharingWithRulesText(i)
+    const policies = packageRules ? sharingWithRulesText(i) : sharingPolicyText(i)
+    if (i.sharing === 'SHARED' || i.packageExclusionsOrganization === undefined) return policies
+    return joinParagraphs(policies, ...i.organizations.map(o => exclusionsNotAppliedText(organizationName(o))),
+        hasExclusionsLeft(i) && EXCLUSIONS_LEFT_BEHIND)
+}
+
+function sharingPolicyText (i: InternalDtrackInstance): string {
     const a = i.name
     if (i.sharing === 'EXCLUSIVE') {
         return `More than one organization can then use ${a}. They share its capacity and one license policy. The administrators of `

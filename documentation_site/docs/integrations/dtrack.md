@@ -66,7 +66,7 @@ ReARM configures every internal instance the same way and keeps it that way. Who
 
 - **Sources of vulnerabilities.** The National Vulnerability Database (NVD) and OSV. OSV includes the GitHub advisories for npm, Maven, PyPI, Go, NuGet, RubyGems, crates.io, Packagist, Hex, Pub and Swift, and the advisories of Debian, Ubuntu, Alpine and Red Hat. With a GitHub token the instance also reads the advisories from GitHub itself; without one it misses the few that OSV does not have.
 - **Analyzers.** Dependency-Track's internal analyzer finds vulnerabilities by the purl and by the CPE of a component. With a Trivy server, Trivy looks for vulnerabilities of libraries as well.
-- **What a Trivy server receives.** The name, version and purl of the components of every organization on the instance: libraries, and operating-system packages as well, although Trivy is not used to find vulnerabilities in those. The server can be outside the ReARM installation: ask whoever deployed it. An organization that does not want this can use an external Dependency-Track.
+- **What a Trivy server receives.** The name, version and purl of the components of every organization on the instance: libraries, and operating-system packages as well, although Trivy is not used to find vulnerabilities in those. The server can be outside the ReARM installation: ask whoever deployed it. An organization that does not want this for its private packages can [list them](#private-packages), and one that does not want it at all can use an external Dependency-Track.
 - **EPSS scores.** Dependency-Track downloads them by itself. ReARM cannot tell when that download fails.
 
 ::: warning No findings does not mean no vulnerabilities
@@ -88,6 +88,61 @@ A package can also show vulnerabilities that do not apply to it: if its purl has
 - **If Trivy is taken away.** Vulnerabilities that only Trivy reported go from the releases of every organization on the instance when their components are next checked, within minutes to hours. Counts fall, and rules that read them see the lower counts.
 
 - **Policies.** The instance has no policy until an administrator sets a [license policy](#license-policy): an administrator of an organization that uses the instance, on the organization's Integrations page, or a global administrator in System Settings. Until then it reports no license violations, unless a [package rule](/integrations/dtrackPackageRules) of type `License` is set (ReARM Pro). It reports security or operational policy violations only for package rules (ReARM Pro).
+
+### Private packages
+By default an internal Dependency-Track asks the public registry of a package's type about every package with a package URL, by name. It sends every such package to the Trivy server as well, if one is configured. An organization can list its private packages, so that neither happens for them: `Package exclusions` on the Dependency-Track card of its Integrations page, open to the organization's administrators.
+
+An entry names a namespace or a name, exactly or by its beginning. ReARM compares it with the package URL only: a group or a name that only the SBOM states is not read. The list can be entered at any time, also before an internal Dependency-Track is deployed or assigned.
+
+**When the list is applied.** When the organization is alone on its instance. While entries are not on the instance yet, ReARM uploads nothing of the organization to it, so a package that is uploaded for the first time after its entry was saved is kept back from the start. For a package that was uploaded earlier, the questions to registries stop about a minute after the save. Trivy stops receiving it once Dependency-Track has marked its stored packages, which the card shows. What was sent before stays sent.
+
+**SBOM checks in pipelines.** A check can be refused for about a minute after the list was changed, and for as long as the card says that the list is not yet on the instance. The command then ends with an error that says to try again: run the job again.
+
+**What a listed package loses:**
+
+- It is checked only against the instance's own vulnerability data. Findings that only Trivy reports for it are no longer shown. This holds for every entry, and for a public package that an entry matches, so enter private packages only.
+- Dependency-Track no longer looks up its latest version or its publication date. The latest version shown stays at the last one known, and a [package rule](#package-rules) on the age of a package has no date for one that was covered from the start.
+
+The license policy still applies to a listed package, and so do package rules; a rule can read whether a package is listed as `component.is_internal`.
+
+**What to enter:**
+
+| Private packages | What to enter |
+|---|---|
+| An npm scope `@acme` | Namespace is exactly `@acme`. Typed as in the decoded package URL: not `%40acme`, not `@acme/` |
+| A Maven group `com.acme` and the groups below it | Namespace is exactly `com.acme`, and namespace begins with `com.acme.` |
+| Go modules of an own host | Namespace is exactly `git.acme.example`, and namespace begins with `git.acme.example/` |
+| Go modules of an own organization on a public host | Namespace is exactly `github.com/acme`, and namespace begins with `github.com/acme/`. Never the host alone: `github.com` covers nearly every Go module |
+| Types without a namespace (PyPI, NuGet, RubyGems, Cargo) and npm packages without a scope | Name, exactly or its beginning. For PyPI as the package URL has it: `-` in place of `_`. A name entry matches every package type. A group that only the SBOM states is not read: a namespace entry does nothing for these |
+| Debian, RPM, Alpine packages | Name (their namespace is the distribution). Only Trivy receives them; no registry is asked |
+| Packages known by a CPE only | Nothing to enter: they are sent nowhere |
+| A name with another character than letters, digits and `@ . _ ~ + / -` | Cannot be entered |
+
+Upper and lower case make no difference. The list shows for each entry how many of the organization's packages it matches. An entry that matches none keeps nothing back.
+
+**When to enter the list:**
+
+- An existing installation: upgrade with the internal Dependency-Track turned off, enter the lists, then turn it on.
+- A new installation: enter the list before the first SBOM is uploaded. An installation with one organization is assigned an instance automatically, and nobody is asked first.
+- An organization that uses an external Dependency-Track: enter the list before you press `Use the internal Dependency-Track`. Patterns for internal components that are set in the external Dependency-Track are not read or carried over.
+
+::: warning On a shared instance the list is not applied
+Dependency-Track keeps one set of patterns for all organizations on an instance. The names of all packages of an organization on a [shared instance](#sharing-an-instance) are therefore sent to public registries and, if a Trivy server is configured, to that server. The entries are kept, and the card says that they are not applied.
+
+A global administrator can cause this without the organization, by assigning or moving it to a shared instance or by setting its instance to shared. All its names then leave with the next uploads. The global administrator reads this in the confirmation, the organization on the card afterwards. If the instance named `default` was set to shared while nobody used it, an organization that is then assigned to it automatically is told only on the card.
+
+What helps: an instance of its own for the organization. Where that is not possible, whoever deploys ReARM can do without a Trivy server outside the installation, and can keep the API server from the package registries with a network rule (the [chart README](https://github.com/relizaio/rearm/tree/main/deploy/helm/rearm-helm#internal-dependency-track) lists their hosts). The rule costs the latest version and the publication date of all packages.
+:::
+
+**When an organization stops using an instance,** because its assignment is removed, it is moved or it is archived, its packages and its exclusions stay on that instance, and Dependency-Track goes on keeping the listed names back. When another organization is then assigned to the instance, or the instance is set to shared, the exclusions are replaced or removed, and the packages left there are named to the registries and sent to Trivy. The global administrator reads this in the confirmation. To prevent it, have the instance [reset](#when-an-instance-is-refused) before that step by whoever deploys ReARM: `Reset` in System Settings alone does not delete what the instance holds. ReARM notices the new instance after about ten minutes, and the confirmation then no longer says it.
+
+**What else to know:**
+
+- The list acts on the internal Dependency-Track only. [BEAR enrichment](/integrations/bear) and registry hash lookups have skip patterns of their own, and both send package names outside the installation when they are turned on.
+- Dependency-Track writes the group and the name of each package whose mark changes into the log of its API server (level INFO). If that log is sent elsewhere, the names go with it.
+- An upload that was on its way when an entry was saved can leave a package unmarked. It is then still sent to Trivy until the packages are marked again, which ReARM has done every six hours.
+- On an instance without an organization, ReARM does not repair the patterns if somebody changes them there.
+- Every change of the list has all packages of the organization analyzed again.
 
 ### What ReARM does on first contact
 ReARM connects to the instance within about a minute of the instance answering. It then:
@@ -117,7 +172,8 @@ Corrections are made in the deployment configuration, by whoever deploys ReARM. 
 | `The scanning configuration cannot be applied or checked` | Check that the instance is running. The alert names the step that failed; the backend log has the details. ReARM keeps trying. |
 | `The last download of vulnerability data from ... failed` | The reason is in the log of Dependency-Track's API server. Check that the API server can reach the hosts listed in the [chart README](https://github.com/relizaio/rearm/tree/main/deploy/helm/rearm-helm#internal-dependency-track) and, for GitHub, that the token is valid. Dependency-Track tries again daily; a restart of the backend starts the download at once. |
 | `Vulnerability data is not complete two hours after the configuration was applied` | Look for a failed download. If there is none, the connection may be slow. |
-| `The instance was configured by a newer ReARM version` | This follows a return to an older ReARM version. The older version leaves the configuration as it is. |
+| `Dependency-Track has not marked its stored packages by the package exclusions` | Of the packages uploaded earlier, those newly [listed](#private-packages) are still sent to Trivy, and those taken off the list are still not checked by Trivy. ReARM keeps trying; the backend log has the details. |
+| `The instance was configured by a newer ReARM version` | This follows a return to an older ReARM version. The older version leaves the configuration as it is. If the [package exclusions](#private-packages) of an organization are not on the instance, its uploads wait and its SBOM checks are refused until the newer version runs again. |
 
 - **How soon an alert appears or goes.** Mostly within ten to fifteen minutes. A GitHub token that is refused shows some minutes after the restart that brought it, one that expires later only after the next daily download.
 - **After a problem with Trivy is solved,** a global administrator presses `Re-analyze` at the instance in System Settings. The alert goes before Trivy's findings are complete: components that were checked without Trivy can lack them until they are checked again. Findings Trivy had reported before the problem are still there, unless the instance was rebuilt or Trivy was turned off in the meantime.
@@ -166,6 +222,7 @@ Instances are created in the deployment configuration (the Helm values or the Co
 | Resetting an instance, or having everything on it checked again | global administrators | System Settings |
 | The [license policy](#license-policy) of an instance | the administrators of every organization that is assigned to it, and global administrators | the organization's Integrations page; System Settings |
 | The [package rules](#package-rules) of an instance (ReARM Pro) | the administrators of every organization that is assigned to it, and global administrators | the organization's Integrations page; System Settings |
+| The [package exclusions](#private-packages) of an organization | the organization's administrators | the organization's Integrations page |
 | Using an external Dependency-Track instead | the organization's administrators | the organization's Integrations page |
 
 On the Integrations page of an organization that uses an internal instance, the Dependency-Track card reads `Internal Dependency-Track (managed by ReARM)`. Below that, the organization's administrators see the name of the instance, whether it is `Shared`, and its state. When the instance is ready, the icons on the card act on the data of this organization only:
@@ -202,7 +259,7 @@ When an organization is removed from an instance of its own, its license policy 
 The [package rules](#package-rules) (ReARM Pro) go where the license policy goes. Removed rules cannot be brought back, so copy them first if they are still needed: see [what happens to the rules](/integrations/dtrackPackageRules#when-an-organization-is-assigned-moved-or-removed).
 
 ::: warning Before you give an instance to a different organization
-Projects of an organization can remain in the instance it left. ReARM never shows them to another organization. If the previous organization's data must not stay in the instance, [reset the instance](#when-an-instance-is-refused) first.
+Projects of an organization can remain in the instance it left. ReARM never shows them to another organization. If the previous organization's data must not stay in the instance, [reset the instance](#when-an-instance-is-refused) first. Do so too if it had listed [private packages](#private-packages).
 :::
 
 ### Sharing an instance
@@ -212,6 +269,8 @@ Projects of an organization can remain in the instance it left. ReARM never show
 - **one license policy.** The administrators of every organization on the instance can change it, and each change applies to all of them. Members of every organization on the instance are allowed to read it;
 - **one list of [package rules](#package-rules) (ReARM Pro).** The administrators of every organization on the instance can read, change and delete all of them, and each change applies to all organizations. Members of all these organizations can see the names of the rules on violations. See [package rules on a shared instance](/integrations/dtrackPackageRules#on-a-shared-instance);
 - **its name.** It is shown to the administrators of every organization on the instance. Do not name an instance you intend to share after one of the organizations.
+
+The [package exclusions](#private-packages) of an organization are not applied on a shared instance.
 
 `Set to exclusive` is offered when at most one organization is assigned. The license policy then stays with that organization. If no organization is assigned, the policy is removed. The same happens to the package rules (ReARM Pro).
 
