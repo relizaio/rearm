@@ -25,6 +25,7 @@
                         <span>{{ organizationName(o) }}</span>
                         <span v-if="o.origin === 'AUTOMATIC'" class="text-muted">{{ AUTOMATIC_NOTE }}</span>
                         <n-button size="tiny" :disabled="busy" data-testid="remove" @click="remove(i, o)">Remove</n-button>
+                        <div v-if="notChosenNote(o)" class="organization-note text-muted" data-testid="not-chosen">{{ notChosenNote(o) }}</div>
                     </div>
                     <div v-if="notUsingNote(i)" class="text-muted" data-testid="not-using">{{ notUsingNote(i) }}</div>
                 </dd>
@@ -61,6 +62,7 @@
                 :instance-state="i.state" :follows="usedBy(i) + saves(policySaves, i)" @saved="count(ruleSaves, i)" />
         </div>
         <div v-if="unassigned?.length" data-testid="unassigned-organizations">{{ unassignedText(unassigned) }}</div>
+        <div v-for="n in notScannedByAssignmentNotes(unassigned ?? [])" :key="n.uuid" class="hint text-muted" data-testid="unassigned-not-chosen">{{ n.text }}</div>
         <InternalDtrackAssignDialog v-if="assigning" :name="assigning" :instances="instances" :unassigned="unassigned"
             :reading="reading" :error="assignError" @close="closeAssign" @chosen="assign" />
     </div>
@@ -72,6 +74,7 @@ import type { DocumentNode } from 'graphql'
 import { NAlert, NButton, NTag } from 'naive-ui'
 import Swal from 'sweetalert2'
 import commonFunctions from '@/utils/commonFunctions'
+import { PARAGRAPHS } from '@/utils/confirmation'
 import graphqlClient from '@/utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
@@ -80,17 +83,17 @@ import InternalDtrackAssignDialog from './InternalDtrackAssignDialog.vue'
 import InternalDtrackComponentRules from './InternalDtrackComponentRules.vue'
 import InternalDtrackLicensePolicy from './InternalDtrackLicensePolicy.vue'
 import {
-    ASSIGN_INTERNAL_DTRACK_INSTANCE, DEPENDENCY_TRACK_ASSIGNMENT_QUERY, INTERNAL_DTRACK_INSTANCES_QUERY,
-    INTERNAL_DTRACK_SCAN_ALERTS_QUERY, INTERNAL_DTRACK_UNASSIGNED_QUERY, QUARANTINE_INSTRUCTION, REQUEST_INTERNAL_DTRACK_ACTION,
+    ASSIGN_INTERNAL_DTRACK_INSTANCE, INTERNAL_DTRACK_SCAN_ALERTS_QUERY, QUARANTINE_INSTRUCTION, REQUEST_INTERNAL_DTRACK_ACTION,
     REQUEST_INTERNAL_DTRACK_REANALYSIS, RESET_WARNING, SCAN_ALERTS_LOAD_ERROR, SET_INTERNAL_DTRACK_INSTANCE_SHARING,
     UNASSIGN_INTERNAL_DTRACK_ORGANIZATION, failureReasonText, findingText, isInstanceSettling, isReanalysisPending, scanAlertText,
-    type DependencyTrackInstance, type InternalDtrackInstance, type InternalDtrackOrganization, type InternalDtrackRequestedAction,
+    type InternalDtrackInstance, type InternalDtrackOrganization, type InternalDtrackRequestedAction,
     type InternalDtrackScanProfileAlert, type InternalDtrackSharing
 } from '@/utils/internalDtrack'
+import { readAssignment, readInternalInstances, readUnassignedOrganizations } from '@/utils/internalDtrackApi'
 import { INTERNAL_DTRACK_COMPONENT_RULES_QUERY, stateRule, type DtrackComponentRuleSet } from '@/utils/dtrackRules'
 import {
-    AUTOMATIC_NOTE, CHANGED_MEANWHILE, MORE_THAN_ONE, USED_BY_ANOTHER, assignText, instanceOf, instancesHint, notUsingNote,
-    organizationName, organizationUse, pendingState, removeText, sharingText, unassignedText
+    AUTOMATIC_NOTE, CHANGED_MEANWHILE, MORE_THAN_ONE, USED_BY_ANOTHER, assignText, assignedUse, instanceOf, instancesHint,
+    notChosenNote, notScannedByAssignmentNotes, notUsingNote, organizationName, organizationUse, pendingState, removeText, sharingText, unassignedText, type AssignedUse
 } from '@/utils/internalDtrackAssignment'
 import { EDIT_UNASSIGNED_TITLE, INTERNAL_DTRACK_LICENSE_POLICY_QUERY, type InternalDtrackLicensePolicy as LicensePolicyOfInstance } from '@/utils/licensePolicy'
 
@@ -166,11 +169,7 @@ async function readInstances (): Promise<InternalDtrackInstance[]> {
     clearTimeout(timer)
     const read = ++newestRead
     try {
-        const resp = await graphqlClient.query<{ internalDependencyTrackInstances: InternalDtrackInstance[] }>({
-            query: INTERNAL_DTRACK_INSTANCES_QUERY,
-            fetchPolicy: 'no-cache'
-        })
-        const answer = resp.data!.internalDependencyTrackInstances
+        const answer = await readInternalInstances()
         if (read === newestRead) {
             instances.value = answer
             loadError.value = ''
@@ -184,11 +183,7 @@ async function readInstances (): Promise<InternalDtrackInstance[]> {
 /** A failure shows nothing: the list above it stands without this sentence. */
 async function loadUnassigned () {
     try {
-        const resp = await graphqlClient.query<{ internalDtrackUnassignedOrganizations: InternalDtrackOrganization[] }>({
-            query: INTERNAL_DTRACK_UNASSIGNED_QUERY,
-            fetchPolicy: 'no-cache'
-        })
-        unassigned.value = resp.data?.internalDtrackUnassignedOrganizations ?? null
+        unassigned.value = await readUnassignedOrganizations()
     } catch {
         unassigned.value = null
     }
@@ -263,7 +258,7 @@ interface Confirmation {
 }
 
 async function isConfirmed (c: Confirmation): Promise<boolean> {
-    return (await Swal.fire({ ...c, icon: 'warning', showCancelButton: true })).isConfirmed
+    return (await Swal.fire({ ...c, icon: 'warning', showCancelButton: true, customClass: PARAGRAPHS })).isConfirmed
 }
 
 /** The instance in a list that was just read. */
@@ -285,13 +280,13 @@ function setSharing (i: InternalDtrackInstance, sharing: InternalDtrackSharing) 
 
 function remove (i: InternalDtrackInstance, o: InternalDtrackOrganization) {
     return confirmChange(async () => {
-        const [list, live, isExternal] = await Promise.all([readInstances(), readLiveOrganizations(), readIsExternal(o.uuid)])
+        const [list, live, use] = await Promise.all([readInstances(), readLiveOrganizations(), readUse(o.uuid)])
         const now = instanceOf(list, o.uuid)
         // the server removes the organization from whatever instance it is on
         if (now?.name !== i.name) throw new Error(CHANGED_MEANWHILE)
         const org = now.organizations.find(x => x.uuid === o.uuid)!
         return { titleText: `Remove ${organizationName(org)} from ${i.name}?`,
-            text: removeText(org, now, organizationUse(org, now, live, isExternal), props.packageRules), confirmButtonText: 'Yes, remove' }
+            text: removeText(org, now, organizationUse(org, now, live, use), props.packageRules), confirmButtonText: 'Yes, remove' }
     }, UNASSIGN_INTERNAL_DTRACK_ORGANIZATION, { org: o.uuid })
 }
 
@@ -309,13 +304,8 @@ async function readLiveOrganizations (): Promise<string[] | null> {
     }
 }
 
-async function readIsExternal (org: string): Promise<boolean> {
-    const resp = await graphqlClient.query<{ dependencyTrackInstance: DependencyTrackInstance }>({
-        query: DEPENDENCY_TRACK_ASSIGNMENT_QUERY,
-        variables: { org },
-        fetchPolicy: 'no-cache'
-    })
-    return resp.data!.dependencyTrackInstance.mode === 'EXTERNAL'
+async function readUse (org: string): Promise<AssignedUse> {
+    return assignedUse((await readAssignment(org))!)
 }
 
 async function readPolicyState (name: string) {
@@ -364,15 +354,15 @@ async function assign (org: { uuid: string, name: string | null }) {
     assignError.value = ''
     let confirmation: Confirmation
     try {
-        const [list, isExternal, policyState, ruleState] = await Promise.all([
-            readInstances(), readIsExternal(org.uuid), readPolicyState(name), props.packageRules ? readRuleState(name) : null])
+        const [list, use, policyState, ruleState] = await Promise.all([
+            readInstances(), readUse(org.uuid), readPolicyState(name), props.packageRules ? readRuleState(name) : null])
         const to = configured(list, name)
         const from = instanceOf(list, org.uuid)
         const who = organizationName(org)
         if (from?.name === name) throw new Error(`${who} is already assigned to ${name}.`)
         if (to.sharing === 'EXCLUSIVE' && to.organizations.length) throw new Error(USED_BY_ANOTHER)
         confirmation = { titleText: from ? `Move ${who} from ${from.name} to ${name}?` : `Assign ${who} to ${name}?`,
-            text: assignText(org, to, from, isExternal, pendingState(policyState, ruleState), props.packageRules),
+            text: assignText(org, to, from, use, pendingState(policyState, ruleState), props.packageRules),
             confirmButtonText: from ? 'Yes, move' : 'Yes, assign' }
     } catch (err: any) {
         console.error(err)
@@ -440,6 +430,7 @@ dl {
     gap: 8px;
     margin-top: 4px;
 }
+.organization-note { flex-basis: 100%; }
 dd { margin: 0; }
 .n-alert { margin-bottom: 8px; }
 </style>

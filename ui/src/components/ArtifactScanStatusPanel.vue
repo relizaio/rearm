@@ -155,7 +155,7 @@ function copyCanonical () {
 }
 dl {
     display: grid;
-    grid-template-columns: max-content 1fr;
+    grid-template-columns: fit-content(50%) 1fr;
     gap: 2px 12px;
 }
 dd {

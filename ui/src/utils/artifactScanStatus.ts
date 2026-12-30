@@ -1,6 +1,6 @@
 import gql from 'graphql-tag'
 import { ref } from 'vue'
-import { isSchemaDriftError, markDriftRejected } from './graphqlDriftFallback'
+import { isSchemaDriftError, markDriftRejected, sendOrWithoutAdditiveFields } from './graphqlDriftFallback'
 
 /**
  * TPF-122: why a BOM artifact is or is not scanned. One read-only document, sent when a user
@@ -19,6 +19,8 @@ export const ARTIFACT_SCAN_STATUS_QUERY = gql`
             matchableComponentCount rootComponentCount terminalComponentCount unmatchableComponentCount
             noMatchableComponentsReason
             notScannableAt
+            presentTargetRead #additive-field
+            presentTargetWaiting #additive-field
             blockerTotal blockersTruncated
             blockers { purl enrichment terminalReason bucketIndex bucketIngestState bucketLastUpdatedDate reason }
         }
@@ -40,6 +42,8 @@ export const REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION = gql`
             matchableComponentCount rootComponentCount terminalComponentCount unmatchableComponentCount
             noMatchableComponentsReason
             notScannableAt
+            presentTargetRead #additive-field
+            presentTargetWaiting #additive-field
             blockerTotal blockersTruncated
             blockers { purl enrichment terminalReason bucketIndex bucketIngestState bucketLastUpdatedDate reason }
         }
@@ -58,6 +62,8 @@ export interface ScanBlocker {
     bucketLastUpdatedDate: string | null
     reason: string
 }
+
+export type ArtifactPresentTargetRead = 'NOTHING_TO_SCAN' | 'YES' | 'NOT_YET'
 
 export interface ArtifactScanStatus {
     artifactUuid: string
@@ -82,6 +88,10 @@ export interface ArtifactScanStatus {
     noMatchableComponentsReason: NoMatchableComponentsReason | string | null
     /** When the fan-out marked this artifact not scannable (Artifact.metrics.notScannable.at); null when unmarked. */
     notScannableAt?: string | null
+    /** Whether the findings are those of the Dependency-Track the organization has now; not there from a backend that does not say it. */
+    presentTargetRead?: ArtifactPresentTargetRead | string | null
+    /** How many packages wait for a read there, for NOT_YET. */
+    presentTargetWaiting?: number | null
     blockerTotal: number
     blockersTruncated: boolean
     blockers: ScanBlocker[]
@@ -115,11 +125,8 @@ export function resetScanStatusSupportForTests (): void { scanStatusSupported.va
  */
 export async function loadArtifactScanStatus (client: { query: Function }, artifactUuid: string): Promise<ScanStatusLoadResult> {
     try {
-        const resp: any = await client.query({
-            query: ARTIFACT_SCAN_STATUS_QUERY,
-            variables: { artifactUuid },
-            fetchPolicy: 'no-cache'
-        })
+        const resp: any = await sendOrWithoutAdditiveFields(ARTIFACT_SCAN_STATUS_QUERY, query =>
+            client.query({ query, variables: { artifactUuid }, fetchPolicy: 'no-cache' }))
         scanStatusSupported.value = true
         return { status: resp?.data?.artifactScanStatus ?? null, supported: true }
     } catch (e: any) {
@@ -137,11 +144,8 @@ export async function loadArtifactScanStatus (client: { query: Function }, artif
  * included, is rethrown as is for the caller to show.
  */
 export async function requeueArtifactScanFanOut (client: { mutate: Function }, artifactUuid: string): Promise<ArtifactScanStatus | null> {
-    const resp: any = await client.mutate({
-        mutation: REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION,
-        variables: { artifactUuid },
-        fetchPolicy: 'no-cache'
-    })
+    const resp: any = await sendOrWithoutAdditiveFields(REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION, mutation =>
+        client.mutate({ mutation, variables: { artifactUuid }, fetchPolicy: 'no-cache' }))
     return resp?.data?.requeueArtifactScanFanOut ?? null
 }
 
@@ -391,6 +395,26 @@ export function factRows (status: ArtifactScanStatus, nowMs: number = Date.now()
             value: `${status.matchableComponentCount} matchable, ${status.rootComponentCount} root, ${status.terminalComponentCount} terminal, ${status.unmatchableComponentCount} without purl or cpe`
         },
         { key: 'enrichmentGated', label: 'Enrichment', value: enrichmentGatedText(status.enrichmentGated, status.blockerTotal) },
-        { key: 'blockerTotal', label: 'Blocking components', value: String(status.blockerTotal) }
+        { key: 'blockerTotal', label: 'Blocking components', value: String(status.blockerTotal) },
+        ...(status.presentTargetRead ? [{ key: 'presentTargetRead', label: 'Read from the present Dependency-Track', value: presentTargetText(status) }] : [])
     ]
+}
+
+/**
+ * Whether the findings come from the Dependency-Track the organization has now. Waiting is no fault: it ends by itself with
+ * the next cycles. A waiting package can be missing among the blocking components, so the text says what it waits for then.
+ */
+export function presentTargetText (status: ArtifactScanStatus): string {
+    switch (status.presentTargetRead) {
+    case 'YES': return 'yes'
+    case 'NOTHING_TO_SCAN': return 'no package to scan'
+    case 'NOT_YET': {
+        const n = status.presentTargetWaiting ?? 0
+        if (n === 0) return status.mapped ? 'not yet (the result is about to be written)' : 'not yet'
+        const waiting = n === 1 ? '1 package waits' : `${n} packages wait`
+        return status.blockerTotal > 0 ? `not yet (${waiting})`
+            : `not yet (${waiting}: the first cycle there has not run, or the internal Dependency-Track is still loading its vulnerability data)`
+    }
+    default: return String(status.presentTargetRead)
+    }
 }

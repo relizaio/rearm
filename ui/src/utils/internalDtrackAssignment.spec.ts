@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { InternalDtrackInstance } from './internalDtrack'
-import { assignText, instancesHint, notUsingNote, organizationUse, pendingState, removeText, sharingText } from './internalDtrackAssignment'
+import { formatTime } from './licensePolicy'
+import {
+    assignText, assignedUse, instancesHint, notChosenNote, notScannedByAssignmentNotes, notUsingNote, organizationUse, pendingState, removeText, sharingText
+} from './internalDtrackAssignment'
 
 // What a global administrator reads before an organization is assigned, moved or removed, and before an instance is
-// shared: whole texts, written out here, for an edition without package rules and for one with them.
+// shared: whole texts, written out here, for an edition without package rules and for one with them. An empty line stands
+// between what happens to the scanning, to findings and rules, what leaves the installation, and the license policy.
 
 const ACME = { uuid: 'u-acme', name: 'Acme', assignedAt: null, origin: 'ADMINISTRATOR' as const }
 const BETA = { uuid: 'u-beta', name: 'Beta', assignedAt: null, origin: 'ADMINISTRATOR' as const }
@@ -11,8 +15,15 @@ const NAMELESS = { uuid: 'u-gone', name: null, assignedAt: null, origin: 'ADMINI
 const instance = (name: string, sharing: 'EXCLUSIVE' | 'SHARED', organizations: any[] = [], more = {}) =>
     ({ name, sharing, organizations, organizationCount: organizations.length, configPresence: 'CONFIGURED', ...more }) as InternalDtrackInstance
 
-const MOVE = 'Acme uses one now. Its SBOM data will be uploaded to two and scanned again there; findings stay visible meanwhile. '
-const EXTERNAL_ON_TWO = 'Acme is assigned to two. It uses an external Dependency-Track now; two is used only if that integration is deleted. '
+const MOVE = 'Acme uses one now. Its SBOM data will be uploaded to two and scanned again there; findings stay visible meanwhile.\n\n'
+const EXTERNAL_ON_TWO = 'Acme is assigned to two. It uses an external Dependency-Track now; two is used only when an administrator of Acme chooses it '
+    + 'on the Integrations page.\n\n'
+/** what follows from the first scan by an instance, and what it sends out */
+const FIRST_SCAN = 'If another Dependency-Track scanned it before, its findings are replaced by those of two, license violations then come only from the '
+    + 'license policy of two, and the rules of its releases are evaluated again, which can reject, lock or publish a release or send emails.\n\n'
+    + 'The internal Dependency-Track asks public package registries about your packages by name and, if a Trivy server is configured, sends it the '
+    + 'package list.\n\n'
+const SCANNED_BY_TWO = 'Acme will be scanned by two: its SBOM data is uploaded there.\n\n' + FIRST_SCAN
 const ROW_1 = 'It starts with the license policy it had when it last used an internal Dependency-Track, if any; its administrators can change it.'
 const ROW_2 = 'The license policy of two applies to it. Its administrators can change that policy, for every organization on two. '
     + 'A license policy kept for Acme from earlier is removed.'
@@ -24,10 +35,10 @@ const ROW_6 = 'The license policy of two will apply to it instead of that of one
 
 describe('without package rules, before an organization is assigned', () => {
     it.each([
-        ['first, exclusive', undefined, 'EXCLUSIVE', [], 'Acme will be scanned by two: its SBOM data is uploaded there. ' + ROW_1, ROW_1],
+        ['first, exclusive', undefined, 'EXCLUSIVE', [], SCANNED_BY_TWO + ROW_1, ROW_1],
         ['first, shared: a kept license policy is removed', undefined, 'SHARED', [BETA, NAMELESS],
-            'Acme will be scanned by two, together with Beta, u-gone: its SBOM data is uploaded there. ' + ROW_2, ROW_2],
-        ['first, shared without organizations', undefined, 'SHARED', [], 'Acme will be scanned by two: its SBOM data is uploaded there. ' + ROW_2, ROW_2],
+            'Acme will be scanned by two, together with Beta, u-gone: its SBOM data is uploaded there.\n\n' + FIRST_SCAN + ROW_2, ROW_2],
+        ['first, shared without organizations', undefined, 'SHARED', [], SCANNED_BY_TWO + ROW_2, ROW_2],
         ['move, both exclusive', 'EXCLUSIVE', 'EXCLUSIVE', [], MOVE + ROW_3, ROW_3],
         ['move, exclusive to shared', 'EXCLUSIVE', 'SHARED', [BETA], MOVE + ROW_4, ROW_4],
         ['move, shared to exclusive', 'SHARED', 'EXCLUSIVE', [], MOVE + ROW_5, ROW_5],
@@ -35,16 +46,16 @@ describe('without package rules, before an organization is assigned', () => {
     ] as const)('%s', (_name, fromSharing, toSharing, others, text, policyPart) => {
         const from = fromSharing && instance('one', fromSharing, [ACME])
         const to = instance('two', toSharing, [...others])
-        expect(assignText(ACME, to, from, false, null, false)).toBe(text)
-        expect(assignText(ACME, to, from, true, null, false)).toBe(EXTERNAL_ON_TWO + policyPart)
+        expect(assignText(ACME, to, from, 'INTERNAL', null, false)).toBe(text)
+        expect(assignText(ACME, to, from, 'EXTERNAL', null, false)).toBe(EXTERNAL_ON_TWO + policyPart)
     })
 
     it('a move from an instance that left the configuration', () => {
         const from = instance('one', 'EXCLUSIVE', [ACME], { configPresence: 'ABSENT', organizationCount: 0 })
         const to = instance('two', 'EXCLUSIVE')
-        expect(assignText(ACME, to, from, false, null, false)).toBe('Acme is assigned to one, which is not in the deployment configuration any '
-            + 'more. Its SBOM data will be uploaded to two and scanned there; findings stay visible meanwhile. ' + ROW_3)
-        expect(assignText(ACME, to, from, true, null, false)).toBe(EXTERNAL_ON_TWO + ROW_3)
+        expect(assignText(ACME, to, from, 'INTERNAL', null, false)).toBe('Acme is assigned to one, which is not in the deployment configuration any '
+            + 'more. Its SBOM data will be uploaded to two and scanned there; findings stay visible meanwhile.\n\n' + FIRST_SCAN + ROW_3)
+        expect(assignText(ACME, to, from, 'EXTERNAL', null, false)).toBe(EXTERNAL_ON_TWO + ROW_3)
     })
 
     it.each([
@@ -54,15 +65,14 @@ describe('without package rules, before an organization is assigned', () => {
             + 'trying. Until it is applied, Acme can show license violations of an earlier policy.'],
         ['IN_EFFECT', ''], ['REEVALUATING', ''], ['INSTANCE_NOT_READY', ''], [null, '']
     ] as const)('the license policy of the instance reads %s', (state, end) => {
-        expect(assignText(ACME, instance('two', 'EXCLUSIVE'), undefined, false, state, false))
-            .toBe('Acme will be scanned by two: its SBOM data is uploaded there. ' + ROW_1 + end)
+        expect(assignText(ACME, instance('two', 'EXCLUSIVE'), undefined, 'INTERNAL', state, false)).toBe(SCANNED_BY_TWO + ROW_1 + end)
     })
 })
 
 describe('without package rules, before an organization is removed', () => {
-    const KEPT = ' Its license policy is kept and applies again when it is assigned an instance of its own; one is left without one.'
-    const STAYS = ' The license policy of one stays for the organizations that use it. A copy is kept for Acme.'
-    const EXTERNAL = 'Acme is no longer assigned to one. It uses an external Dependency-Track now and nothing changes for it until that integration is deleted.'
+    const KEPT = '\n\nIts license policy is kept and applies again when it is assigned an instance of its own; one is left without one.'
+    const STAYS = '\n\nThe license policy of one stays for the organizations that use it. A copy is kept for Acme.'
+    const EXTERNAL = 'Acme is no longer assigned to one. It uses an external Dependency-Track now and nothing changes for it.'
     const ABSENT = 'Acme is no longer assigned to one, which is not in the deployment configuration any more. Findings already stored stay'
     it.each([
         ['CONFIGURED', 'INTERNAL', 'Acme will no longer be scanned by an internal Dependency-Track, and will see a warning that says so. '
@@ -83,18 +93,34 @@ describe('without package rules, before an organization is removed', () => {
 describe('whether an assigned organization uses its instance', () => {
     const one = instance('one', 'SHARED', [ACME, BETA])
     it.each([
-        ['live', ACME, ['u-acme'], false, 'INTERNAL'],
-        ['live with an external integration', ACME, ['u-acme'], true, 'EXTERNAL'],
-        ['archived', ACME, ['u-beta'], false, 'ARCHIVED'],
-        ['archived with an external integration', ACME, ['u-beta'], true, 'ARCHIVED'],
-        ['no longer there at all', NAMELESS, ['u-beta'], false, 'UNKNOWN'],
-        ['no list of organizations, external', ACME, null, true, 'UNKNOWN'],
-        ['no list of organizations, no integration', ACME, null, false, 'INTERNAL']
-    ] as const)('%s', (_name, org, live, isExternal, use) => {
-        expect(organizationUse(org, one, live && [...live], isExternal)).toBe(use)
+        ['live', ACME, ['u-acme'], 'INTERNAL', 'INTERNAL'],
+        ['live with an external integration', ACME, ['u-acme'], 'EXTERNAL', 'EXTERNAL'],
+        ['live, and has not chosen the internal one', ACME, ['u-acme'], 'NOT_CHOSEN', 'NOT_CHOSEN'],
+        ['archived', ACME, ['u-beta'], 'INTERNAL', 'ARCHIVED'],
+        ['archived, and has not chosen the internal one', ACME, ['u-beta'], 'NOT_CHOSEN', 'ARCHIVED'],
+        ['archived with an external integration', ACME, ['u-beta'], 'EXTERNAL', 'ARCHIVED'],
+        ['no longer there at all', NAMELESS, ['u-beta'], 'INTERNAL', 'UNKNOWN'],
+        ['no list of organizations, external', ACME, null, 'EXTERNAL', 'UNKNOWN'],
+        ['no list of organizations, and has not chosen the internal one', ACME, null, 'NOT_CHOSEN', 'NOT_CHOSEN'],
+        ['no list of organizations, no integration', ACME, null, 'INTERNAL', 'INTERNAL']
+    ] as const)('%s', (_name, org, live, assigned, use) => {
+        expect(organizationUse(org, one, live && [...live], assigned)).toBe(use)
     })
     it('no list of organizations, and the instance serves none', () => {
-        expect(organizationUse(ACME, { ...one, organizationCount: 0 }, null, false)).toBe('UNKNOWN')
+        expect(organizationUse(ACME, { ...one, organizationCount: 0 }, null, 'INTERNAL')).toBe('UNKNOWN')
+    })
+
+    const SINCE = '2026-12-01T10:00:00Z'
+    it.each([
+        ['with an external integration', { assignment: 'UNASSIGNED', mode: 'EXTERNAL', internalNotUsedSince: null }, 'EXTERNAL'],
+        ['that never had a Dependency-Track', { assignment: 'UNASSIGNED', mode: 'NONE', internalNotUsedSince: null }, 'INTERNAL'],
+        ['on its instance', { assignment: 'ASSIGNED', mode: 'INTERNAL', internalNotUsedSince: null }, 'INTERNAL'],
+        ['that deleted its connection, unassigned', { assignment: 'UNASSIGNED', mode: 'NONE', internalNotUsedSince: SINCE }, 'NOT_CHOSEN'],
+        ['that deleted its connection, assigned', { assignment: 'ASSIGNED', mode: 'NONE', internalNotUsedSince: SINCE }, 'NOT_CHOSEN'],
+        ['assigned and served by none', { assignment: 'ASSIGNED', mode: 'NONE', internalNotUsedSince: null }, 'NOT_CHOSEN'],
+        ['of a backend that does not say it', { assignment: 'ASSIGNED', mode: 'NONE' }, 'INTERNAL']
+    ])('what an assignment means for an organization %s', (_name, served, use) => {
+        expect(assignedUse(served as any)).toBe(use)
     })
 })
 
@@ -116,18 +142,66 @@ describe('without package rules, before the mode changes', () => {
 describe('the note on organizations that do not use the instance', () => {
     it('counts them, and says nothing for an instance that left the configuration', () => {
         const i = instance('one', 'SHARED', [ACME, BETA, NAMELESS], { organizationCount: 1 })
-        expect(notUsingNote(i)).toBe('(2 of them do not use it: an external Dependency-Track is set, or the organization is archived)')
+        expect(notUsingNote(i)).toBe('(2 of them do not use it: an external Dependency-Track is set, the organization is archived, or its administrators '
+            + 'deleted their connection to a Dependency-Track and have not chosen the internal one)')
         expect(notUsingNote({ ...i, organizationCount: 3 })).toBeNull()
         expect(notUsingNote({ ...i, configPresence: 'ABSENT', organizationCount: 0 })).toBeNull()
     })
 })
 
+// It had a Dependency-Track of its own and deleted the connection: an assignment alone does not get it scanned.
+describe('an organization that has not chosen the internal Dependency-Track', () => {
+    const PRESS = 'presses "Use the internal Dependency-Track" on its Integrations page.'
+    const WAITS = 'Acme will be assigned to two. It is not scanned there yet: it had a connection to a Dependency-Track of its own, and scanning starts '
+        + `when an administrator of Acme ${PRESS} Its administrators see a warning that says so.\n\n`
+    const two = instance('two', 'EXCLUSIVE')
+
+    it.each([[false, ROW_1], [true, ROW_1.replace('license policy', 'license policy and package rules').replace('change it', 'change them')]])(
+        'assigned, package rules %s: that nothing scans it yet, and nothing of a first scan', (packageRules, policy) => {
+            expect(assignText(ACME, two, undefined, 'NOT_CHOSEN', null, packageRules)).toBe(WAITS + policy)
+        })
+
+    it('assigned from an instance that left the configuration: the same, and not that anything is uploaded', () => {
+        const gone = instance('one', 'EXCLUSIVE', [ACME], { configPresence: 'ABSENT', organizationCount: 0 })
+        const text = assignText(ACME, two, gone, 'NOT_CHOSEN', null, false)
+        expect(text).toBe(WAITS + ROW_3)
+        expect(text).not.toContain('will be uploaded')
+    })
+
+    it('moved: that neither of the two scans it', () => {
+        expect(assignText(ACME, two, instance('one', 'EXCLUSIVE', [ACME]), 'NOT_CHOSEN', null, false)).toBe('Acme is assigned to one and does not use it: '
+            + 'its administrators deleted their connection to a Dependency-Track and have not chosen the internal one. It will be assigned to two and '
+            + `will not be scanned there either, until one of its administrators ${PRESS}\n\n${ROW_3}`)
+    })
+
+    it.each(['CONFIGURED', 'ABSENT'])('removed from an instance that is %s', (configPresence) => {
+        expect(removeText(ACME, instance('one', 'EXCLUSIVE', [ACME], { configPresence }), 'NOT_CHOSEN', false)).toBe('Acme is no longer assigned to one. '
+            + 'Nothing scans it now, and that does not change: its administrators deleted their connection to a Dependency-Track and did not choose the '
+            + 'internal one. They go on seeing a warning that says so. If an instance is assigned to Acme again later, it is still not scanned until '
+            + '"Use the internal Dependency-Track" is pressed on its Integrations page.\n\nIts license policy is kept and applies again when it is '
+            + 'assigned an instance of its own; one is left without one.')
+    })
+
+    const SINCE = '2026-12-01T10:00:00Z'
+    it('the note beside it, below its instance and among those without one; none beside the others', () => {
+        const marked = { ...ACME, internalNotUsedSince: SINCE }
+        expect(notChosenNote(marked)).toBe(`not scanned: its administrators deleted their connection to a Dependency-Track (recorded ${formatTime(SINCE)}). `
+            + 'Scanning starts when "Use the internal Dependency-Track" is pressed on its Integrations page.')
+        for (const none of [null, undefined]) expect(notChosenNote({ ...ACME, internalNotUsedSince: none })).toBeNull()
+        expect(notScannedByAssignmentNotes([{ ...BETA, internalNotUsedSince: null }, marked, NAMELESS])).toEqual([{ uuid: 'u-acme', text: 'Acme had a '
+            + `connection to a Dependency-Track of its own (recorded ${formatTime(SINCE)}): after an assignment it is scanned only when "Use the internal `
+            + 'Dependency-Track" is pressed on its Integrations page.' }])
+    })
+})
+
 // The eleven changes an assignment or a mode can have, each with what happens to the license policy and the package rules.
 describe('with package rules', () => {
-    const SCANNED = 'Acme will be scanned by two: its SBOM data is uploaded there. '
+    const SCANNED = SCANNED_BY_TWO
     const NEW_VIOLATIONS = 'Once Acme is scanned by two, its releases can show new violations, and release rules that read them can act on them.'
     const LEFT_BEHIND = ' Package rules written by administrators of Acme stay on one.'
-    const DELETE_FIRST = ' Delete those that hold names of internal packages first.'
+    // the copy is made at the change, so what is deleted before is not in it
+    const DELETE_AFTERWARDS = ' Delete those that hold names of internal packages there afterwards: a rule that is deleted before is missing in the copy.'
+    const COPY_AND_DELETE = ' Copy them first if they are still needed, and delete those that hold names of internal packages.'
     const TO_OWN = 'It starts with the license policy and package rules it had when it last used an internal Dependency-Track, if any; its '
         + 'administrators can change them.'
     const TO_SHARED = 'The license policy and package rules of two apply to it. Its administrators can change both, for every organization on two. '
@@ -145,25 +219,25 @@ describe('with package rules', () => {
         ['2: first, shared', undefined, 'SHARED', SCANNED, TO_SHARED],
         ['3: exclusive to exclusive', 'EXCLUSIVE', 'EXCLUSIVE', MOVE, OWN_TO_OWN],
         ['4: exclusive to shared', 'EXCLUSIVE', 'SHARED', MOVE, OWN_TO_SHARED + COPY_FIRST],
-        ['5: shared to exclusive', 'SHARED', 'EXCLUSIVE', MOVE, SHARED_TO_OWN + DELETE_FIRST],
-        ['6: shared to shared', 'SHARED', 'SHARED', MOVE, SHARED_TO_SHARED + DELETE_FIRST]
+        ['5: shared to exclusive', 'SHARED', 'EXCLUSIVE', MOVE, SHARED_TO_OWN + DELETE_AFTERWARDS],
+        ['6: shared to shared', 'SHARED', 'SHARED', MOVE, SHARED_TO_SHARED + COPY_AND_DELETE]
     ] as const)('change %s', (_name, fromSharing, toSharing, scanning, text) => {
         const from = fromSharing && instance('one', fromSharing, [ACME])
         const to = instance('two', toSharing)
-        expect(assignText(ACME, to, from, false, null, true)).toBe(scanning + text)
-        expect(assignText(ACME, to, from, true, null, true)).toBe(EXTERNAL_ON_TWO + text)
+        expect(assignText(ACME, to, from, 'INTERNAL', null, true)).toBe(scanning + text)
+        expect(assignText(ACME, to, from, 'EXTERNAL', null, true)).toBe(EXTERNAL_ON_TWO + text)
     })
 
     const NOT_SCANNED = 'Acme will no longer be scanned by an internal Dependency-Track, and will see a warning that says so. Findings already '
         + 'stored stay and are no longer updated.'
-    const SHARED_STAYS = ' The license policy and package rules of one stay for the organizations that use it. A copy of both is kept for Acme.'
+    const SHARED_STAYS = '\n\nThe license policy and package rules of one stay for the organizations that use it. A copy of both is kept for Acme.'
     it('change 7: removed from an exclusive instance', () => {
-        expect(removeText(ACME, instance('one', 'EXCLUSIVE', [ACME]), 'INTERNAL', true)).toBe(NOT_SCANNED + ' Its license policy and package '
+        expect(removeText(ACME, instance('one', 'EXCLUSIVE', [ACME]), 'INTERNAL', true)).toBe(NOT_SCANNED + '\n\nIts license policy and package '
             + 'rules are kept and apply again when it is assigned an instance of its own; one is left without either.')
     })
     it('change 8: removed from a shared instance', () => {
         expect(removeText(ACME, instance('one', 'SHARED', [ACME, BETA]), 'INTERNAL', true))
-            .toBe(NOT_SCANNED + SHARED_STAYS + LEFT_BEHIND + DELETE_FIRST)
+            .toBe(NOT_SCANNED + SHARED_STAYS + LEFT_BEHIND + DELETE_AFTERWARDS)
     })
 
     it('change 9: an instance is set to shared', () => {
@@ -187,7 +261,7 @@ describe('with package rules', () => {
     it('does not advise to copy or delete on an instance that left the configuration: nobody can open it', () => {
         const gone = (sharing: 'EXCLUSIVE' | 'SHARED') => instance('one', sharing, [ACME], { configPresence: 'ABSENT', organizationCount: 0 })
         const end = (toSharing: 'EXCLUSIVE' | 'SHARED', from: InternalDtrackInstance) =>
-            assignText(ACME, instance('two', toSharing), from, true, null, true).slice(EXTERNAL_ON_TWO.length)
+            assignText(ACME, instance('two', toSharing), from, 'EXTERNAL', null, true).slice(EXTERNAL_ON_TWO.length)
         expect(end('SHARED', gone('EXCLUSIVE'))).toBe(OWN_TO_SHARED)
         expect(end('EXCLUSIVE', gone('SHARED'))).toBe(SHARED_TO_OWN)
         expect(end('SHARED', gone('SHARED'))).toBe(SHARED_TO_SHARED)
@@ -200,7 +274,7 @@ describe('with package rules', () => {
         ['FAILED', ' The last change to the license policy or package rules of two could not be applied in its Dependency-Track (FAILED); ReARM '
             + 'keeps trying. Until it is applied, Acme can show license violations of an earlier policy, or violations of earlier package rules.']
     ] as const)('what is stored for the instance reads %s', (state, end) => {
-        expect(assignText(ACME, instance('two', 'EXCLUSIVE'), undefined, false, state, true)).toBe(SCANNED + TO_OWN + end)
+        expect(assignText(ACME, instance('two', 'EXCLUSIVE'), undefined, 'INTERNAL', state, true)).toBe(SCANNED + TO_OWN + end)
     })
 
     it('the state of either says that a change is not applied', () => {

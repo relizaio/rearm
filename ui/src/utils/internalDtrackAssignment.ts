@@ -1,10 +1,14 @@
+import { joinParagraphs } from './confirmation'
 import type { DtrackRuleSyncState } from './dtrackRules'
-import type { InternalDtrackInstance, InternalDtrackOrganization } from './internalDtrack'
-import type { LicensePolicySyncState } from './licensePolicy'
+import { ASKS_REGISTRIES_TEXT, USE_INTERNAL, waitsForChoice, type DependencyTrackInstance, type InternalDtrackInstance, type InternalDtrackOrganization } from './internalDtrack'
+import { formatTime, type LicensePolicySyncState } from './licensePolicy'
 
 // Which organizations use which internal Dependency-Track: what System Settings says about it, and what each change
 // does, for the confirmation a global administrator reads before it. Package rules follow an assignment as the license policy
 // does; an edition without them (packageRules is false) says nothing about them.
+//
+// Not every assigned organization is scanned by its instance: one with an external integration is not, and one that had an
+// integration and deleted it is not until one of its administrators chooses the internal Dependency-Track.
 
 const INSTANCES_COST = 'Instances are created in the deployment configuration (the Helm values or the Compose overlay), '
     + 'not here. One more instance is one more Dependency-Track API server (about 2 GB of memory and 4 cores) with its own '
@@ -36,7 +40,24 @@ const names = (orgs: NamedOrganization[]): string => orgs.map(organizationName).
 export function notUsingNote (i: InternalDtrackInstance): string | null {
     const n = i.organizations.length - i.organizationCount
     if (i.configPresence !== 'CONFIGURED' || n <= 0) return null
-    return `(${n} of them do not use it: an external Dependency-Track is set, or the organization is archived)`
+    return `(${n} of them do not use it: an external Dependency-Track is set, the organization is archived, or its administrators deleted their `
+        + 'connection to a Dependency-Track and have not chosen the internal one)'
+}
+
+const PRESSED = `"${USE_INTERNAL}" is pressed on its Integrations page`
+
+/** Beside an organization below its instance; null for one that has nothing to choose. */
+export function notChosenNote (o: InternalDtrackOrganization): string | null {
+    return o.internalNotUsedSince
+        ? `not scanned: its administrators deleted their connection to a Dependency-Track (recorded ${formatTime(o.internalNotUsedSince)}). `
+            + `Scanning starts when ${PRESSED}.`
+        : null
+}
+
+/** For each organization without an instance that an assignment alone does not get scanned. */
+export function notScannedByAssignmentNotes (orgs: InternalDtrackOrganization[]): { uuid: string, text: string }[] {
+    return orgs.filter(o => o.internalNotUsedSince).map(o => ({ uuid: o.uuid, text: `${organizationName(o)} had a connection to a `
+        + `Dependency-Track of its own (recorded ${formatTime(o.internalNotUsedSince!)}): after an assignment it is scanned only when ${PRESSED}.` }))
 }
 
 export function unassignedText (orgs: NamedOrganization[]): string {
@@ -55,37 +76,65 @@ export function instanceOf (instances: InternalDtrackInstance[], org: string): I
     return instances.find(i => i.organizations.some(o => o.uuid === org))
 }
 
+/** Which Dependency-Track an organization uses once it is assigned. NOT_CHOSEN: none until its administrators choose the internal one. */
+export type AssignedUse = 'INTERNAL' | 'EXTERNAL' | 'NOT_CHOSEN'
+
+export function assignedUse (i: DependencyTrackInstance): AssignedUse {
+    if (i.mode === 'EXTERNAL') return 'EXTERNAL'
+    return waitsForChoice(i) ? 'NOT_CHOSEN' : 'INTERNAL'
+}
+
 /**
  * Whether an assigned organization is scanned by its instance, as far as the page can tell. UNKNOWN: it is not, and the
  * reason cannot be read.
  */
-export type OrganizationUse = 'INTERNAL' | 'EXTERNAL' | 'ARCHIVED' | 'UNKNOWN'
+export type OrganizationUse = AssignedUse | 'ARCHIVED' | 'UNKNOWN'
 
-/**
- * @param live the organizations that are not archived; null when the backend does not serve them
- * @param isExternal whether the organization has an external integration
- */
-export function organizationUse (org: NamedOrganization, instance: InternalDtrackInstance, live: string[] | null, isExternal: boolean): OrganizationUse {
+/** @param live the organizations that are not archived; null when the backend does not serve them */
+export function organizationUse (org: NamedOrganization, instance: InternalDtrackInstance, live: string[] | null, use: AssignedUse): OrganizationUse {
     if (live) {
         if (!live.includes(org.uuid)) return org.name === null ? 'UNKNOWN' : 'ARCHIVED'
-        return isExternal ? 'EXTERNAL' : 'INTERNAL'
+        return use
     }
-    return isExternal || instance.organizationCount === 0 ? 'UNKNOWN' : 'INTERNAL'
+    if (use === 'NOT_CHOSEN') return use
+    return use === 'EXTERNAL' || instance.organizationCount === 0 ? 'UNKNOWN' : 'INTERNAL'
 }
 
 /** What happens to the organization's scanning when it is assigned to `to`, coming from `from` or from no instance. */
-function assignedScanningText (org: string, to: InternalDtrackInstance, from: InternalDtrackInstance | undefined, isExternal: boolean): string {
+function assignedScanningText (org: string, to: InternalDtrackInstance, from: InternalDtrackInstance | undefined, use: AssignedUse): string {
     const b = to.name
-    if (isExternal) return `${org} is assigned to ${b}. It uses an external Dependency-Track now; ${b} is used only if that integration is deleted.`
+    if (use === 'EXTERNAL') {
+        return `${org} is assigned to ${b}. It uses an external Dependency-Track now; ${b} is used only when an administrator of ${org} chooses `
+            + 'it on the Integrations page.'
+    }
+    if (use === 'NOT_CHOSEN') {
+        const pressing = `presses "${USE_INTERNAL}" on its Integrations page.`
+        return from && canOpen(from)
+            ? `${org} is assigned to ${from.name} and does not use it: its administrators deleted their connection to a Dependency-Track and have `
+                + `not chosen the internal one. It will be assigned to ${b} and will not be scanned there either, until one of its administrators ${pressing}`
+            : `${org} will be assigned to ${b}. It is not scanned there yet: it had a connection to a Dependency-Track of its own, and scanning `
+                + `starts when an administrator of ${org} ${pressing} Its administrators see a warning that says so.`
+    }
     if (!from) {
         const others = to.sharing === 'SHARED' && to.organizations.length ? `, together with ${names(to.organizations)}` : ''
         return `${org} will be scanned by ${b}${others}: its SBOM data is uploaded there.`
     }
-    if (from.configPresence !== 'CONFIGURED') {
+    if (!canOpen(from)) {
         return `${org} is assigned to ${from.name}, which is not in the deployment configuration any more. Its SBOM data will be `
             + `uploaded to ${b} and scanned there; findings stay visible meanwhile.`
     }
     return `${org} uses ${from.name} now. Its SBOM data will be uploaded to ${b} and scanned again there; findings stay visible meanwhile.`
+}
+
+/**
+ * What else follows when no instance scanned the organization until now: what replaces earlier findings, and what leaves the
+ * installation. Between two instances neither changes, and without scanning there is neither.
+ */
+function firstScanTexts (b: string, from: InternalDtrackInstance | undefined, use: AssignedUse): string[] {
+    if (use !== 'INTERNAL' || (from && canOpen(from))) return []
+    return [`If another Dependency-Track scanned it before, its findings are replaced by those of ${b}, license violations then come only from the `
+        + `license policy of ${b}, and the rules of its releases are evaluated again, which can reject, lock or publish a release or send emails.`,
+    ASKS_REGISTRIES_TEXT]
 }
 
 /** What happens to license policies with that assignment. */
@@ -128,7 +177,7 @@ function assignedPolicyAndRulesText (org: string, to: InternalDtrackInstance, fr
         return (shared
             ? `The license policy and package rules of ${b} will apply to it instead of those of ${a}. ${newViolations}`
             : `It starts on ${b} with a copy of the license policy and package rules of ${a}, which its administrators can then change.`)
-            + rulesLeftBehindText(org, from)
+            + rulesLeftBehindText(org, from, !shared)
     }
     return shared
         ? `The license policy and package rules of ${b} will apply to it. Its administrators can change both, for every organization on ${b}. `
@@ -143,9 +192,13 @@ function copyFirstText (from: InternalDtrackInstance): string {
     return canOpen(from) ? ' Copy them first if they are still needed.' : ''
 }
 
-function rulesLeftBehindText (org: string, from: InternalDtrackInstance): string {
-    return ` Package rules written by administrators of ${org} stay on ${from.name}.`
-        + (canOpen(from) ? ' Delete those that hold names of internal packages first.' : '')
+/** @param isCopied whether the organization gets a copy of the rules, which is made from what is there at the change */
+function rulesLeftBehindText (org: string, from: InternalDtrackInstance, isCopied: boolean): string {
+    const stay = ` Package rules written by administrators of ${org} stay on ${from.name}.`
+    if (!canOpen(from)) return stay
+    return stay + (isCopied
+        ? ' Delete those that hold names of internal packages there afterwards: a rule that is deleted before is missing in the copy.'
+        : ' Copy them first if they are still needed, and delete those that hold names of internal packages.')
 }
 
 /**
@@ -175,22 +228,29 @@ function pendingPolicyText (org: string, b: string, state: LicensePolicySyncStat
  * The confirmation before an organization is assigned to `to`.
  *
  * @param from the instance it is assigned to now; undefined for none
+ * @param use what assignedUse makes of what the server says of the organization now
  * @param policyState that of the license policy of `to`, and with package rules what pendingState makes of both; null for none
  */
 export function assignText (org: NamedOrganization, to: InternalDtrackInstance, from: InternalDtrackInstance | undefined,
-    isExternal: boolean, policyState: LicensePolicySyncState | null, packageRules: boolean): string {
+    use: AssignedUse, policyState: LicensePolicySyncState | null, packageRules: boolean): string {
     const name = organizationName(org)
     const policyText = packageRules ? assignedPolicyAndRulesText : assignedPolicyText
-    return `${assignedScanningText(name, to, from, isExternal)} ${policyText(name, to, from)}${pendingPolicyText(name, to.name, policyState, packageRules)}`
+    return joinParagraphs(assignedScanningText(name, to, from, use), ...firstScanTexts(to.name, from, use),
+        policyText(name, to, from) + pendingPolicyText(name, to.name, policyState, packageRules))
 }
 
 function removedScanningText (org: string, from: InternalDtrackInstance, use: OrganizationUse): string {
     const a = from.name
     if (use === 'ARCHIVED') return `${org} is archived and is no longer assigned to ${a}.`
     if (use === 'EXTERNAL') {
-        return `${org} is no longer assigned to ${a}. It uses an external Dependency-Track now and nothing changes for it until that integration is deleted.`
+        return `${org} is no longer assigned to ${a}. It uses an external Dependency-Track now and nothing changes for it.`
     }
-    if (from.configPresence !== 'CONFIGURED') {
+    if (use === 'NOT_CHOSEN') {
+        return `${org} is no longer assigned to ${a}. Nothing scans it now, and that does not change: its administrators deleted their connection `
+            + 'to a Dependency-Track and did not choose the internal one. They go on seeing a warning that says so. If an instance is assigned to '
+            + `${org} again later, it is still not scanned until ${PRESSED}.`
+    }
+    if (!canOpen(from)) {
         return `${org} is no longer assigned to ${a}, which is not in the deployment configuration any more. Findings already stored stay`
             + (use === 'UNKNOWN' ? '; no internal Dependency-Track updates them.' : ' and are no longer updated.')
     }
@@ -204,13 +264,13 @@ export function removeText (org: NamedOrganization, from: InternalDtrackInstance
     const a = from.name
     const scanning = removedScanningText(name, from, use)
     if (packageRules) {
-        return `${scanning} ` + (from.sharing === 'SHARED'
+        return joinParagraphs(scanning, from.sharing === 'SHARED'
             ? `The license policy and package rules of ${a} stay for the organizations that use it. A copy of both is kept for ${name}.`
-                + rulesLeftBehindText(name, from)
+                + rulesLeftBehindText(name, from, true)
             : 'Its license policy and package rules are kept and apply again when it is assigned an instance of its own; '
                 + `${a} is left without either.`)
     }
-    return `${scanning} ` + (from.sharing === 'SHARED'
+    return joinParagraphs(scanning, from.sharing === 'SHARED'
         ? `The license policy of ${a} stays for the organizations that use it. A copy is kept for ${name}.`
         : `Its license policy is kept and applies again when it is assigned an instance of its own; ${a} is left without one.`)
 }

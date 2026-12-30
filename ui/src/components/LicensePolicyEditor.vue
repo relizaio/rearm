@@ -26,7 +26,13 @@
                 <div class="text-muted hint">{{ ONE_VIOLATION_HINT }}</div>
             </div>
             <div>
-                <strong>Add license</strong>
+                <div class="add-head">
+                    <strong>Add license</strong>
+                    <n-button size="small" :disabled="catalogueLoading || !!catalogueError || saving" data-testid="import-licenses" @click="fileInput?.click()">Import from file</n-button>
+                    <input ref="fileInput" class="file-input" type="file" accept=".json,application/json" aria-label="License list file" tabindex="-1" data-testid="import-file" @change="importFile">
+                </div>
+                <div v-if="importError" class="text-danger hint" data-testid="import-error">{{ importError }}</div>
+                <div v-if="imported" class="hint" data-testid="import-summary">{{ importSummary(imported) }}</div>
                 <div class="add-row">
                     <n-select v-model:value="spdxId" filterable clearable placeholder="SPDX license id" :options="spdxOptions"
                         :loading="catalogueLoading" data-testid="spdx-select" />
@@ -48,7 +54,7 @@
                 <div class="text-muted hint">{{ DENIED_WINS_HINT }}</div>
                 <div class="text-muted hint">{{ EXCEPTION_HINT }} {{ EXCEPTION_ADVICE }}</div>
             </div>
-            <LicensePolicyEntries :entries="draft.entries" editable @dispose="dispose" @remove="remove" />
+            <LicensePolicyEntries :entries="draft.entries" :marks="marks" editable @dispose="dispose" @remove="remove" />
             <n-alert v-if="saveError" type="error" :show-icon="false" data-testid="save-error">
                 {{ saveError }}
                 <div v-if="refused">
@@ -73,15 +79,20 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { NAlert, NButton, NInput, NModal, NRadio, NRadioGroup, NSelect, NSpace } from 'naive-ui'
 import Swal from 'sweetalert2'
+import { PARAGRAPHS } from '@/utils/confirmation'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import { DEPENDENCY_TRACK_INSTANCE_QUERY, type DependencyTrackInstance } from '@/utils/internalDtrack'
+import {
+    MAX_LICENSE_FILE_BYTES, NOT_A_LICENSE_FILE, importSummary, licenseKey, mergeLicenseFile, newlyAllowedIn, parseLicenseFile,
+    type LicenseImport, type LicenseMarks
+} from '@/utils/licenseImport'
 import LicensePolicyEntries from './LicensePolicyEntries.vue'
 import {
     DENIED_WINS_HINT, DISPOSITION_TEXT, EXCEPTION_ADVICE, EXCEPTION_HINT, FLAG_HINT, IGNORE_HINT,
     MAX_LICENSE_NAME_LENGTH, NAME_HINT, NOT_ASSIGNED_TEXT, ONE_VIOLATION_HINT, SAVE_DEPENDENCY_TRACK_LICENSE_POLICY,
     SAVE_INTERNAL_DTRACK_LICENSE_POLICY, SHARED_EDITOR_HINT, SPDX_LICENSE_CATALOGUE_QUERY, UNLISTED_CHOICE, confirmText, needsConfirmation,
-    type InternalDtrackLicensePolicy, type LicenseDisposition, type LicenseEntryKind, type LicensePolicyContent, type LicensePolicyEntry
+    type InternalDtrackLicensePolicy, type LicenseDisposition, type LicenseEntryKind, type LicensePolicyContent, type LicensePolicyEntry, type PolicyChange
 } from '@/utils/licensePolicy'
 
 const props = defineProps<{
@@ -116,6 +127,11 @@ const spdxId = ref<string | null>(null)
 const spdxDisposition = ref<LicenseDisposition>('DENIED')
 const licenseName = ref('')
 const nameDisposition = ref<LicenseDisposition>('DENIED')
+const fileInput = ref<HTMLInputElement | null>(null)
+/** what the last import did, and what is said beside entries until the editor closes */
+const imported = ref<LicenseImport | null>(null)
+const marks = ref<LicenseMarks>({})
+const importError = ref('')
 const saving = ref(false)
 const saveError = ref('')
 /** Whether the error is the answer to a save. */
@@ -159,14 +175,37 @@ function dispose (entry: LicensePolicyEntry, disposition: LicenseDisposition) {
 
 function remove (entry: LicensePolicyEntry) {
     draft.entries = draft.entries.filter(e => e !== entry)
+    // one that is added again by hand is not one of the import
+    delete marks.value[licenseKey(entry)]
+}
+
+/** Merges a license list into the draft; nothing is sent, and a file that is none changes nothing. */
+async function importFile (event: Event) {
+    const input = event.target as HTMLInputElement
+    const file = input.files?.[0]
+    if (!file) return
+    imported.value = null
+    importError.value = ''
+    const list = file.size <= MAX_LICENSE_FILE_BYTES ? parseLicenseFile(await file.text().catch(() => '')) : null
+    // the same file can be chosen again after a correction
+    input.value = ''
+    if (!list) {
+        importError.value = NOT_A_LICENSE_FILE
+        return
+    }
+    const merged = mergeLicenseFile(draft, list, catalogue.value, stored.policy)
+    draft.unlistedLicenses = merged.unlistedLicenses
+    draft.entries = merged.entries
+    marks.value = { ...marks.value, ...merged.marks }
+    imported.value = merged
 }
 
 /**
  * The question before the save. For an organization it is composed from how its instance is used now, which can have
  * changed since the page was opened.
  */
-async function question (): Promise<string> {
-    if (!props.org) return confirmText(null)
+async function question (change: PolicyChange): Promise<string> {
+    if (!props.org) return confirmText(null, true, change)
     const resp = await graphqlClient.query<{ dependencyTrackInstance: DependencyTrackInstance }>({
         query: DEPENDENCY_TRACK_INSTANCE_QUERY,
         variables: { org: props.org },
@@ -174,7 +213,7 @@ async function question (): Promise<string> {
     })
     const instance = resp.data!.dependencyTrackInstance
     if (instance.assignment !== 'ASSIGNED') throw new Error(NOT_ASSIGNED_TEXT)
-    return confirmText(instance.sharing, instance.mode === 'EXTERNAL')
+    return confirmText(instance.sharing, instance.mode === 'INTERNAL', change)
 }
 
 async function send (): Promise<InternalDtrackLicensePolicy> {
@@ -200,8 +239,9 @@ async function save () {
     refused.value = false
     saving.value = true
     try {
-        if (needsConfirmation(stored.policy, draft)) {
-            const text = await question()
+        const change = { isStricter: needsConfirmation(stored.policy, draft), newlyAllowed: newlyAllowedIn(draft, marks.value) }
+        if (change.isStricter || change.newlyAllowed) {
+            const text = await question(change)
             // the editor keeps the focus to itself until it has seen that a save is on its way
             await nextTick()
             const confirm = await Swal.fire({
@@ -209,7 +249,8 @@ async function save () {
                 text,
                 icon: 'warning',
                 showCancelButton: true,
-                confirmButtonText: 'Yes, save'
+                confirmButtonText: 'Yes, save',
+                customClass: PARAGRAPHS
             })
             if (!confirm.isConfirmed) return
         }
@@ -231,6 +272,15 @@ async function save () {
     gap: 16px;
 }
 .choice { display: block; }
+.add-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-bottom: 4px;
+}
+/* the button opens it */
+.file-input { display: none; }
 .add-row {
     display: flex;
     gap: 8px;

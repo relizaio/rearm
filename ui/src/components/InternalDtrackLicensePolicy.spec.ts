@@ -263,6 +263,123 @@ describe('the editor (UI-11)', () => {
     })
 })
 
+describe('a license list from a file', () => {
+    const ALLOWS_ONLY_MIT = { unlistedLicenses: 'FLAG', entries: [MIT] }
+    const file = (entries: any[], unlistedLicenses = 'IGNORE') => JSON.stringify({ unlistedLicenses, entries })
+    async function importText (text: string, size?: number) {
+        const input = inModal('import-file')
+        const chosen = new File([text], 'list.json', { type: 'application/json' })
+        if (size) Object.defineProperty(chosen, 'size', { value: size })
+        Object.defineProperty(input.element, 'files', { value: [chosen], configurable: true })
+        await input.trigger('change')
+        await flushPromises()
+    }
+    const summary = () => inModal('import-summary').text()
+    const marked = () => [...document.body.querySelectorAll('[data-testid="entry-mark"]')].map(m => m.textContent)
+
+    it('is merged into the draft and sends nothing; the save sends the whole list and none of the marks', async () => {
+        const e = await openEditor(stored())
+        await importText(file([{ ...GPL, disposition: 'ALLOWED' }, { kind: 'SPDX', value: 'apache-2.0', disposition: 'DENIED' }, NAMED]))
+        expect(summary()).toBe('1 added as denied, 0 added as allowed, 1 already on the list, 1 conflicts set to denied, 0 taken as names.')
+        expect(marked()).toEqual(['set to denied: list and file differ'])
+        expect(mutate).not.toHaveBeenCalled()
+        await e.press('save')
+        expect(fire).not.toHaveBeenCalled()
+        expect(sent()[0][1].policy).toEqual({ status: 'ACTIVE', unlistedLicenses: 'IGNORE', expectedRevision: 4,
+            entries: [{ kind: 'SPDX', value: 'Apache-2.0', disposition: 'DENIED' }, NAMED, GPL, MIT] })
+    })
+
+    it('waits for the license ids, without which it cannot be read', async () => {
+        const others = query.getMockImplementation()!
+        let answer!: (v: any) => void
+        query.mockImplementation((o: any) => operation(o) === 'spdxLicenseCatalogue' ? new Promise(r => { answer = r }) : others(o))
+        await openEditor(stored())
+        expect(inModal('import-licenses').attributes('disabled')).toBeDefined()
+        answer({ data: { spdxLicenseCatalogue: catalogue } })
+        await flushPromises()
+        expect(inModal('import-licenses').attributes('disabled')).toBeUndefined()
+        const input = inModal('import-file').element as HTMLInputElement
+        const opened = vi.spyOn(input, 'click').mockImplementation(() => undefined)
+        await inModal('import-licenses').trigger('click')
+        expect(opened).toHaveBeenCalledTimes(1)
+    })
+
+    it('stays closed when the license ids cannot be read', async () => {
+        catalogue = new Error('down')
+        await openEditor(stored())
+        expect(inModal('import-licenses').attributes('disabled')).toBeDefined()
+    })
+
+    it.each([['another file', '{"a": 1}', undefined], ['one of more than 1 MiB', file([MIT]), 1024 * 1024 + 1]])('%s changes nothing and says so', async (_name, text, size) => {
+        const e = await openEditor(stored())
+        await importText(file([NAMED]))
+        await importText(text, size)
+        expect(inModal('import-error').text()).toBe('This is not a license list file.')
+        expect(document.body.querySelector('[data-testid="import-summary"]')).toBeNull()
+        expect(e.rows()).toHaveLength(3)
+        await importText(file([NAMED]))
+        expect(document.body.querySelector('[data-testid="import-error"]')).toBeNull()
+    })
+
+    it('its values are text', async () => {
+        await openEditor(EMPTY)
+        await importText(file([{ kind: 'NAME', value: HOSTILE, disposition: 'ALLOWED' }]))
+        expect(inModal('license-policy-editor').text()).toContain(HOSTILE)
+        expect(document.body.querySelector('img')).toBeNull()
+    })
+
+    it('an enforced list that starts to allow what it reports: named, marked and asked about', async () => {
+        const e = await openEditor(stored(ALLOWS_ONLY_MIT))
+        await importText(file([MIT, { ...GPL, disposition: 'ALLOWED' }]))
+        expect(summary()).toContain('1 added as allowed')
+        expect(summary()).toContain('1 license that is reported today will be allowed.')
+        expect(marked()).toEqual(['reported today'])
+        fire.mockResolvedValue({ isConfirmed: false })
+        await e.press('save')
+        expect(fire.mock.calls[0][0].text).toBe('This changes the license violations of every organization that uses this Dependency-Track.\n\n'
+            + '1 license that is reported today will be allowed.')
+        expect(mutate).not.toHaveBeenCalled()
+        fire.mockResolvedValue({ isConfirmed: true })
+        await e.press('save')
+        expect(mutate).toHaveBeenCalledTimes(1)
+    })
+
+    it('the same file into an empty list: neither the line nor that question', async () => {
+        const e = await openEditor(EMPTY)
+        await importText(file([MIT, { ...GPL, disposition: 'ALLOWED' }]))
+        expect(summary()).toBe('0 added as denied, 2 added as allowed, 0 already on the list, 0 conflicts set to denied, 0 taken as names.')
+        await e.press('save')
+        expect(fire).not.toHaveBeenCalled()
+    })
+
+    it('one that is taken off the list and added by hand is no longer marked, and not asked about', async () => {
+        const e = await openEditor(stored(ALLOWS_ONLY_MIT))
+        await importText(file([{ ...GPL, disposition: 'ALLOWED' }]))
+        await e.press('remove-entry')
+        await e.choose('spdx-disposition', 'ALLOWED')
+        await e.choose('spdx-select', 'GPL-3.0-only')
+        await e.press('add-spdx')
+        expect(e.rows()[0]).toMatchObject({ value: 'GPL-3.0-only', disposition: 'ALLOWED' })
+        expect(marked()).toEqual([])
+        await e.press('save')
+        expect(fire).not.toHaveBeenCalled()
+    })
+
+    it('both questions stand in one confirmation', async () => {
+        const e = await openEditor(stored(ALLOWS_ONLY_MIT))
+        await importText(file([{ ...GPL, disposition: 'ALLOWED' }]))
+        await e.pick('policy-status', 'INACTIVE')
+        await e.press('save')
+        expect(fire).not.toHaveBeenCalled()
+        const again = await openEditor(stored({ ...ALLOWS_ONLY_MIT, status: 'INACTIVE' }))
+        await importText(file([{ ...GPL, disposition: 'ALLOWED' }]))
+        await again.pick('policy-status', 'ACTIVE')
+        await again.press('save')
+        expect(fire.mock.calls[0][0].text).toContain('Releases can start to fail rules')
+        expect(fire.mock.calls[0][0].text).not.toContain('reported today')
+    })
+})
+
 describe('asking first (UI-12)', () => {
     it('lets go of the focus before it asks, so that the question can be answered from the keyboard', async () => {
         const e = await openEditor(EMPTY)
@@ -446,7 +563,8 @@ describe('for the administrators of an organization', () => {
         ['exclusive', 'EXCLUSIVE', 'INTERNAL', ONE],
         ['shared', 'SHARED', 'INTERNAL', EVERY],
         ['exclusive, not used yet', 'EXCLUSIVE', 'EXTERNAL', ONE + LATER],
-        ['shared, not used yet', 'SHARED', 'EXTERNAL', EVERY + LATER]
+        ['shared, not used yet', 'SHARED', 'EXTERNAL', EVERY + LATER],
+        ['used by an organization that has not chosen it', 'EXCLUSIVE', 'NONE', ONE + LATER]
     ])('asks by how the instance is used now, not when the editor was opened: %s', async (_name, sharing, mode, text) => {
         instance = { ...instance, sharing: sharing === 'SHARED' ? 'EXCLUSIVE' : 'SHARED' }
         const e = await openEditor(own({ status: 'INACTIVE' }), ofOrg)
@@ -706,6 +824,9 @@ describe('for the administrators of an organization', () => {
         instance = { ...instance, mode: 'EXTERNAL' }
         const w = await mountBlock(own(), ofOrg)
         expect(w.text().replace(/\s+/g, ' ')).toMatch(/In effect since [^.]*\. ?This list applies when the organization uses the internal Dependency-Track\. Until then its external Dependency-Track decides\./)
+        instance = { ...instance, mode: 'NONE' }
+        expect(byId(await mountBlock(own(), ofOrg), 'license-policy-external').text())
+            .toBe('This list applies when the organization uses the internal Dependency-Track. Until then nothing scans this organization.')
         instance = { ...instance, mode: 'INTERNAL' }
         expect(byId(await mountBlock(own(), ofOrg), 'license-policy-external').exists()).toBe(false)
     })

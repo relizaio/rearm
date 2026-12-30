@@ -14,6 +14,7 @@ vi.mock('vue-router', () => ({ useRoute: () => route }))
 vi.mock('@/utils/keycloak', () => ({ default: { token: 'test', updateToken: vi.fn(), login: vi.fn(), logout: vi.fn() } }))
 
 const { createStore } = await import('vuex')
+const { scanningChanges } = await import('@/utils/internalDtrackApi')
 const { default: DtrackUnassignedBanner } = await import('./DtrackUnassignedBanner.vue')
 
 const ORG = 'org-1'
@@ -64,9 +65,9 @@ describe('the banner', () => {
     })
 
     it.each([
-        ['ASSIGNED', 'INTERNAL'], ['ASSIGNED', 'NONE'], ['AUTOMATIC_PENDING', 'NONE'], ['NO_INTERNAL_INSTANCE', 'NONE'], ['UNASSIGNED', 'EXTERNAL']
+        ['ASSIGNED', 'INTERNAL'], ['AUTOMATIC_PENDING', 'NONE'], ['NO_INTERNAL_INSTANCE', 'NONE'], ['UNASSIGNED', 'EXTERNAL']
     ])('is not shown for %s with %s', async (assignment, mode) => {
-        answers[ORG] = { assignment, mode }
+        answers[ORG] = { assignment, mode, internalNotUsedSince: null }
         expect(banner(await mountAs(GLOBAL_ADMIN)).exists()).toBe(false)
         expect(asked()).toEqual([ORG])
     })
@@ -83,6 +84,36 @@ describe('the banner', () => {
     ])('%s: no query is sent', async (_n, user, org) => {
         expect(banner(await mountAs(user, org)).exists()).toBe(false)
         expect(query).not.toHaveBeenCalled()
+    })
+
+    it('is shown for an instance that is assigned and not used, to administrators only', async () => {
+        answers[ORG] = { assignment: 'ASSIGNED', mode: 'NONE', internalNotUsedSince: '2026-12-01T10:00:00Z' }
+        expect(banner(await mountAs(grant())).text()).toContain('An internal Dependency-Track is assigned to it and it does not use it.')
+        expect(banner(await mountAs(grant({ type: 'READ_WRITE' }))).exists()).toBe(false)
+    })
+
+    it('asks a backend that does not know who has chosen without that, and says what it said before', async () => {
+        const served = query.getMockImplementation()!
+        query.mockImplementation((o: any) => o.query.loc.source.body.includes('internalNotUsedSince')
+            ? Promise.reject(new Error('Validation error: Field \'internalNotUsedSince\' is undefined')) : served(o))
+        expect(banner(await mountAs(grant())).text()).toBe(TEXT)
+        expect(asked()).toEqual([ORG, ORG])
+        answers[ORG] = { assignment: 'ASSIGNED', mode: 'NONE' }
+        expect(banner(await mountAs(grant())).exists()).toBe(false)
+    })
+
+    it('does not ask twice after a failure of another kind', async () => {
+        answers[ORG] = new Error('Failed to fetch')
+        await mountAs(GLOBAL_ADMIN)
+        expect(asked()).toEqual([ORG])
+    })
+
+    it('asks again when a page changed how the organization is scanned', async () => {
+        const w = await mountAs(GLOBAL_ADMIN)
+        answers[ORG] = { assignment: 'ASSIGNED', mode: 'INTERNAL', internalNotUsedSince: null }
+        scanningChanges.value++
+        await flushPromises()
+        expect(banner(w).exists()).toBe(false)
     })
 
     it('asks again when the route changes, and follows the answer', async () => {

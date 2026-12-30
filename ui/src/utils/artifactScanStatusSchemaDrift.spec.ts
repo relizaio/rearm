@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { print, validate, type GraphQLSchema } from 'graphql'
 import { ARTIFACT_SCAN_STATUS_QUERY, REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION } from './artifactScanStatus'
+import { withoutAdditiveFields } from './graphqlDriftFallback'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 // TPF-122 (architecture-3 section 5, row 23): the scan-status document against both schemas.
@@ -9,8 +10,14 @@ describe('artifactScanStatus document vs the CE mirror schema (in-repo, always r
     // The canary that pinned the query's absence from CE is retired: the shared backend sync (#652)
     // carried artifactScanStatus to CE, so the document now validates there. The loader's drift probe
     // stays for servers older than the sync.
-    it('(a) validates against the CE mirror', () => {
-        expect(validate(ceSchema, ARTIFACT_SCAN_STATUS_QUERY).map(e => e.message)).toEqual([])
+    it('(a) validates against the CE mirror, without the two fields a server can lack', () => {
+        expect(validate(ceSchema, withoutAdditiveFields(ARTIFACT_SCAN_STATUS_QUERY)).map(e => e.message)).toEqual([])
+    })
+    it('the two fields are all that the shorter document leaves out', () => {
+        for (const doc of [ARTIFACT_SCAN_STATUS_QUERY, REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION]) {
+            expect(print(doc)).toMatch(/presentTargetRead\s+presentTargetWaiting/)
+            expect(print(withoutAdditiveFields(doc))).toBe(print(doc).replace(/\s+presentTargetRead\s+presentTargetWaiting/, ''))
+        }
     })
 })
 
@@ -51,9 +58,9 @@ describe('artifactScanStatus document shape', () => {
 })
 
 describe('requeueArtifactScanFanOut mutation document', () => {
-    // Both schemas carry the mutation (relizaio/rearm-saas#1001, synced to CE), so the UI has no fallback for it.
+    // Both schemas carry the mutation, so the UI falls back for the two fields only.
     it('validates against the CE mirror', () => {
-        expect(validate(ceSchema, REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION).map(e => e.message)).toEqual([])
+        expect(validate(ceSchema, withoutAdditiveFields(REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION)).map(e => e.message)).toEqual([])
     })
 
     it.runIf(proSchema)('validates against Pro', () => {

@@ -63,6 +63,12 @@ import AppWrapper from '@/components/AppWrapper.vue'
 .swal-wide {
     width: 90% !important;
 }
+/* A confirmation with a paragraph for each thing that follows from it (utils/confirmation.ts). */
+.confirmation-paragraphs {
+    white-space: pre-line;
+    text-align: left !important;
+    overflow-wrap: anywhere;
+}
 /* The partial-publish list of a product's TEA publish or share dialog (FDAW-39): one line per child. */
 .tea-partial-children {
     white-space: pre-line;
