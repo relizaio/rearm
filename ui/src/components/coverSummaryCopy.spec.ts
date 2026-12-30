@@ -22,7 +22,7 @@ const org = normalised('./OrgSettings.vue')
 const release = normalised('./ReleaseView.vue')
 
 const ORG_LABEL = 'label="Cover summary template (submission)"'
-const ORG_PLACEHOLDER = 'A short summary of the device software in this release and of what its package contains.'
+const ORG_PLACEHOLDER = 'Example: A short summary of the device software in this release and of what its package contains.'
 const ORG_HELP = "The starting text for each release's cover summary: the manufacturer's own summary of the " +
     "release and its package, printed unchanged as the package's cover summary document. It has no fixed eSTAR " +
     'slot; use it in a cover letter or to introduce the cybersecurity documents. It is not the justification ' +
@@ -52,6 +52,29 @@ describe('FDAW-188 cover summary copy: Organization Settings', () => {
         const formItemStart = org.lastIndexOf('<n-form-item', label)
         expect(formItemStart).toBeGreaterThanOrEqual(0)
         expect(org.slice(label, help)).not.toContain('<n-form-item')
+    })
+})
+
+describe('FDAW-535 example placeholders are marked Example:', () => {
+    const registryHash = normalised('./RegistryHashSetting.vue')
+    it.each([
+        'Example: After end of support, security patches and software updates may no longer be provided.',
+        'Example: DHF-PROC-4471 rev C, or a URL to the controlled document',
+        'Example: Cybersecurity risk to users can be expected to increase after end of support.'
+    ])('the org text placeholder starts with Example: (%s)', (p) => {
+        expect(org).toContain(`placeholder="${p}"`)
+    })
+
+    it('the registry hash placeholder starts with Example: and no texts placeholder says e.g.', () => {
+        expect(registryHash).toContain('placeholder="Example: @acme/"')
+        // the Submission and labeling texts block (the LOCK action's reason field elsewhere keeps its own e.g.)
+        const start = org.indexOf('data-testid="org-submission-texts-block"')
+        const end = org.indexOf('data-testid="org-submission-texts-save"', start)
+        expect(start).toBeGreaterThan(-1)
+        expect(end).toBeGreaterThan(start)
+        const texts = org.slice(start, end)
+        expect(texts.includes('placeholder="e.g. ')).toBe(false)
+        expect(texts.match(/placeholder="Example: /g)).toHaveLength(4)
     })
 })
 

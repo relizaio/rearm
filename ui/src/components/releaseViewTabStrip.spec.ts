@@ -95,7 +95,7 @@ describe('the release page tab strip scrolls instead of clipping (FDAW-362)', ()
     })
 
     // FDAW-447: carried from main's SAFE-74 w7/w9 (d8), which went with the person's answer A to D-1.
-    it('the page never calls scrollIntoView: it would also move the page\'s layout container (SAFE-74 d8)', () => {
+    it('ReleaseView.vue itself never calls scrollIntoView: it would also move the page\'s layout container (SAFE-74 d8); only vTabsA11y\'s keyboard path scrolls a focused tab, with \'nearest\' (FDAW-445)', () => {
         expect(source).not.toContain('scrollIntoView')
     })
 })

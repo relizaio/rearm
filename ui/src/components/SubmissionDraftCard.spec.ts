@@ -357,7 +357,7 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
         + 'corrected in the SBOM uploaded to the release, or to the component release that carries the entry, unless its text names another place.'
     const TEXT_9 = 'Readiness was not checked for this build; rebuild the draft'
     const TEXT_16 = 'Readiness was not checked for this build; return the draft to editing and rebuild it'
-    const ORG_SENTENCE = 'Add suppliers changes organization-wide data and needs organization write access, which an'
+    const ORG_SENTENCE = 'Assign suppliers changes organization-wide data and needs organization write access, which an'
         + ' organization administrator grants in Organization Settings > Users'
     const SUPPLIER = { rule: 'SBOM_SUPPLIER', severity: 'MUST_FIX', outcome: 'FAIL', count: 5, justified: null,
         text: 'Supplier name: 5 of 10 not met', verb: 'ADD_SUPPLIERS' }
@@ -367,7 +367,7 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
     const THREE = with_({ readiness: { ruleSetVersion: '1', rows: [SUPPLIER, DEVICE, PASSED] } })
     const block = (w: any) => testid(w, 'draft-readiness')
     const rowTexts = (w: any) => block(w).findAll('[data-testid="draft-readiness-text"]').map((e: any) => e.text())
-    // the verb buttons only: FDAW-173 adds a quiet Review link (also a button) to rows that show no verb
+    // the verb buttons only: FDAW-173 adds a quiet Open link (also a button) to rows that show no verb
     const verbs = (w: any) => block(w).findAll('button[data-testid="draft-readiness-verb"]')
 
     it('a product-scoped writer: three rows, one button, disabled, with the sentence, and text 13', async () => {
@@ -379,7 +379,7 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
         expect(tagStyles[0]).toContain('--n-text-color: #d03050')
         expect(tagStyles[1]).toContain('--n-text-color: #f0a020')
         expect(verbs(w).length).toBe(1)
-        expect(verbs(w)[0].text()).toBe('Add suppliers')
+        expect(verbs(w)[0].text()).toBe('Assign suppliers')
         expect((verbs(w)[0].element as HTMLButtonElement).disabled).toBe(true)
         expect(verbs(w).filter((b: any) => !(b.element as HTMLButtonElement).disabled).length).toBe(0)
         expect(block(w).find('[data-testid="draft-readiness-org-write"]').text()).toBe(ORG_SENTENCE)

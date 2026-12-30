@@ -289,7 +289,7 @@ export function pendingBadge (s: any): { pending: string, downgrades: string | n
     return {
         pending: `${cap(s.pending)} pending`,
         downgrades: d > 0 ? `${cap(d)} ${d === 1 ? 'downgrade' : 'downgrades'}` : null,
-        tooltip: `${s.pending} pending proposals uploaded to this release: ${d} lower than the current level, `
+        tooltip: `${s.pending} ${s.pending === 1 ? 'pending proposal' : 'pending proposals'} uploaded to this release: ${d} lower than the current level, `
             + `${Number(s.pendingUncomparable ?? 0)} not comparable, ${Number(s.pendingAwaitingSbom ?? 0)} waiting for the `
             + 'SBOM to finish processing. Counts use the comparison made when each level was staged.'
     }

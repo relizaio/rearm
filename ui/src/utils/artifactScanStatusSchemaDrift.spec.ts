@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { print, validate, type GraphQLSchema } from 'graphql'
-import { ARTIFACT_SCAN_STATUS_QUERY, REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION } from './artifactScanStatus'
+import {
+    ARTIFACT_SCAN_STATUS_CORE_QUERY, ARTIFACT_SCAN_STATUS_QUERY, REQUEUE_ARTIFACT_SCAN_FAN_OUT_CORE_MUTATION,
+    REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION
+} from './artifactScanStatus'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 // TPF-122 (architecture-3 section 5, row 23): the scan-status document against both schemas.
@@ -8,9 +11,10 @@ import { ceSchema, proSchema } from './schemaDriftSupport'
 describe('artifactScanStatus document vs the CE mirror schema (in-repo, always runs)', () => {
     // The canary that pinned the query's absence from CE is retired: the shared backend sync (#652)
     // carried artifactScanStatus to CE, so the document now validates there. The loader's drift probe
-    // stays for servers older than the sync.
-    it('(a) validates against the CE mirror', () => {
-        expect(validate(ceSchema, ARTIFACT_SCAN_STATUS_QUERY).map(e => e.message)).toEqual([])
+    // stays for servers older than the sync. FDAW-526: the full document selects dependencyTrackKey, ahead of
+    // CE by design until the ce-sync; the core document (without the additive line) is the one CE serves.
+    it('(a) the core document validates against the CE mirror', () => {
+        expect(validate(ceSchema, ARTIFACT_SCAN_STATUS_CORE_QUERY).map(e => e.message)).toEqual([])
     })
 })
 
@@ -47,13 +51,16 @@ describe('artifactScanStatus document shape', () => {
         expect(printed.indexOf('notScannableAt')).toBeLessThan(printed.indexOf('blockerTotal'))
         expect(printed).not.toMatch(/dtrackProjectUuid/)
         expect(printed).not.toMatch(/blockersVisible/)
+        // FDAW-526: the stored key refusal, after the blockers
+        expect(printed.indexOf('blockers')).toBeLessThan(printed.indexOf('dependencyTrackKey'))
     })
 })
 
 describe('requeueArtifactScanFanOut mutation document', () => {
-    // Both schemas carry the mutation (relizaio/rearm-saas#1001, synced to CE), so the UI has no fallback for it.
-    it('validates against the CE mirror', () => {
-        expect(validate(ceSchema, REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION).map(e => e.message)).toEqual([])
+    // Both schemas carry the mutation (relizaio/rearm-saas#1001, synced to CE). FDAW-526: its full document is
+    // ahead of CE (dependencyTrackKey); the core mutation is the CE one and the requeue falls back to it.
+    it('the core mutation validates against the CE mirror', () => {
+        expect(validate(ceSchema, REQUEUE_ARTIFACT_SCAN_FAN_OUT_CORE_MUTATION).map(e => e.message)).toEqual([])
     })
 
     it.runIf(proSchema)('validates against Pro', () => {

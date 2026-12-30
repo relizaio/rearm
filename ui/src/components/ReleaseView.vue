@@ -764,6 +764,11 @@
                         withdrawing each component individually, and a withdrawn claim stays
                         on the record.
                     </n-alert>
+                    <div style="margin-bottom: 12px;" data-testid="bulk-support-gaps-link">
+                        To see what each component is missing and assess them one by one,
+                        <n-button text type="primary" :disabled="bulk.collecting.value || bulk.submitting.value"
+                            @click="openGapsFromBulk">open the Gaps view</n-button>.
+                    </div>
                     <!-- Frozen during the walk: the collect is awaited over many round
                          trips while this stage stays mounted, so an edit made after the
                          click would be written by a confirmation the operator already
@@ -1137,13 +1142,13 @@
                             {{ bulkConfirmLabel('Assign to', bulkSelectorCount?.matched) }}</n-button>
                         <n-button v-if="bulkStage === 'confirm' && bulkTab !== 'supplier'" size="small" type="error"
                             :disabled="bulk.submitting.value || bulkErrors.length > 0
-                                || (bulkSelector.form === 'EXPLICIT' ? !bulkCollected.ids.length
+                                || (bulkSelector.form === 'EXPLICIT' ? !bulkForecast.write
                                     : (!bulkSelectorCount || bulkSelectorCount.overCap || !bulkSelectorCount.matched))"
                             :loading="bulk.submitting.value"
                             data-testid="bulk-confirm"
                             @click="runBulkAttest">
                             <template v-if="bulkSelector.form === 'EXPLICIT'">
-                                {{ bulkConfirmLabel('Attest', bulkCollected.ids.length) }}</template>
+                                {{ bulkConfirmLabel('Attest', bulkForecast.write) }}</template>
                             <template v-else>{{ bulkConfirmLabel('Apply to', bulkSelectorCount?.matched) }}</template>
                         </n-button>
                         <n-button v-if="bulkStage === 'confirm' && bulk.submitting.value
@@ -3155,6 +3160,7 @@ import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService
 import type { FindingSortKey } from '@/utils/metrics'
 import { cvssBandOf, cvssPillOf, epssPillOf } from '@/utils/vulnScoreDisplay'
 import { getReleaseScanStatus, isDtrackConfiguredForOrg, collectArtifactsForStatus, ownFileNotScanned, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
+import { scanBlockedText, type DtrackKeyState } from '@/utils/dtrackKeyState'
 import { resolveApprovalRoles } from '@/utils/approvalRoles'
 import { isLockedByOwnVote, isVotingClosed, myVotes, othersVoteCounts, VOTING_CLOSED_TITLE } from '@/utils/approvalMatrix'
 import { exportFindingsToPdf } from '@/utils/pdfExport'
@@ -6113,6 +6119,7 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support', pr
     bulkHashesHead.value = preferredHead
     bulkAttempted.value = false
     bulkSupplierAttempted.value = false
+    bulkGapsFact.value = null
     bulkModalOpen.value = true
     if (updatedRelease.value?.uuid) refreshBulkNeeds()
 }
@@ -6123,16 +6130,12 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support', pr
  */
 async function onReadinessFix (verb: string, keys: string[] = [], truncated = false, rule = '', releaseSbom: string | null = null) {
     if (verb === 'ADD_SUPPLIERS') openBulkAttest('supplier')
-    // FDAW-22 3.6 item 3b: the level and end-of-support rows open the Gaps view at their fact; the claims row and
-    // any other keep the dialog
+    // FDAW-536 (reverses FDAW-22 3.6 item 3b): every support row opens the dialog on its Support half; the level and
+    // end-of-support rows remember their Gaps tab for the dialog's per-component link
     else if (verb === 'ASSESS_SUPPORT') {
         const landing = supportFixLanding(rule)
-        if (landing === 'DIALOG') openBulkAttest('support')
-        else {
-            sbomGapsFact.value = landing
-            sbomViewMode.value = 'gaps'
-            await goToSbomComponents()
-        }
+        openBulkAttest('support')
+        bulkGapsFact.value = landing === 'DIALOG' ? null : landing
     }
     else if (verb === 'JUSTIFY_HASHES') openBulkAttest('hashes', releaseSbom)
     else if (verb === 'DESCRIBE_VENDORED') {
@@ -6149,7 +6152,7 @@ async function onReadinessFix (verb: string, keys: string[] = [], truncated = fa
     else if (verb === 'CONFIRM_ORG_ASSESSMENTS' && updatedRelease.value?.uuid) {
         showConfirmOrgAssessments.value = true
     }
-    // FDAW-173 3.4: the Review links of rows whose source has no verb of its own
+    // FDAW-173 3.4: the Open links of rows whose source has no verb of its own
     else if (verb === 'SOURCE_SBOM_COMPONENTS') await goToSbomComponents()
     else if (verb === 'SOURCE_DEVICE_DATES' || verb === 'SOURCE_PACKAGE_SETTINGS') {
         const org = updatedRelease.value?.org || updatedRelease.value?.orgDetails?.uuid
@@ -6926,6 +6929,8 @@ const sbomComponentsTableFields: ComputedRef<DataTableColumns<any>> = computed((
 const sbomViewMode: Ref<'list' | 'tree' | 'gaps'> = ref('list')
 // FDAW-22: the Gaps view's tab; a readiness row sets it before switching to the view
 const sbomGapsFact: Ref<SupportGapFact> = ref('SUPPORT_DATA')
+// FDAW-536: the Gaps tab the bulk dialog's Support-half link opens (set by the readiness verb, cleared by every open)
+const bulkGapsFact: Ref<SupportGapFact | null> = ref(null)
 
 /** FDAW-22 3.6 item 3a: the List view under one gap group. */
 function onGapShowComponents (fact: SupportGapFact, group: SupportGapGroup, filter: SupportGapFilterInput) {
@@ -6938,6 +6943,14 @@ function clearSbomGap () {
 }
 
 /** The bulk dialog's half with the group's selector, so its own count, needs list and confirm texts run as today. */
+/** FDAW-536: the bulk dialog writes one answer for all it selects; this leaves it for the per-component Gaps view. */
+async function openGapsFromBulk () {
+    bulkModalOpen.value = false
+    sbomGapsFact.value = bulkGapsFact.value ?? 'SUPPORT_DATA'
+    sbomViewMode.value = 'gaps'
+    await goToSbomComponents()
+}
+
 function onGapOpenBulk (half: 'support' | 'supplier', selector: { form: 'TYPE' | 'NAMESPACE', type: string, namespace: string }) {
     openBulkAttest(half)
     const target = half === 'supplier' ? bulkSupplierSelector : bulkSelector
@@ -7059,6 +7072,26 @@ const SbomTreeView = () => h('div', { class: 'sbom-tree-root' },
 // DTrack status pill so we can show "Not configured" instead of a misleading
 // "Pending" when the org never wired the integration up.
 const dtrackConfigured: Ref<boolean> = ref(false)
+// FDAW-526: the org's stored Dependency-Track key refusal (organization read), read once per page load with the
+// integration list; null when none is stored, the reader lacks organization read or the backend predates it.
+const dtrackKeyState: Ref<DtrackKeyState | null> = ref(null)
+async function loadDtrackKeyState (orgUuid: string) {
+    try {
+        const resp = await graphqlClient.query({
+            query: gql`
+                query dependencyTrackKeyState($org: ID!) {
+                    dependencyTrackKeyState(org: $org) { rejected httpStatus rejectedAt during message scanMessage }
+                }`,
+            variables: { org: orgUuid },
+            fetchPolicy: 'network-only'
+        })
+        dtrackKeyState.value = resp.data?.dependencyTrackKeyState ?? null
+    } catch (err) {
+        // Non-fatal: without the key state the pills read as before.
+        dtrackKeyState.value = null
+        console.error('Could not load the Dependency-Track key state', err)
+    }
+}
 async function loadDtrackConfigured () {
     const orgUuid = release.value?.orgDetails?.uuid || release.value?.org
     if (!orgUuid) return
@@ -7073,6 +7106,7 @@ async function loadDtrackConfigured () {
         })
         const list: string[] = resp.data?.configuredBaseIntegrations || []
         dtrackConfigured.value = list.includes('DEPENDENCYTRACK')
+        if (dtrackConfigured.value) await loadDtrackKeyState(orgUuid)
     } catch (err) {
         // Non-fatal: integration list query failure shouldn't break the page.
         console.error('Could not load configured integrations', err)
@@ -7081,7 +7115,7 @@ async function loadDtrackConfigured () {
 
 // Drives the header circles vs. "Scan pending"/"Enriching"/"DTrack pending"
 // badge: ready means firstScanned is set and no per-artifact stage is mid-flight.
-const releaseScanStatus = computed(() => getReleaseScanStatus(updatedRelease.value, dtrackConfigured.value))
+const releaseScanStatus = computed(() => getReleaseScanStatus(updatedRelease.value, dtrackConfigured.value, dtrackKeyState.value))
 
 // Background poll while either the per-release SBOM reconcile or any artifact
 // is still pending — keeps the status pills live without forcing the user to
@@ -9635,7 +9669,10 @@ function renderDtrackPill (row: any): any {
     if (m.firstScanned) {
         return h(NTag, { type: 'success', size: 'small', round: true, title: 'Dependency-Track scan complete' }, () => 'Scan done')
     }
+    // FDAW-526: a stored key refusal stops both the submission and the results read.
+    const blocked = scanBlockedText(dtrackKeyState.value)
     if (m.dependencyTrackFullUri) {
+        if (blocked) return h(NTag, { type: 'error', size: 'small', round: true, title: blocked, 'data-testid': 'artifact-dtrack-key-refused' }, () => 'Scan blocked')
         return h(NTag, { type: 'warning', size: 'small', round: true, title: 'Submitted to Dependency-Track, awaiting scan results' }, () => 'Scanning…')
     }
     // A rejected release's artifacts are never submitted — a "pending" pill
@@ -9643,6 +9680,7 @@ function renderDtrackPill (row: any): any {
     if (updatedRelease.value?.lifecycle === 'REJECTED') {
         return h(NTag, { type: 'error', size: 'small', round: true, title: 'Release was rejected — the scan will not run for this release' }, () => 'Release rejected')
     }
+    if (blocked) return h(NTag, { type: 'error', size: 'small', round: true, title: blocked, 'data-testid': 'artifact-dtrack-key-refused' }, () => 'Scan blocked')
     return h(NTag, { type: 'warning', size: 'small', round: true, title: 'Awaiting Dependency-Track submission' }, () => 'Scan pending')
 }
 
@@ -9967,7 +10005,7 @@ const parentReleaseTableFields: ComputedRef<DataTableColumns<any>> = computed(()
         render: (row: any) => {
             const child = row?.releaseDetails
             if (!child) return [h('div'), 'N/A']
-            const status = getReleaseScanStatus(child, dtrackConfigured.value)
+            const status = getReleaseScanStatus(child, dtrackConfigured.value, dtrackKeyState.value)
             if (status.kind === 'not-applicable') return []
             if (status.kind !== 'ready') return [renderChildScanStatusBadge(status)]
             let els: any[] = []
@@ -9989,7 +10027,7 @@ const parentReleaseTableFields: ComputedRef<DataTableColumns<any>> = computed(()
         render: (row: any) => {
             const child = row?.releaseDetails
             if (!child) return [h('div'), 'N/A']
-            const status = getReleaseScanStatus(child, dtrackConfigured.value)
+            const status = getReleaseScanStatus(child, dtrackConfigured.value, dtrackKeyState.value)
             if (status.kind === 'not-applicable') return []
             if (status.kind !== 'ready') return [renderChildScanStatusBadge(status)]
             let els: any[] = []

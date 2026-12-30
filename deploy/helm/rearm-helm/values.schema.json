@@ -1,0 +1,936 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ReARM Helm chart values",
+  "description": "Permissive on purpose: it checks the basic type of known values and accepts unknown keys. Numbers and booleans may also be given as strings, and a section or a list may be null, false or an empty string. Defaults and details are in values.yaml.",
+  "type": "object",
+  "properties": {
+    "backendReplicaCount": {
+      "description": "Number of backend replicas.",
+      "type": ["number", "string", "null"]
+    },
+    "uiReplicaCount": {
+      "description": "Number of UI replicas.",
+      "type": ["number", "string", "null"]
+    },
+    "ociArtifactReplicaCount": {
+      "description": "Number of artifact service replicas.",
+      "type": ["number", "string", "null"]
+    },
+    "fdaPremarketAvailable": {
+      "description": "Makes the FDA premarket (preview) flow available on this installation, so an organization administrator can switch it on.",
+      "type": ["boolean", "number", "string", "null"]
+    },
+    "registryHashes": {
+      "description": "Published hashes of npm, PyPI and Maven components that come without one.",
+      "type": ["object", "boolean", "string", "null"],
+      "maxLength": 0,
+      "properties": {
+        "enabled": {
+          "description": "Lets an organization administrator opt in to reading published hashes from the registries. The backend then needs egress to them.",
+          "type": ["boolean", "number", "string", "null"]
+        },
+        "npmUrl": {
+          "description": "npm registry URL. Empty: the public registry.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "pypiUrl": {
+          "description": "PyPI JSON API URL. Empty: the public one.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "pypiFilesUrl": {
+          "description": "PyPI files URL. Empty: the public one.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "mavenUrl": {
+          "description": "Maven repository URL. Empty: the public one.",
+          "type": ["string", "number", "boolean", "null"]
+        }
+      }
+    },
+    "use_external_postgres": {
+      "description": "Uses external PostgreSQL databases in place of the ones this chart deploys.",
+      "type": ["boolean", "number", "string", "null"]
+    },
+    "rearm_postgres_host": {
+      "description": "Host of the external ReARM database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "rearm_postgres_database": {
+      "description": "Name of the ReARM database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "rearm_postgres_username": {
+      "description": "User of the ReARM database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "rearm_postgres_port": {
+      "description": "Port of the ReARM database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "keycloak_postgres_host": {
+      "description": "Host of the external Keycloak database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "keycloak_postgres_username": {
+      "description": "User of the Keycloak database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "keycloak_postgres_database": {
+      "description": "Name of the Keycloak database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "keycloak_postgres_port": {
+      "description": "Port of the Keycloak database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "rebom_postgres_host": {
+      "description": "Host of the external rebom database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "rebom_postgres_database": {
+      "description": "Name of the rebom database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "rebom_postgres_username": {
+      "description": "User of the rebom database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "rebom_postgres_ssl": {
+      "description": "Uses TLS to the rebom database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "rebom_postgres_port": {
+      "description": "Port of the rebom database.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "traefik_crd_api_version": {
+      "description": "API version of the Traefik custom resources, for example traefik.io/v1alpha1.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "image": {
+      "description": "Container images. The defaults are pinned by digest and move with the chart.",
+      "type": ["object", "boolean", "string", "null"],
+      "maxLength": 0,
+      "properties": {
+        "backEndImage": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "uiImage": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "ociArtifactImage": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "keycloakImage": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "postgresImage": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "rebomBackend": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "flywayImage": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "zotImage": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "htpasswdImage": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "pullPolicy": {
+          "description": "Image pull policy of the containers.",
+          "type": ["string", "number", "boolean", "null"]
+        }
+      }
+    },
+    "imagePullSecrets": {
+      "description": "Names of existing image pull secrets, as a list of objects with a name.",
+      "type": ["array", "boolean", "string", "null"],
+      "maxLength": 0
+    },
+    "nameOverride": {
+      "description": "Replaces the chart name in resource names.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "fullnameOverride": {
+      "description": "Replaces the full resource name prefix.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "projectProtocol": {
+      "description": "Protocol of the public ReARM address: http or https.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "projectHost": {
+      "description": "Host of the public ReARM address, with the port if it is not the default one.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "useDefaultSecrets": {
+      "description": "Uses the built-in default secrets. Set to false for production and provide your own.",
+      "type": ["boolean", "number", "string", "null"]
+    },
+    "max_upload_size_in_MB": {
+      "description": "Largest upload in MB, for the backend and the UI proxy.",
+      "type": ["number", "string", "null"]
+    },
+    "max_upload_part_count": {
+      "description": "Most multipart parts one upload request may have.",
+      "type": ["number", "string", "null"]
+    },
+    "programmatic_api_timeout_in_seconds": {
+      "description": "Seconds the UI proxy waits for the backend on a programmatic API call, 1 to 99999.",
+      "type": ["number", "string", "null"]
+    },
+    "max_concurrent_uploads_per_client": {
+      "description": "Large uploads accepted at once from one client address, 1 to 65535.",
+      "type": ["number", "string", "null"]
+    },
+    "upload_key_check": {
+      "description": "Checks the credential before the UI proxy stores the body of a large programmatic upload.",
+      "type": ["boolean", "number", "string", "null"]
+    },
+    "sbom_reconcile_drain_batch": {
+      "description": "SBOM reconciles processed per scheduler run.",
+      "type": ["number", "string", "null"]
+    },
+    "backend": {
+      "description": "ReARM backend.",
+      "type": ["object", "boolean", "string", "null"],
+      "maxLength": 0,
+      "properties": {
+        "logFormatType": {
+          "description": "Log format of the backend.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "enableDtrackCleanupScheduler": {
+          "type": ["boolean", "number", "string", "null"]
+        },
+        "startupPeriodSeconds": {
+          "description": "Seconds between two startup probes.",
+          "type": ["number", "string", "null"]
+        },
+        "startupFailureThreshold": {
+          "description": "Failed startup probes before a restart. Raise it for long database migrations.",
+          "type": ["number", "string", "null"]
+        },
+        "readinessPeriodSeconds": {
+          "description": "Seconds between two readiness probes.",
+          "type": ["number", "string", "null"]
+        },
+        "livenessPeriodSeconds": {
+          "description": "Seconds between two liveness probes.",
+          "type": ["number", "string", "null"]
+        },
+        "livenessFailureThreshold": {
+          "description": "Failed liveness probes before a restart.",
+          "type": ["number", "string", "null"]
+        },
+        "preStopSleepSeconds": {
+          "description": "Seconds a stopping pod waits before it shuts down.",
+          "type": ["number", "string", "null"]
+        },
+        "terminationGracePeriodSeconds": {
+          "description": "Seconds a stopping pod has before it is killed.",
+          "type": ["number", "string", "null"]
+        }
+      }
+    },
+    "keycloak": {
+      "description": "Keycloak, the identity provider of ReARM.",
+      "type": ["object", "boolean", "string", "null"],
+      "maxLength": 0,
+      "properties": {
+        "enabled": {
+          "description": "Deploys Keycloak.",
+          "type": ["boolean", "number", "string", "null"]
+        },
+        "postgresStorage": {
+          "description": "Volume size of the Keycloak database.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "create_secret_in_chart": {
+          "description": "How the Keycloak secret is made: regular, sealed or none.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "sealed_secrets_scope": {
+          "description": "Scope of a sealed secret: namespace-wide, cluster-wide or strict.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "strict_host": {
+          "type": ["boolean", "number", "string", "null"]
+        },
+        "issuer_uri": {
+          "description": "Public base URL of ReARM, as Keycloak issues tokens for it.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "set_uri": {
+          "description": "Address the backend reaches Keycloak at.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "jwt": {
+          "description": "Token validation of the backend.",
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "allowedAzp": {
+              "description": "Client ids the backend accepts, separated by commas.",
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "validateAudience": {
+              "description": "Checks the audience of tokens. Turn it on only after the realm has the audience mapper.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "audience": {
+              "description": "Audience the backend expects.",
+              "type": ["string", "number", "boolean", "null"]
+            }
+          }
+        },
+        "secrets": {
+          "description": "Keycloak passwords. Replace the defaults for production.",
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "pgpassword": {
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "adminpassword": {
+              "type": ["string", "number", "boolean", "null"]
+            }
+          }
+        },
+        "logFormat": {
+          "description": "Log format: default or json.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "logLevel": {
+          "description": "Keycloak log level.",
+          "type": ["string", "number", "boolean", "null"]
+        }
+      }
+    },
+    "backendService": {
+      "description": "Service and resources of the backend.",
+      "type": ["object", "boolean", "string", "null"],
+      "maxLength": 0,
+      "properties": {
+        "type": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "port": {
+          "type": ["number", "string", "null"]
+        },
+        "resources": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "requests": {
+              "type": ["object", "boolean", "string", "null"],
+              "maxLength": 0,
+              "properties": {
+                "memory": {
+                  "type": ["string", "number", "boolean", "null"]
+                },
+                "cpu": {
+                  "type": ["string", "number", "boolean", "null"]
+                }
+              }
+            },
+            "limits": {
+              "type": ["object", "boolean", "string", "null"],
+              "maxLength": 0,
+              "properties": {
+                "memory": {
+                  "type": ["string", "number", "boolean", "null"]
+                },
+                "cpu": {
+                  "type": ["string", "number", "boolean", "null"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "uiService": {
+      "description": "Service and resources of the UI.",
+      "type": ["object", "boolean", "string", "null"],
+      "maxLength": 0,
+      "properties": {
+        "preStopSleepSeconds": {
+          "type": ["number", "string", "null"]
+        },
+        "terminationGracePeriodSeconds": {
+          "type": ["number", "string", "null"]
+        },
+        "type": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "port": {
+          "type": ["number", "string", "null"]
+        },
+        "targetPort": {
+          "type": ["number", "string", "null"]
+        },
+        "nodePort": {
+          "description": "Node port, for a service of type NodePort.",
+          "type": ["number", "string", "null"]
+        },
+        "resources": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "requests": {
+              "type": ["object", "boolean", "string", "null"],
+              "maxLength": 0,
+              "properties": {
+                "memory": {
+                  "type": ["string", "number", "boolean", "null"]
+                },
+                "cpu": {
+                  "type": ["string", "number", "boolean", "null"]
+                }
+              }
+            },
+            "limits": {
+              "type": ["object", "boolean", "string", "null"],
+              "maxLength": 0,
+              "properties": {
+                "memory": {
+                  "type": ["string", "number", "boolean", "null"]
+                },
+                "cpu": {
+                  "type": ["string", "number", "boolean", "null"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ociArtifactService": {
+      "description": "Artifact service, which stores artifacts in an OCI registry.",
+      "type": ["object", "boolean", "string", "null"],
+      "maxLength": 0,
+      "properties": {
+        "enabled": {
+          "description": "Deploys the artifact service.",
+          "type": ["boolean", "number", "string", "null"]
+        },
+        "logFormatType": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "logLevel": {
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "ginMode": {
+          "description": "Run mode: release or debug. Checked by the chart."
+        },
+        "usePlainHttp": {
+          "description": "Talks plain HTTP to the external registry.",
+          "type": ["boolean", "number", "string", "null"]
+        },
+        "registryHost": {
+          "description": "External registry host. Not used with the bundled registry.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "registryUser": {
+          "description": "User of the external registry.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "registryToken": {
+          "description": "Token of the external registry.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "create_secret_in_chart": {
+          "description": "Creates the registry secret from the user and token above. False: provide the secret oci-registry-secrets.",
+          "type": ["boolean", "number", "string", "null"]
+        },
+        "bundledRegistry": {
+          "description": "Registry inside the cluster, in place of an external one.",
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "enabled": {
+              "description": "Deploys the bundled registry.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "create_secret_in_chart": {
+              "description": "Where the password comes from: generated, plaintext or external.",
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "username": {
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "password": {
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "existingSecret": {
+              "description": "Secret to use with external.",
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "storage": {
+              "description": "Volume size. It can grow later but not shrink.",
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "storageClassName": {
+              "description": "Storage class of the volume. Fixed once the claim is bound.",
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "logLevel": {
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "dedupe": {
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "gc": {
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "resources": {
+              "type": ["object", "boolean", "string", "null"],
+              "maxLength": 0
+            }
+          }
+        }
+      }
+    },
+    "useTraefikLe": {
+      "description": "Renders Traefik routes with Let's Encrypt certificates.",
+      "type": ["boolean", "number", "string", "null"]
+    },
+    "traefikBehindLb": {
+      "description": "Renders Traefik routes for a load balancer that terminates TLS.",
+      "type": ["boolean", "number", "string", "null"]
+    },
+    "leHost": {
+      "description": "Host of the Traefik routes and the certificate.",
+      "type": ["string", "number", "boolean", "null"]
+    },
+    "hsts": {
+      "description": "Strict-Transport-Security header, set by Traefik.",
+      "type": ["object", "boolean", "string", "null"],
+      "maxLength": 0,
+      "properties": {
+        "enabled": {
+          "type": ["boolean", "number", "string", "null"]
+        },
+        "maxAge": {
+          "description": "Lifetime in seconds.",
+          "type": ["number", "string", "null"]
+        },
+        "includeSubdomains": {
+          "type": ["boolean", "number", "string", "null"]
+        },
+        "preload": {
+          "type": ["boolean", "number", "string", "null"]
+        }
+      }
+    },
+    "postgresql": {
+      "description": "Bundled PostgreSQL. More options are in the values of the subchart.",
+      "type": ["object", "boolean", "string", "null"],
+      "maxLength": 0,
+      "properties": {
+        "image": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "registry": {
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "repository": {
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "tag": {
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "digest": {
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "pullPolicy": {
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "pullSecrets": {
+              "type": ["array", "boolean", "string", "null"],
+              "maxLength": 0
+            },
+            "debug": {
+              "type": ["boolean", "number", "string", "null"]
+            }
+          }
+        },
+        "auth": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "enablePostgresUser": {
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "postgresPassword": {
+              "description": "Password of the postgres user. Replace the default for production.",
+              "type": ["string", "number", "boolean", "null"]
+            }
+          }
+        },
+        "persistence": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "size": {
+              "type": ["string", "number", "boolean", "null"]
+            }
+          }
+        },
+        "primary": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "networkPolicy": {
+              "type": ["object", "boolean", "string", "null"],
+              "maxLength": 0,
+              "properties": {
+                "enabled": {
+                  "type": ["boolean", "number", "string", "null"]
+                }
+              }
+            },
+            "resources": {
+              "type": ["object", "boolean", "string", "null"],
+              "maxLength": 0,
+              "properties": {
+                "requests": {
+                  "type": ["object", "boolean", "string", "null"],
+                  "maxLength": 0,
+                  "properties": {
+                    "memory": {
+                      "type": ["string", "number", "boolean", "null"]
+                    },
+                    "cpu": {
+                      "type": ["string", "number", "boolean", "null"]
+                    }
+                  }
+                },
+                "limits": {
+                  "type": ["object", "boolean", "string", "null"],
+                  "maxLength": 0,
+                  "properties": {
+                    "memory": {
+                      "type": ["string", "number", "boolean", "null"]
+                    },
+                    "cpu": {
+                      "type": ["string", "number", "boolean", "null"]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "rebom": {
+      "description": "rebom, the service that processes SBOMs.",
+      "type": ["object", "boolean", "string", "null"],
+      "maxLength": 0,
+      "properties": {
+        "postgresStorage": {
+          "description": "Volume size of the rebom database.",
+          "type": ["string", "number", "boolean", "null"]
+        },
+        "backend": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "replicaCount": {
+              "description": "Number of rebom replicas.",
+              "type": ["number", "string", "null"]
+            },
+            "logFormatType": {
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "logLevel": {
+              "description": "Log level: trace, debug, info, warn, error, fatal or silent. Checked by the chart."
+            },
+            "oci": {
+              "type": ["object", "boolean", "string", "null"],
+              "maxLength": 0,
+              "properties": {
+                "enabled": {
+                  "type": ["string", "number", "boolean", "null"]
+                },
+                "serviceHost": {
+                  "description": "Address of the artifact service.",
+                  "type": ["string", "number", "boolean", "null"]
+                },
+                "registryNamespace": {
+                  "description": "Repository prefix in the registry.",
+                  "type": ["string", "number", "boolean", "null"]
+                }
+              }
+            },
+            "enrichmentPendingIfNotConfigured": {
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "nodeEnv": {
+              "description": "production or development. Checked by the chart."
+            },
+            "rebomPropsSecretName": {
+              "description": "Existing secret with extra settings of rebom.",
+              "type": ["string", "number", "boolean", "null"]
+            },
+            "childEnvPassthrough": {
+              "description": "Names of extra environment variables passed to the tools rebom runs. Checked by the chart."
+            }
+          }
+        }
+      }
+    },
+    "networkPolicy": {
+      "description": "Ingress network policies, and an optional egress policy for rebom.",
+      "type": ["object", "boolean", "string", "null"],
+      "maxLength": 0,
+      "properties": {
+        "enabled": {
+          "description": "Renders the network policies.",
+          "type": ["boolean", "number", "string", "null"]
+        },
+        "ingressController": {
+          "description": "Pods allowed to reach the UI: namespaceSelector, podSelector or extraFrom.",
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0
+        },
+        "namespaceDefaultDeny": {
+          "description": "Adds a deny-ingress policy for the whole namespace, other releases included.",
+          "type": ["boolean", "number", "string", "null"]
+        },
+        "ui": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "enabled": {
+              "description": "Renders the policy of this pod.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "allowFromNamespace": {
+              "description": "Opens the port to every pod of the namespace.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "extraIngress": {
+              "description": "Extra ingress rules.",
+              "type": ["array", "boolean", "string", "null"],
+              "maxLength": 0
+            }
+          }
+        },
+        "backend": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "enabled": {
+              "description": "Renders the policy of this pod.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "fromIngressController": {
+              "description": "Lets the ingress controller reach this pod directly.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "allowFromNamespace": {
+              "description": "Opens the port to every pod of the namespace.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "extraIngress": {
+              "description": "Extra ingress rules.",
+              "type": ["array", "boolean", "string", "null"],
+              "maxLength": 0
+            }
+          }
+        },
+        "keycloak": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "enabled": {
+              "description": "Renders the policy of this pod.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "fromIngressController": {
+              "description": "Lets the ingress controller reach this pod directly.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "allowFromNamespace": {
+              "description": "Opens the port to every pod of the namespace.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "extraIngress": {
+              "description": "Extra ingress rules.",
+              "type": ["array", "boolean", "string", "null"],
+              "maxLength": 0
+            }
+          }
+        },
+        "keycloakPostgres": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "enabled": {
+              "description": "Renders the policy of this pod.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "allowFromNamespace": {
+              "description": "Opens the port to every pod of the namespace.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "extraIngress": {
+              "description": "Extra ingress rules.",
+              "type": ["array", "boolean", "string", "null"],
+              "maxLength": 0
+            }
+          }
+        },
+        "rebomBackend": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "enabled": {
+              "description": "Renders the policy of this pod.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "allowFromNamespace": {
+              "description": "Opens the port to every pod of the namespace.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "extraIngress": {
+              "description": "Extra ingress rules.",
+              "type": ["array", "boolean", "string", "null"],
+              "maxLength": 0
+            },
+            "egress": {
+              "description": "Egress policy of the rebom pod, off by default.",
+              "type": ["object", "boolean", "string", "null"],
+              "maxLength": 0,
+              "properties": {
+                "enabled": {
+                  "type": ["boolean", "number", "string", "null"]
+                },
+                "dns": {
+                  "type": ["object", "boolean", "string", "null"],
+                  "maxLength": 0,
+                  "properties": {
+                    "to": {
+                      "description": "Peers of the DNS rule. Empty: any destination.",
+                      "type": ["array", "boolean", "string", "null"],
+                      "maxLength": 0
+                    },
+                    "ports": {
+                      "description": "Ports the DNS pods listen on.",
+                      "type": ["array", "boolean", "string", "null"],
+                      "maxLength": 0
+                    }
+                  }
+                },
+                "public": {
+                  "description": "Rule for public addresses.",
+                  "type": ["object", "boolean", "string", "null"],
+                  "maxLength": 0,
+                  "properties": {
+                    "ipFamilies": {
+                      "description": "Address families of the public rule: IPv4, IPv6. Checked by the chart."
+                    },
+                    "ports": {
+                      "description": "TCP ports of the public rule. Empty: all.",
+                      "type": ["array", "boolean", "string", "null"],
+                      "maxLength": 0
+                    },
+                    "extraExcept": {
+                      "description": "CIDRs taken out of the public rule. Checked by the chart."
+                    }
+                  }
+                },
+                "extraEgress": {
+                  "description": "Extra egress rules, each with a \"to\". Checked by the chart."
+                }
+              }
+            }
+          }
+        },
+        "rebomPostgres": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "enabled": {
+              "description": "Renders the policy of this pod.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "allowFromNamespace": {
+              "description": "Opens the port to every pod of the namespace.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "extraIngress": {
+              "description": "Extra ingress rules.",
+              "type": ["array", "boolean", "string", "null"],
+              "maxLength": 0
+            }
+          }
+        },
+        "ociArtifactService": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "enabled": {
+              "description": "Renders the policy of this pod.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "allowFromNamespace": {
+              "description": "Opens the port to every pod of the namespace.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "extraIngress": {
+              "description": "Extra ingress rules.",
+              "type": ["array", "boolean", "string", "null"],
+              "maxLength": 0
+            }
+          }
+        },
+        "zot": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "enabled": {
+              "description": "Renders the policy of this pod.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "allowFromNamespace": {
+              "description": "Opens the port to every pod of the namespace.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "extraIngress": {
+              "description": "Extra ingress rules.",
+              "type": ["array", "boolean", "string", "null"],
+              "maxLength": 0
+            }
+          }
+        },
+        "postgresql": {
+          "type": ["object", "boolean", "string", "null"],
+          "maxLength": 0,
+          "properties": {
+            "enabled": {
+              "description": "Renders the policy of this pod.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "allowFromNamespace": {
+              "description": "Opens the port to every pod of the namespace.",
+              "type": ["boolean", "number", "string", "null"]
+            },
+            "extraIngress": {
+              "description": "Extra ingress rules.",
+              "type": ["array", "boolean", "string", "null"],
+              "maxLength": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

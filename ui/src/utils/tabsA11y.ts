@@ -5,7 +5,9 @@
 // Manual activation (https://www.w3.org/WAI/ARIA/apg/patterns/tabs/): Arrow keys, Home and End move focus between this
 // strip's tabs; Enter or Space selects the focused tab by clicking it, so naive's own selection runs (v-model,
 // @update:value, before-leave, disabled). The directive adds DOM attributes and one keydown listener; it reads and
-// writes no props.
+// writes no props. FDAW-445: after an arrow, Home or End key moves focus, the focused tab is also scrolled into view with
+// scrollIntoView({ block: 'nearest', inline: 'nearest' }): focus() alone leaves a tab partly past the strip's edge half
+// clipped in Chromium. 'nearest' moves a container only when it clips the tab, and only by the overflow (SAFE-74 d8).
 import type { Directive } from 'vue'
 
 const ID_PREFIX = 'tabs-a11y-'
@@ -109,6 +111,7 @@ function onKeydown (root: HTMLElement, e: KeyboardEvent): void {
     else return
     e.preventDefault()
     next.focus()
+    if (typeof next.scrollIntoView === 'function') next.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 export const vTabsA11y: Directive<HTMLElement, void> = {

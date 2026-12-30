@@ -4,6 +4,8 @@ The EU [Cyber Resilience Act](https://eur-lex.europa.eu/eli/reg/2024/2847/oj) (R
 
 The [OpenChain CRA Compliance Requirements & Checklist v1.0](https://github.com/OpenChain-Project/CRA-Compliance/blob/main/1.0/CRA_Checklist_Requirement_v1.0.md) is a community-maintained readiness checklist for these obligations, published by the OpenChain Project under CC-BY-4.0. This page maps its items to what ReARM provides today.
 
+Related standards and guidance are ISO/IEC 5230, ISO/IEC 18974 and BSI TR-03183. ReARM helps you produce and keep evidence for programs built on them; ReARM is not certified against them. The OpenChain Project is named here only to identify its checklist, not to suggest it endorses ReARM.
+
 ::: warning Not legal advice
 ReARM is a tool for producing, keeping and sharing CRA evidence. Using it does not by itself make a product CRA compliant, and it is not a conformity assessment. Many checklist items are organizational: policies, roles, the risk assessment itself, the EU Declaration of Conformity and CE marking. Those remain your organization's responsibility. Consult qualified counsel for regulatory decisions.
 :::

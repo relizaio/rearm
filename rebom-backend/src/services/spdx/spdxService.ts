@@ -6,6 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { shellExec, createTempFile, deleteTempFile } from '../../utils';
 import { buildChildEnv, ChildTool } from '../../childEnv';
 import { boundFailureText } from '../../childFailure';
+import { stripCredentialsInEveryString } from '../bom/urlCredentials';
 
 // Known SPDX conversion fixes
 const SPDX_FIXES = {
@@ -143,7 +144,11 @@ export class SpdxService {
             
             // Preprocess SPDX to fix known issues
             // const processedSpdx = this.preprocessSpdx(spdxContent);
-            const processedSpdx = spdxContent
+            // FDAW-499 a (design 3.1): the S10 rule on every text of the document before it is converted, so the
+            // fields the converter derives from that text (a component's group, cut from the purl) carry no login
+            // the rule removes. spdxContent is not mutated: the retained SPDX file stays as uploaded.
+            const { value: processedSpdx, count } = stripCredentialsInEveryString(spdxContent);
+            if (count > 0) logger.info(`SPDX credential strip before conversion: ${count} text values edited`);
             logger.debug("SPDX preprocessing completed");
 
             // Create temporary files using utils

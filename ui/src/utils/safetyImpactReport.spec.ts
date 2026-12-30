@@ -282,6 +282,55 @@ describe('SAFE-77 r2 u1 docs section (F-1, REQ-7705)', () => {
     })
 })
 
+// FDAW-489 4.1 items 1-3 (the threat model's test): the Known limits bullet states who exports and downloads levels.
+describe('FDAW-489 Known limits: export and API', () => {
+    const DOC = fileURLToPath(new URL('../../../documentation_site/docs/workflows/safety-context.md', import.meta.url))
+    const section = (): string => {
+        const text = readFileSync(DOC, 'utf8')
+        const start = text.indexOf('## Known limits {#known-limits}')
+        expect(start).toBeGreaterThanOrEqual(0)
+        const end = text.indexOf('\n## ', start + 1)
+        return end < 0 ? text.slice(start) : text.slice(start, end)
+    }
+
+    it('names every path and credential kind, the permission and the exclusions', () => {
+        const s = section()
+        for (const t of ['**Export and API.**', 'safety-view.json', 'safety-impact-report.json', 'Artifact Download',
+            '/api/programmatic/v1/artifact/', 'a FREEFORM API key, by its grants',
+            'a personal (USER) API key, while its owner holds the function too',
+            'a federated identity, a CI job that a federated trust rule admits',
+            'After `rearm login`, the key the session is bound to counts', '**Scoped Keys**',
+            'an external key reads only what TEA publishes', 'The package zips are for a signed-in user only',
+            'No API key or federated identity can read levels through the API',
+            'No API key or federated identity can accept or reject a staged level', '(#who-can-make-levels-take-effect)']) {
+            expect(s, t).toContain(t)
+        }
+    })
+
+    it('holds neither the old claim nor round 1 wording', () => {
+        const s = section()
+        for (const t of ['No export or API review', 'no API key can read or decide them',
+            'FREEFORM and USER API keys with the Artifact Download function']) {
+            expect(s, t).not.toContain(t)
+        }
+    })
+
+    it('the bullet is one line of plain ASCII', () => {
+        const bullet = section().split('\n').find(l => l.startsWith('- **Export and API.**')) as string
+        expect(bullet).toBeDefined()
+        expect(bullet).toMatch(/^[\x20-\x7e]*$/)
+    })
+})
+
+// FDAW-489 4.6 item 17 (FDAW-453): the singular pending line.
+describe('FDAW-453 the pending line for one level', () => {
+    it('PENDING_TEXT_ONE is the exact singular text and is in ALL_TEXTS', () => {
+        expect(M.PENDING_TEXT_ONE).toBe('1 level uploaded on this release is pending review and is not counted')
+        expect(ALL_TEXTS).toContain(M.PENDING_TEXT_ONE)
+        expect(M.PENDING_TEXT).toBe('{n} levels uploaded on this release are pending review and are not counted')
+    })
+})
+
 describe('SAFE-78 u12 texts and helpers of sections 3 and 4', () => {
     it('holds the exact texts of 3.7, each in ALL_TEXTS', () => {
         const exact: Record<string, string> = {

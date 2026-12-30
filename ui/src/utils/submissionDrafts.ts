@@ -9,6 +9,7 @@ import { teaOneLine, teaShortSha } from './teaPublication'
 import { ARTIFACT_UUID, downloadFileName } from './artifactDownload'
 import { orgWriteSentence } from './orgWrite'
 import { countNoun } from './countNoun'
+import { BULK_DIALOG_TITLES } from './bulkSelectorForm'
 import {
     CREATE_LIFECYCLE_REASON, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, FIRST_VERSION_REASON, NEW_VERSION_REASON_LABELS, SUBMISSION_STATE_LABELS, SubmissionConfirm, canCreateSubmission, labelOf,
     submissionActorText, submissionDateText, submissionReasonError, submissionReleaseLabel,
@@ -41,6 +42,7 @@ export const MOVED_LINE_LABELS: [string, string][] = [
     ['assessments', 'findings or finding assessments changed'],
     ['analysis', 'vulnerability scan state of a release changed'],
     ['safety', 'safety levels or the safety impact report changed'],
+    ['safetyClass', 'manufacturer safety class changed'],
 ]
 export const MOVED_LINE_OTHER = 'another input changed'
 export const STALE_NOT_BUILT = 'Not built yet'
@@ -147,7 +149,7 @@ function staleCount (c: any): number {
 
 // FDAW-401 round 4 (F-2): the count is of changes, the list of kinds of input; no per-kind rule
 export const STALE_COUNT_NOTE = 'The count is of changes since the build and the list is of the kinds of input that '
-    + 'differ from it, so the two can differ. One input can carry several changes: Add suppliers counts one per '
+    + 'differ from it, so the two can differ. One input can carry several changes: Assign suppliers counts one per '
     + 'component. An input can also be listed without being counted, for example a variant\'s outbound deliverables, '
     + 'or findings after a catalog update.'
 
@@ -191,7 +193,8 @@ export const READINESS_FIX_TEXT = 'Fix these items, then rebuild the draft. A mu
 
 /** The button label of each verb a readiness row may carry (FDAW-16 3.8); a verb not listed here gets no button. */
 export const READINESS_VERB_LABELS: Record<string, string> = {
-    ADD_SUPPLIERS: 'Add suppliers',
+    // FDAW-489: one name with the bulk dialog's supplier half it opens
+    ADD_SUPPLIERS: BULK_DIALOG_TITLES.supplier,
     ASSESS_SUPPORT: 'Assess support',
     DESCRIBE_VENDORED: 'Describe vendored code',
     JUSTIFY_HASHES: 'Justify missing hashes',
@@ -359,7 +362,7 @@ export function readinessStaleText (draft: any): string | null {
     }
 }
 
-/** The grey tag of each row while the rows are of an earlier build (FDAW-401); null otherwise ('outdated' has none). */
+/** The grey tag of each row while the rows are of an earlier build (FDAW-401); null otherwise ('outdated' has none: FDAW-537 tags its open must-fix rows with readinessChangedTag). */
 export function readinessStaleTag (draft: any): string | null {
     const s = readinessStaleness(draft)
     return s === 'rebuilding' ? READINESS_STALE_REBUILDING_TAG : (s === 'failed' ? READINESS_STALE_FAILED_TAG : null)
@@ -367,6 +370,16 @@ export function readinessStaleTag (draft: any): string | null {
 
 export function readinessStaleTagTitle (draft: any): string {
     return 'Result from the build of ' + submissionDateText(draft?.build?.builtAt)
+}
+
+// FDAW-537 (A4): while the inputs changed since the build ('outdated'), each open must-fix row is tagged so the user sees a
+// change may have dealt with it. The server does not say which row a change is for, so every open must-fix row gets it.
+// It never says fixed: only a rebuild checks the row again.
+export const READINESS_CHANGED_TAG = 'Changed, rebuild to update'
+
+/** The tag of each open must-fix row while the draft is outdated (FDAW-537); null in every other state. */
+export function readinessChangedTag (draft: any): string | null {
+    return readinessStaleness(draft) === 'outdated' ? READINESS_CHANGED_TAG : null
 }
 
 /** The keys of a row's items, in the row's order (FDAW-169 3.5). */

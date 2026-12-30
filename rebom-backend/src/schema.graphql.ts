@@ -18,6 +18,15 @@ const typeDefs = gql`
     bomBySerialNumberAndVersion(serialNumber: ID!, version: Int!, org: ID!, raw: Boolean): Object
     bomMetaBySerialNumber(serialNumber: ID!, org: ID!): [BomMeta]
     parseBomById(id: ID!, org: ID!): ParsedBom
+    # FDAW-513: the root a stored upload has for one holder's upload context (only the context fields
+    # name, group, version, belongsTo, hash, purl and supplierName are read). rebound false and empty
+    # lists when the stored root is already that context's; error code RAW_BOM_UNAVAILABLE when the raw
+    # copy it is re-derived from is missing.
+    parseBomRootById(id: ID!, org: ID!, context: RebomOptions!): HolderRoot
+    # FDAW-514: the processed document of a stored upload (the latest, or version) with its root written for one
+    # holder's upload context (the same context fields as parseBomRootById); the stored document when the root is
+    # already that context's; error code RAW_BOM_UNAVAILABLE when the raw copy it is re-derived from is missing.
+    bomByIdForHolder(id: ID!, org: ID!, version: Int, context: RebomOptions!): Object
     parseHbomById(id: ID!, org: ID!): ParsedHbom
     bomDiff(fromIds: [ID], toIds: [ID], org: ID!): BomDiffResult
     parseSarifContent(sarifContent: String!): [Weakness]
@@ -572,6 +581,15 @@ const typeDefs = gql`
     dependencies: [BomDependency]!
   }
 
+  # FDAW-513: parseBomRootById's answer. roots: the root candidate components of the document rebound
+  # to the holder's context, as parseBomById returns them, sorted by canonicalPurl; rootCanonicalPurls:
+  # their canonical purls in the same order.
+  type HolderRoot {
+    rebound: Boolean!
+    rootCanonicalPurls: [String!]!
+    roots: [BomComponent!]!
+  }
+
   type HbomParty {
     bomRef: String
     roles: [String]
@@ -729,7 +747,19 @@ input RebomOptions {
     # release's declared licence (releaseNode) where the upload wrote none; every other node is left
     # as the merge made it. Absent or empty: nothing is filled. Not stored. (SCORE-63)
     attachedRootIds: [ID!]
+    # Merge only (FDAW-510): for an input id whose lineage other releases of the organization hold too,
+    # the upload context this release would have sent for it (name, group, version, belongsTo, hash,
+    # purl, supplierName). When it differs from the row's stored context the input's root is
+    # re-derived for this release from the row's raw copy before any merge pass. Not stored.
+    inputContexts: [InputContext]
     bomVersion: String  # Rearm-managed version for SPDX (1, 2, 3...)
+  }
+
+  # One entry of RebomOptions.inputContexts: an input id of the merge and the merging release's upload
+  # context for it (FDAW-510).
+  input InputContext {
+    id: ID!
+    context: RebomOptions!
   }
 
   # The release a merged root describes. supplierName: the organization's name. hashes: the digest

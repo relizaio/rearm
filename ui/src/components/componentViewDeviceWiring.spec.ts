@@ -203,10 +203,27 @@ describe('The FDA organization texts in their own section (FDAW-174 T-5)', () =>
         // the block's own opening tag has no condition, and the fdaSwitch.offered template closed before it
         const open = orgSettings.lastIndexOf('<div', start)
         expect(orgSettings.slice(open, orgSettings.indexOf('>', start))).not.toContain('v-if')
-        const offered = orgSettings.lastIndexOf('<template v-if="fdaSwitch.offered">', start)
-        expect(offered).toBeGreaterThan(reg.start)
-        expect(orgSettings.indexOf('</template>', offered)).toBeLessThan(start)
-        expect(orgSettings.slice(reg.start, start)).toContain('data-testid="org-regulatory-block"')
+        // FDAW-535: the texts come first, right after the switch and before the regulatory block,
+        // and no fdaSwitch.offered template opens between the pane start and the texts block
+        const sw = orgSettings.indexOf('<FdaPremarketSwitchSetting', reg.start)
+        const regBlock = orgSettings.indexOf('data-testid="org-regulatory-block"', reg.start)
+        expect(sw).toBeGreaterThan(reg.start)
+        expect(start).toBeGreaterThan(sw)
+        expect(regBlock).toBeGreaterThan(start)
+        expect(regBlock).toBeLessThan(reg.end)
+        expect(orgSettings.slice(reg.start, start)).not.toContain('fdaSwitch.offered')
+        expect(orgSettings.slice(reg.start, start)).not.toContain('data-testid="org-regulatory-block"')
+    })
+
+    it('FDAW-535: the scroll target heading is not inside any n-collapse', () => {
+        const heading = orgSettings.indexOf('id="submission-labeling-text"')
+        expect(heading).toBeGreaterThan(-1)
+        const lastOpen = orgSettings.lastIndexOf('<n-collapse', heading)
+        if (lastOpen > -1) {
+            const close = orgSettings.indexOf('</n-collapse>', lastOpen)
+            expect(close).toBeGreaterThan(-1)
+            expect(close).toBeLessThan(heading)
+        }
     })
 
     it('the Save texts button calls saveSubmissionTexts and is disabled while nothing changed', () => {

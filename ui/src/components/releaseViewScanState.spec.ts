@@ -94,7 +94,8 @@ describe('ReleaseView reads the not-scannable marker (TPF-127)', () => {
         expect(source).not.toContain("'#ffc107'")
     })
 
-    it('(l) the child-row cells still call getReleaseScanStatus with two arguments', () => {
-        expect(count(script, 'getReleaseScanStatus(child, dtrackConfigured.value)')).toBe(2)
+    // FDAW-526: the third argument is the org's stored Dependency-Track key state (Scan blocked)
+    it('(l) the child-row cells call getReleaseScanStatus with the configured flag and the key state', () => {
+        expect(count(script, 'getReleaseScanStatus(child, dtrackConfigured.value, dtrackKeyState.value)')).toBe(2)
     })
 })

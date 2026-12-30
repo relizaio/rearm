@@ -22,6 +22,8 @@ export {
   findBomObjectById,
   findBomObjectWithMetaById,
   parseBomById,
+  parseBomRootById,
+  findBomForHolder,
   parseHbomById,
   findBomMetasBySerialNumber,
   findBomBySerialNumberAndVersion,

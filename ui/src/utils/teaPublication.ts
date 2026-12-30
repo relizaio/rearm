@@ -296,7 +296,7 @@ export function teaHideConfirm (view: any): TeaConfirm {
 export const TEA_RIDE_ALONG_STATUSES = [
     'PUBLISHED', 'SKIPPED_NO_RAW_BYTES', 'SKIPPED_NO_CHECKSUM', 'SKIPPED_VERSION_NOT_INTEGER',
     'SKIPPED_SIGNATURE_TYPE', 'SKIPPED_NO_DOWNLOAD_LINK', 'SKIPPED_LINK_NOT_HTTP_URL', 'SKIPPED_UNKNOWN_TYPE',
-    'SKIPPED_SAFETY_NOT_ACCEPTED', 'SKIPPED_VDR_SNAPSHOT',
+    'SKIPPED_SAFETY_NOT_ACCEPTED', 'SKIPPED_VDR_SNAPSHOT', 'SKIPPED_RAW_CREDENTIAL', 'SKIPPED_RAW_UNREADABLE',
 ] as const
 export type TeaRideAlongStatus = typeof TEA_RIDE_ALONG_STATUSES[number]
 
@@ -311,6 +311,9 @@ export const TEA_RIDE_ALONG_SKIP_LABELS: Record<Exclude<TeaRideAlongStatus, 'PUB
     SKIPPED_UNKNOWN_TYPE: 'type not known to this server version',
     SKIPPED_SAFETY_NOT_ACCEPTED: 'safety levels not all accepted in ReARM',
     SKIPPED_VDR_SNAPSHOT: 'VDR snapshot, never published on TEA',
+    // FDAW-472 3.3.4: the stored-file check, which fails closed
+    SKIPPED_RAW_CREDENTIAL: 'uploaded file holds a URL login, not published as uploaded',
+    SKIPPED_RAW_UNREADABLE: 'uploaded file could not be checked for a URL login, not published as uploaded',
 }
 
 const CHILD_PUBLISHED = ['PUBLISHED', 'REPUBLISHED', 'UNCHANGED']

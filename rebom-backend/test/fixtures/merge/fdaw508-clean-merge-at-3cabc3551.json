@@ -1,0 +1,154 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "bom-ref": "pkg:generic/Facts%20Org/facts-api@1.0.0",
+      "type": "application",
+      "group": "Facts Org",
+      "name": "facts-api",
+      "version": "1.0.0",
+      "purl": "pkg:generic/Facts%20Org/facts-api@1.0.0",
+      "supplier": {
+        "name": "Facts Org"
+      },
+      "properties": [
+        {
+          "name": "reliza:export:releaseNode",
+          "value": "true"
+        }
+      ]
+    },
+    "timestamp": "",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "rearm",
+          "group": "io.reliza",
+          "supplier": {
+            "name": "Reliza Incorporated"
+          },
+          "description": "The evidence store for your entire supply chain",
+          "licenses": [
+            {
+              "license": {
+                "id": "AGPL-3.0-only"
+              }
+            }
+          ],
+          "externalReferences": [
+            {
+              "url": "ssh://git@github.com/relizaio/rearm.git",
+              "type": "vcs"
+            },
+            {
+              "url": "https://rearmhq.com",
+              "type": "website"
+            }
+          ],
+          "authors": [
+            {
+              "name": "Reliza Incorporated",
+              "email": "info@reliza.io"
+            }
+          ]
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "reliza:export:devComponentsExcluded",
+        "value": "0"
+      },
+      {
+        "name": "reliza:export:excludedScopeDropped",
+        "value": "0"
+      },
+      {
+        "name": "reliza:export:personalDataStripped",
+        "value": "0"
+      },
+      {
+        "name": "reliza:export:localPathsStripped",
+        "value": "0"
+      },
+      {
+        "name": "reliza:export:credentialsStripped",
+        "value": "0"
+      },
+      {
+        "name": "reliza:export:orphanComponentsLinked",
+        "value": "0"
+      }
+    ],
+    "authors": [
+      {
+        "name": "Facts Org"
+      }
+    ],
+    "supplier": {
+      "name": "Facts Org"
+    }
+  },
+  "services": [
+    {
+      "bom-ref": "svc-1",
+      "name": "svc",
+      "licenses": [
+        {
+          "license": {
+            "name": "Service licence",
+            "url": "https://host"
+          }
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "bom-ref": "pkg:npm/lib-p@1.0.0",
+      "type": "library",
+      "name": "lib-p",
+      "version": "1.0.0",
+      "purl": "pkg:npm/lib-p@1.0.0",
+      "pedigree": {
+        "commits": [
+          {
+            "uid": "abc123",
+            "url": "https://host"
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:npm/svc-app@1.0.0",
+      "type": "application",
+      "name": "svc-app",
+      "version": "1.0.0",
+      "purl": "pkg:npm/svc-app@1.0.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:generic/Facts%20Org/facts-api@1.0.0",
+      "dependsOn": [
+        "pkg:npm/lib-p@1.0.0",
+        "pkg:npm/svc-app@1.0.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/lib-p@1.0.0",
+      "dependsOn": []
+    }
+  ],
+  "externalReferences": [
+    {
+      "type": "bom",
+      "url": "",
+      "comment": "Source document as uploaded by the producer"
+    }
+  ]
+}

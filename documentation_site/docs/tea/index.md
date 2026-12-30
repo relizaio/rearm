@@ -4,6 +4,8 @@ The Transparency Exchange API defines a standard, format agnostic API for the ex
 
 ReARM serves TEA 1.0.0 for what an organization publishes: an organization defines SBOM profiles (named recipes of an aggregated SBOM), sets TEA publishing settings that say which profiles are published, whether and to whom, publishes releases, and hands external keys to the parties that may read what is private. ReARM Pro and ReARM Community Edition both serve it, from the Transparency Exchange API tab of the organization's settings; on Community Edition an organization keeps the one SBOM profile `default` and its TEA publishing settings name exactly that profile, and regulatory packages and submissions, perspectives, [serving modes and custom domains](#custom-domains-rearm-pro) are ReARM Pro only (see [Edition differences](#edition-differences)).
 
+New to TEA in ReARM? Start with the tutorial [Publish Your First SBOM over TEA](../tutorials/publish-over-tea).
+
 ## Discovery and the API base
 
 ### TEA ids
@@ -51,7 +53,7 @@ ReARM also answers `GET /.well-known/tea` on its own host. On an installation of
 
 `GET <API base>/v1.0.0/discovery?tei=<TEI>` or `?purl=<purl>`, exactly one of the two, answers with the matching product releases, newest first. Discovery answers product releases only. A TEI or purl that resolves no served product release is answered `404` with `{"error": "OBJECT_UNKNOWN"}`; the specification allows no empty discovery answer.
 
-## Custom domains (ReARM Pro)
+## Custom domains {#custom-domains-rearm-pro}
 
 ::: warning ReARM Pro only
 :::
@@ -209,7 +211,7 @@ An SBOM profile that TEA publishing settings or [package settings](../workflows/
 
 ### SBOM profiles in the API
 
-The user GraphQL API reads and writes SBOM profiles with `sbomProfiles(org, scope, object)`, `sbomProfilesOfOrg(org)`, `sbomProfile(org, scope, object, name)`, `sbomProfileEffective(org, scope, object, name)`, `sbomProfileCatalog(org, scope, object)`, `sbomProfileEditorView(org, scope, object, name)`, `saveSbomProfile(org, scope, object, name, profile)` and `deleteSbomProfile(org, scope, object, name)`. FREEFORM and USER API keys with read access on the scope's object read them with `sbomProfilesProgrammatic(scope, object)` and `sbomProfileEffectiveProgrammatic(scope, object, name)`; there is no programmatic write. On ReARM Pro `saveSbomProfile` refuses the name `fda`, and a new name that differs from it by case only.
+The user GraphQL API reads and writes SBOM profiles with `sbomProfiles(org, scope, object)`, `sbomProfilesOfOrg(org)`, `sbomProfile(org, scope, object, name)`, `sbomProfileEffective(org, scope, object, name)`, `sbomProfileCatalog(org, scope, object)`, `sbomProfileEditorView(org, scope, object, name)`, `saveSbomProfile(org, scope, object, name, profile)` and `deleteSbomProfile(org, scope, object, name)`. FREEFORM and USER API keys, and federated identities (CI jobs that a federated trust rule admits), with read access on the scope's object read them with `sbomProfilesProgrammatic(scope, object)` and `sbomProfileEffectiveProgrammatic(scope, object, name)`; there is no programmatic write. On ReARM Pro `saveSbomProfile` refuses the name `fda`, and a new name that differs from it by case only.
 
 SBOM profiles work the same on both editions, except that ReARM Pro has the built-in `fda`, the perspective scope is ReARM Pro, a ReARM Community Edition installation keeps one SBOM profile, `default` (a save under any other name stores `default`; a component or product can still override it), and the number of SBOM profiles a TEA publishing settings row may name differs (see [Edition differences](#edition-differences)).
 
@@ -517,7 +519,10 @@ In a pipeline, set `REARM_TEA_APIKEY` from the secret store of the CI system, or
 - **The ReARM API credentials are not used.** `-i`, `-k`, `REARM_APIKEYID`, `REARM_APIKEY`, `REARM_API_ID`, `REARM_API_KEY` and a `rearm login` session belong to the ReARM API: the `tea` commands do not read them and never send them to a TEA server. Mind the names: `REARM_APIKEYID` is the ReARM API key id, `REARM_TEA_APIKEYID` the external key id. An external key given in `-i` and `-k` is ignored by the `tea` commands.
 - **Plain http.** With `--usehttp` an `http` root is accepted on the local origin the flags allow and nowhere else, and the credential then travels in clear text: for a server on your own machine only.
 
-### Reading a supplier's server into ReARM (ReARM Pro)
+### Reading a supplier's server into ReARM {#reading-a-supplier-s-server-into-rearm-rearm-pro}
+
+::: warning ReARM Pro only
+:::
 
 ReARM Pro can do this reading itself: an organization adds a supplier's TEA server as an upstream source, follows a product or a component on it, and ReARM ingests the releases and their documents and keeps them up to date. See [Supplier Intake over TEA](../workflows/supplier-intake).
 
