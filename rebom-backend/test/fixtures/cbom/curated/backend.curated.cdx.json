@@ -1,0 +1,1298 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:00000000-0000-4000-8000-0000000000b1",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-30T00:00:00Z",
+    "component": {
+      "type": "application",
+      "group": "io.reliza",
+      "name": "rearm-core",
+      "version": "Version_Managed_By_CI_AND_Reliza",
+      "purl": "pkg:maven/io.reliza/rearm-core@Version_Managed_By_CI_AND_Reliza?type=jar",
+      "bom-ref": "pkg:maven/io.reliza/rearm-core@Version_Managed_By_CI_AND_Reliza?type=jar"
+    },
+    "properties": [
+      {
+        "name": "reliza:cbom:curated",
+        "value": "true"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/AES-256-GCM/library",
+      "name": "AES-256-GCM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/EncryptionService.java",
+            "line": 26
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EncryptionService.java",
+            "line": 28
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EncryptionService.java",
+            "line": 51
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EncryptionService.java",
+            "line": 58
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EncryptionService.java",
+            "line": 62
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/Argon2id/library",
+      "name": "Argon2id",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kdf"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/model/OrganizationData.java",
+            "line": 864
+          },
+          {
+            "location": "src/main/java/io/reliza/model/UserData.java",
+            "line": 481
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ApiKeyService.java",
+            "line": 645
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ApiKeyService.java",
+            "line": 895
+          },
+          {
+            "location": "src/main/java/io/reliza/service/OrganizationService.java",
+            "line": 708
+          },
+          {
+            "location": "src/main/java/io/reliza/service/UserService.java",
+            "line": 975
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/CSPRNG/config",
+      "name": "CSPRNG",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "drbg"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "CONFIG"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "start-core.sh",
+            "line": 68
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/CSPRNG/direct",
+      "name": "CSPRNG",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "drbg"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/common/CliSessionCodes.java",
+            "line": 43
+          },
+          {
+            "location": "src/main/java/io/reliza/common/CliSessionCodes.java",
+            "line": 59
+          },
+          {
+            "location": "src/main/java/io/reliza/service/SystemInfoService.java",
+            "line": 391
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/CSPRNG/library",
+      "name": "CSPRNG",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "drbg"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/ApiKeyService.java",
+            "line": 890
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 82
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 162
+          },
+          {
+            "location": "src/main/java/io/reliza/service/OrganizationService.java",
+            "line": 700
+          },
+          {
+            "location": "src/main/java/io/reliza/service/UserService.java",
+            "line": 969
+          },
+          {
+            "location": "src/main/java/io/reliza/ws/App.java",
+            "line": 424
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/DES/protocol",
+      "name": "DES",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 82
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 162
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/ECDSA-P-256-SHA-256/library",
+      "name": "ECDSA-P-256-SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/FederatedAssertionService.java",
+            "line": 280
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/ECDSA-P-384-SHA-384/library",
+      "name": "ECDSA-P-384-SHA-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/FederatedAssertionService.java",
+            "line": 280
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/ECDSA-P-521-SHA-512/library",
+      "name": "ECDSA-P-521-SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/FederatedAssertionService.java",
+            "line": 280
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/Ed25519/direct",
+      "name": "Ed25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/LocalKeySigner.java",
+            "line": 51
+          },
+          {
+            "location": "src/main/java/io/reliza/service/LocalKeySigner.java",
+            "line": 78
+          },
+          {
+            "location": "src/main/java/io/reliza/service/SbomSigningKeyService.java",
+            "line": 158
+          },
+          {
+            "location": "src/main/java/io/reliza/service/SbomSigningKeyService.java",
+            "line": 178
+          },
+          {
+            "location": "src/main/java/io/reliza/service/SbomSigningKeyService.java",
+            "line": 184
+          },
+          {
+            "location": "src/main/java/io/reliza/service/SbomSigningKeyService.java",
+            "line": 254
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/Ed25519/library",
+      "name": "Ed25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/SbomSigningKeyService.java",
+            "line": 180
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/HKDF-SHA-256/direct",
+      "name": "HKDF-SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kdf"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/ApiTokenService.java",
+            "line": 359
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/HMAC-MD5/protocol",
+      "name": "HMAC-MD5",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "mac"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 82
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 162
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/HMAC-SHA-256/direct",
+      "name": "HMAC-SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "mac"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/WebhookChannelDispatcher.java",
+            "line": 234
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/HMAC-SHA-256/library",
+      "name": "HMAC-SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "mac"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/ApiTokenService.java",
+            "line": 224
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ApiTokenService.java",
+            "line": 262
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ApiTokenService.java",
+            "line": 289
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ApiTokenService.java",
+            "line": 306
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/MD4/protocol",
+      "name": "MD4",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 82
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 162
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/MD5/direct",
+      "name": "MD5",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/CanonicalContentPolicy.java",
+            "line": 99
+          },
+          {
+            "location": "src/main/java/io/reliza/service/OpenVexService.java",
+            "line": 402
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ReleaseService.java",
+            "line": 6004
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ReleaseService.java",
+            "line": 6030
+          },
+          {
+            "location": "src/main/java/io/reliza/service/SbomComponentService.java",
+            "line": 3321
+          },
+          {
+            "location": "src/main/java/io/reliza/service/tea/TeaTransformerService.java",
+            "line": 255
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/MD5/library",
+      "name": "MD5",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "application.yaml",
+            "line": 67
+          },
+          {
+            "location": "src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java",
+            "line": 56
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 82
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 162
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/OpenPGP/library",
+      "name": "OpenPGP",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java",
+            "line": 56
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/PBKDF2-SHA-1/library",
+      "name": "PBKDF2-SHA-1",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kdf"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/EncryptionService.java",
+            "line": 26
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EncryptionService.java",
+            "line": 28
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EncryptionService.java",
+            "line": 51
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EncryptionService.java",
+            "line": 58
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EncryptionService.java",
+            "line": 62
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/RSA-PKCS1-1.5-SHA-256/library",
+      "name": "RSA-PKCS1-1.5-SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/FederatedAssertionService.java",
+            "line": 280
+          },
+          {
+            "location": "src/main/java/io/reliza/ws/App.java",
+            "line": 163
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/RSA-PKCS1-1.5-SHA-384/library",
+      "name": "RSA-PKCS1-1.5-SHA-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/FederatedAssertionService.java",
+            "line": 280
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/RSA-PKCS1-1.5-SHA-512/library",
+      "name": "RSA-PKCS1-1.5-SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/FederatedAssertionService.java",
+            "line": 280
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/RSA-PSS-SHA-256/library",
+      "name": "RSA-PSS-SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/FederatedAssertionService.java",
+            "line": 280
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/RSA-PSS-SHA-384/library",
+      "name": "RSA-PSS-SHA-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/FederatedAssertionService.java",
+            "line": 280
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/RSA-PSS-SHA-512/library",
+      "name": "RSA-PSS-SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/FederatedAssertionService.java",
+            "line": 280
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SCRAM-SHA-256/library",
+      "name": "SCRAM-SHA-256",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "application.yaml",
+            "line": 67
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-1/direct",
+      "name": "SHA-1",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java",
+            "line": 50
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-1/library",
+      "name": "SHA-1",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java",
+            "line": 56
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-256/direct",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/common/LogSafe.java",
+            "line": 239
+          },
+          {
+            "location": "src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java",
+            "line": 42
+          },
+          {
+            "location": "src/main/java/io/reliza/common/Utils.java",
+            "line": 534
+          },
+          {
+            "location": "src/main/java/io/reliza/common/Utils.java",
+            "line": 556
+          },
+          {
+            "location": "src/main/java/io/reliza/service/AgentBoardNotifier.java",
+            "line": 155
+          },
+          {
+            "location": "src/main/java/io/reliza/service/AgentBoardService.java",
+            "line": 2113
+          },
+          {
+            "location": "src/main/java/io/reliza/service/AgentBoardService.java",
+            "line": 2129
+          },
+          {
+            "location": "src/main/java/io/reliza/service/AgentDocumentService.java",
+            "line": 777
+          },
+          {
+            "location": "src/main/java/io/reliza/service/AgentDocumentService.java",
+            "line": 2518
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ApiKeyService.java",
+            "line": 225
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ApiTokenService.java",
+            "line": 164
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ApiTokenService.java",
+            "line": 370
+          },
+          {
+            "location": "src/main/java/io/reliza/service/BrandingService.java",
+            "line": 286
+          },
+          {
+            "location": "src/main/java/io/reliza/service/DeclarativeConfigService.java",
+            "line": 663
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ElementCheckCatalogueService.java",
+            "line": 370
+          },
+          {
+            "location": "src/main/java/io/reliza/service/FindingDimKey.java",
+            "line": 83
+          },
+          {
+            "location": "src/main/java/io/reliza/service/SupportBulkActService.java",
+            "line": 78
+          },
+          {
+            "location": "src/main/java/io/reliza/service/SyntheticSbomService.java",
+            "line": 754
+          },
+          {
+            "location": "src/main/java/io/reliza/service/VexImportService.java",
+            "line": 1682
+          },
+          {
+            "location": "src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java",
+            "line": 50
+          },
+          {
+            "location": "src/main/resources/db/migration/V107__fda_workflow.sql",
+            "line": 292
+          },
+          {
+            "location": "src/main/resources/db/migration/V107__fda_workflow.sql",
+            "line": 302
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-256/library",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java",
+            "line": 56
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-384/direct",
+      "name": "SHA-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java",
+            "line": 50
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-512/direct",
+      "name": "SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java",
+            "line": 50
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/TLSv1.2/library",
+      "name": "TLSv1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/AbstractHttpChannelDispatcher.java",
+            "line": 92
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 109
+          },
+          {
+            "location": "src/main/java/io/reliza/service/FederatedAssertionService.java",
+            "line": 288
+          },
+          {
+            "location": "src/main/java/io/reliza/service/registryhash/RegistryHttp.java",
+            "line": 47
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/TLSv1.2/protocol",
+      "name": "TLSv1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "application.yaml",
+            "line": 67
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 83
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 84
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 163
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 164
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/TLSv1.3/library",
+      "name": "TLSv1.3",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/AbstractHttpChannelDispatcher.java",
+            "line": 92
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 109
+          },
+          {
+            "location": "src/main/java/io/reliza/service/FederatedAssertionService.java",
+            "line": 288
+          },
+          {
+            "location": "src/main/java/io/reliza/service/registryhash/RegistryHttp.java",
+            "line": 47
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/TLSv1.3/protocol",
+      "name": "TLSv1.3",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "application.yaml",
+            "line": 67
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 83
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 84
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 163
+          },
+          {
+            "location": "src/main/java/io/reliza/service/EmailService.java",
+            "line": 164
+          }
+        ]
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:maven/io.reliza/rearm-core@Version_Managed_By_CI_AND_Reliza?type=jar",
+      "provides": [
+        "curated/AES-256-GCM/library",
+        "curated/Argon2id/library",
+        "curated/CSPRNG/config",
+        "curated/CSPRNG/direct",
+        "curated/CSPRNG/library",
+        "curated/DES/protocol",
+        "curated/ECDSA-P-256-SHA-256/library",
+        "curated/ECDSA-P-384-SHA-384/library",
+        "curated/ECDSA-P-521-SHA-512/library",
+        "curated/Ed25519/direct",
+        "curated/Ed25519/library",
+        "curated/HKDF-SHA-256/direct",
+        "curated/HMAC-MD5/protocol",
+        "curated/HMAC-SHA-256/direct",
+        "curated/HMAC-SHA-256/library",
+        "curated/MD4/protocol",
+        "curated/MD5/direct",
+        "curated/MD5/library",
+        "curated/OpenPGP/library",
+        "curated/PBKDF2-SHA-1/library",
+        "curated/RSA-PKCS1-1.5-SHA-256/library",
+        "curated/RSA-PKCS1-1.5-SHA-384/library",
+        "curated/RSA-PKCS1-1.5-SHA-512/library",
+        "curated/RSA-PSS-SHA-256/library",
+        "curated/RSA-PSS-SHA-384/library",
+        "curated/RSA-PSS-SHA-512/library",
+        "curated/SCRAM-SHA-256/library",
+        "curated/SHA-1/direct",
+        "curated/SHA-1/library",
+        "curated/SHA-256/direct",
+        "curated/SHA-256/library",
+        "curated/SHA-384/direct",
+        "curated/SHA-512/direct",
+        "curated/TLSv1.2/library",
+        "curated/TLSv1.2/protocol",
+        "curated/TLSv1.3/library",
+        "curated/TLSv1.3/protocol"
+      ]
+    }
+  ]
+}

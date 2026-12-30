@@ -1,0 +1,467 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:4f8c2fab-7b7b-4cf9-b08a-c34b0b9f0e5f",
+  "version": 2,
+  "metadata": {
+    "timestamp": "2026-12-28T07:29:15Z",
+    "tools": {
+      "components": [
+        {
+          "group": "@cdxgen",
+          "name": "cdxgen",
+          "version": "13.12.0",
+          "purl": "pkg:npm/%40cdxgen/cdxgen@13.12.0",
+          "type": "application",
+          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.12.0",
+          "publisher": "OWASP Foundation",
+          "authors": [
+            {
+              "name": "OWASP Foundation"
+            }
+          ]
+        }
+      ]
+    },
+    "lifecycles": [
+      {
+        "phase": "pre-build"
+      }
+    ],
+    "component": {
+      "type": "application",
+      "group": "",
+      "name": "rebom-backend",
+      "version": "0.1.0",
+      "purl": "pkg:npm/rebom-backend@0.1.0",
+      "bom-ref": "pkg:npm/rebom-backend@0.1.0"
+    }
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "name": "AES-256-GCM",
+      "bom-ref": "crypto/algorithm/AES-256-GCM@2.16.840.1.101.3.4.1.46",
+      "description": "NIST Algorithm",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.1.46",
+        "algorithmProperties": {
+          "nistQuantumSecurityLevel": 5,
+          "primitive": "ae",
+          "mode": "gcm",
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "cdx:crypto:primitive",
+          "value": "ae"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/encryptionService.ts:154:21"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/encryptionService.ts:94:17"
+        },
+        {
+          "name": "cdx:crypto:sourceType",
+          "value": "js-ast:node:crypto.createCipheriv"
+        },
+        {
+          "name": "cdx:crypto:sourceType",
+          "value": "js-ast:node:crypto.createDecipheriv"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "src/services/encryptionService.ts"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/services/encryptionService.ts",
+            "additionalContext": "nameSource=constant; primitive=ae; cryptoFunction=encrypt",
+            "line": 94,
+            "symbol": "node:crypto.createCipheriv"
+          },
+          {
+            "location": "src/services/encryptionService.ts",
+            "additionalContext": "nameSource=constant; primitive=ae; cryptoFunction=decrypt",
+            "line": 154,
+            "symbol": "node:crypto.createDecipheriv"
+          }
+        ],
+        "identity": [
+          {
+            "field": "name",
+            "confidence": 1,
+            "concludedValue": "AES-256-GCM",
+            "methods": [
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/encryptionService.ts#94"
+              },
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/encryptionService.ts#154"
+              }
+            ]
+          }
+        ]
+      },
+      "tags": [
+        "cryptographic-asset"
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "PBKDF2",
+      "bom-ref": "crypto/algorithm/PBKDF2@1.2.840.113549.1.5.12",
+      "description": "PBKDF2 key derivation algorithm",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.5.12",
+        "algorithmProperties": {
+          "primitive": "kdf",
+          "cryptoFunctions": [
+            "keyderive"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "cdx:crypto:primitive",
+          "value": "kdf"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/encryptionService.ts:25:9"
+        },
+        {
+          "name": "cdx:crypto:sourceType",
+          "value": "js-ast:node:crypto.pbkdf2Sync"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "src/services/encryptionService.ts"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/services/encryptionService.ts",
+            "additionalContext": "primitive=kdf; cryptoFunction=keyderive",
+            "line": 25,
+            "symbol": "node:crypto.pbkdf2Sync"
+          }
+        ],
+        "identity": [
+          {
+            "field": "name",
+            "confidence": 1,
+            "concludedValue": "PBKDF2",
+            "methods": [
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/encryptionService.ts#25"
+              }
+            ]
+          }
+        ]
+      },
+      "tags": [
+        "cryptographic-asset"
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "SHA-256",
+      "bom-ref": "crypto/algorithm/SHA-256@2.16.840.1.101.3.4.2.1",
+      "description": "NIST Algorithm",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.2.1",
+        "algorithmProperties": {
+          "nistQuantumSecurityLevel": 2,
+          "primitive": "hash",
+          "cryptoFunctions": [
+            "digest"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "cdx:atom:crypto:callstackEngine",
+          "value": "atom-reachables"
+        },
+        {
+          "name": "cdx:atom:crypto:callstackGranularity",
+          "value": "statement"
+        },
+        {
+          "name": "cdx:crypto:primitive",
+          "value": "hash"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/bom/bomAddService.ts:354:23"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/bom/bomProcessingService.ts:3950:17"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/encryptionService.ts:25:9"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/oci/ociService.ts:141:33"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/spdx/spdxService.ts:287:18"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/spdx/spdxService.ts:297:15"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/spdx/spdxService.ts:32:16"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/tea/teaCallerGate.ts:32:11"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/tea/teaSbomStore.ts:76:11"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/services/tea/teaService.ts:433:17"
+        },
+        {
+          "name": "cdx:crypto:sourceLocation",
+          "value": "src/test-utils/mockOciService.ts:21:11"
+        },
+        {
+          "name": "cdx:crypto:sourceType",
+          "value": "atom:crypto-flow"
+        },
+        {
+          "name": "cdx:crypto:sourceType",
+          "value": "js-ast:node:crypto.createHash"
+        },
+        {
+          "name": "cdx:crypto:sourceType",
+          "value": "js-ast:node:crypto.pbkdf2Sync:hash"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "src/services/bom/bomAddService.ts"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "src/services/bom/bomProcessingService.ts"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "src/services/encryptionService.ts"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "src/services/oci/ociService.ts"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "src/services/spdx/spdxService.ts"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "src/services/tea/teaCallerGate.ts"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "src/services/tea/teaSbomStore.ts"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "src/services/tea/teaService.ts"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "src/test-utils/mockOciService.ts"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/services/bom/bomAddService.ts",
+            "additionalContext": "nameSource=literal; primitive=hash; cryptoFunction=digest",
+            "line": 354,
+            "symbol": "node:crypto.createHash"
+          },
+          {
+            "location": "src/services/bom/bomProcessingService.ts",
+            "additionalContext": "nameSource=literal; primitive=hash; cryptoFunction=digest",
+            "line": 3950,
+            "symbol": "node:crypto.createHash"
+          },
+          {
+            "location": "src/services/encryptionService.ts",
+            "additionalContext": "nameSource=constant; primitive=hash",
+            "line": 25,
+            "symbol": "node:crypto.pbkdf2Sync:hash"
+          },
+          {
+            "location": "src/services/oci/ociService.ts",
+            "additionalContext": "nameSource=literal; primitive=hash; cryptoFunction=digest",
+            "line": 141,
+            "symbol": "node:crypto.createHash"
+          },
+          {
+            "location": "src/services/spdx/spdxService.ts",
+            "additionalContext": "nameSource=literal; primitive=hash; cryptoFunction=digest",
+            "line": 32,
+            "symbol": "node:crypto.createHash"
+          },
+          {
+            "location": "src/services/spdx/spdxService.ts",
+            "additionalContext": "nameSource=literal; primitive=hash; cryptoFunction=digest",
+            "line": 287,
+            "symbol": "node:crypto.createHash"
+          },
+          {
+            "location": "src/services/spdx/spdxService.ts",
+            "additionalContext": "nameSource=literal; primitive=hash; cryptoFunction=digest",
+            "line": 297,
+            "symbol": "node:crypto.createHash"
+          },
+          {
+            "location": "src/services/tea/teaCallerGate.ts",
+            "additionalContext": "nameSource=literal; primitive=hash; cryptoFunction=digest",
+            "line": 32,
+            "symbol": "node:crypto.createHash"
+          },
+          {
+            "location": "src/services/tea/teaSbomStore.ts",
+            "additionalContext": "nameSource=literal; primitive=hash; cryptoFunction=digest",
+            "line": 76,
+            "symbol": "node:crypto.createHash"
+          },
+          {
+            "location": "src/services/tea/teaService.ts",
+            "additionalContext": "nameSource=literal; primitive=hash; cryptoFunction=digest",
+            "line": 433,
+            "symbol": "node:crypto.createHash"
+          },
+          {
+            "location": "src/test-utils/mockOciService.ts",
+            "additionalContext": "nameSource=literal; primitive=hash; cryptoFunction=digest",
+            "line": 21,
+            "symbol": "node:crypto.createHash"
+          }
+        ],
+        "identity": [
+          {
+            "field": "name",
+            "confidence": 1,
+            "concludedValue": "SHA-256",
+            "methods": [
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/bom/bomAddService.ts#354"
+              },
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/bom/bomProcessingService.ts#3950"
+              },
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/encryptionService.ts#25"
+              },
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/oci/ociService.ts#141"
+              },
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/spdx/spdxService.ts#32"
+              },
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/spdx/spdxService.ts#287"
+              },
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/spdx/spdxService.ts#297"
+              },
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/tea/teaCallerGate.ts#32"
+              },
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/tea/teaSbomStore.ts#76"
+              },
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/services/tea/teaService.ts#433"
+              },
+              {
+                "technique": "source-code-analysis",
+                "confidence": 1,
+                "value": "src/test-utils/mockOciService.ts#21"
+              }
+            ]
+          }
+        ],
+        "callstack": {
+          "frames": [
+            {
+              "module": "src/services/bom/bomAddService.ts::program",
+              "function": "addCycloneDxBom",
+              "fullFilename": "src/services/bom/bomAddService.ts",
+              "line": 354,
+              "column": 34
+            }
+          ]
+        }
+      },
+      "tags": [
+        "cryptographic-asset"
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:npm/rebom-backend@0.1.0",
+      "provides": [
+        "crypto/algorithm/AES-256-GCM@2.16.840.1.101.3.4.1.46",
+        "crypto/algorithm/PBKDF2@1.2.840.113549.1.5.12",
+        "crypto/algorithm/SHA-256@2.16.840.1.101.3.4.2.1"
+      ]
+    }
+  ]
+}

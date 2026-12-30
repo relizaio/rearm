@@ -1,0 +1,283 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:d8a09968-0ac3-4ba6-b8b8-4f43be7027d5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-24T17:35:17Z",
+    "lifecycles": [
+      {
+        "phase": "build"
+      }
+    ],
+    "tools": {
+      "services": [
+        {
+          "provider": {
+            "name": "PQCA"
+          },
+          "name": "CBOMkit"
+        },
+        {
+          "provider": {
+            "name": "IBM"
+          },
+          "name": "Sonar Cryptography Plugin",
+          "version": "2.0.2"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "7a989049-a250-4633-b783-76239e44849c",
+      "name": "SHA-256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "ci/trust-gate/TrustGate.java",
+            "line": 194,
+            "offset": 24,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/AgentBoardNotifier.java",
+            "line": 155,
+            "offset": 14,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ApiKeyService.java",
+            "line": 225,
+            "offset": 22,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/DeclarativeConfigService.java",
+            "line": 663,
+            "offset": 22,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/WebhookChannelDispatcher.java",
+            "line": 234,
+            "offset": 22,
+            "additionalContext": "javax.crypto.Mac#getInstance(Ljava/lang/String;)Ljavax/crypto/Mac;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/WebhookChannelDispatcher.java",
+            "line": 235,
+            "offset": 25,
+            "additionalContext": "javax.crypto.spec.SecretKeySpec#<init>([BLjava/lang/String;)V"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/SyntheticSbomService.java",
+            "line": 754,
+            "offset": 22,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/BrandingService.java",
+            "line": 286,
+            "offset": 19,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/AgentDocumentService.java",
+            "line": 777,
+            "offset": 37,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/AgentDocumentService.java",
+            "line": 2518,
+            "offset": 35,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ApiTokenService.java",
+            "line": 164,
+            "offset": 14,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ApiTokenService.java",
+            "line": 370,
+            "offset": 14,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/ElementCheckCatalogueService.java",
+            "line": 370,
+            "offset": 35,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/FindingDimKey.java",
+            "line": 83,
+            "offset": 10,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/SupportBulkActService.java",
+            "line": 78,
+            "offset": 22,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/VexImportService.java",
+            "line": 1682,
+            "offset": 44,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/AgentBoardService.java",
+            "line": 2113,
+            "offset": 22,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/AgentBoardService.java",
+            "line": 2129,
+            "offset": 22,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/common/Utils.java",
+            "line": 534,
+            "offset": 8,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/common/Utils.java",
+            "line": 556,
+            "offset": 35,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/common/LogSafe.java",
+            "line": 239,
+            "offset": 14,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          },
+          {
+            "location": "src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java",
+            "line": 42,
+            "offset": 19,
+            "additionalContext": "java.security.MessageDigest#getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "parameterSetIdentifier": "256",
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "bd4d27bd-da95-458e-96af-427880b06a03",
+      "name": "PRNG",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/SystemInfoService.java",
+            "line": 391,
+            "offset": 6,
+            "additionalContext": "java.security.SecureRandom#<init>()V"
+          },
+          {
+            "location": "src/main/java/io/reliza/common/CliSessionCodes.java",
+            "line": 34,
+            "offset": 48,
+            "additionalContext": "java.security.SecureRandom#<init>()V"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "drbg",
+          "cryptoFunctions": [
+            "generate"
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "09888c99-a6c1-4cab-81ef-d0af7311b567",
+      "name": "HMAC-SHA-256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/WebhookChannelDispatcher.java",
+            "line": 234,
+            "offset": 22,
+            "additionalContext": "javax.crypto.Mac#getInstance(Ljava/lang/String;)Ljavax/crypto/Mac;"
+          },
+          {
+            "location": "src/main/java/io/reliza/service/WebhookChannelDispatcher.java",
+            "line": 235,
+            "offset": 25,
+            "additionalContext": "javax.crypto.spec.SecretKeySpec#<init>([BLjava/lang/String;)V"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "mac",
+          "cryptoFunctions": [
+            "tag",
+            "keygen"
+          ]
+        },
+        "oid": "1.2.840.113549.2.9"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "83839b0f-0f70-4561-8aa4-adad774a7281",
+      "name": "secret-key@83839b0f-0f70-4561-8aa4-adad774a7281",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/io/reliza/service/WebhookChannelDispatcher.java",
+            "line": 235,
+            "offset": 25,
+            "additionalContext": "javax.crypto.spec.SecretKeySpec#<init>([BLjava/lang/String;)V"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "secret-key",
+          "algorithmRef": "09888c99-a6c1-4cab-81ef-d0af7311b567"
+        }
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "09888c99-a6c1-4cab-81ef-d0af7311b567",
+      "dependsOn": [
+        "7a989049-a250-4633-b783-76239e44849c"
+      ]
+    },
+    {
+      "ref": "83839b0f-0f70-4561-8aa4-adad774a7281",
+      "dependsOn": [
+        "09888c99-a6c1-4cab-81ef-d0af7311b567"
+      ]
+    }
+  ]
+}

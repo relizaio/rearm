@@ -1,0 +1,15 @@
+file	line	name
+src/services/bom/bomAddService.ts	354	SHA-256
+src/services/bom/bomProcessingService.ts	3950	SHA-256
+src/services/encryptionService.ts	25	PBKDF2
+src/services/encryptionService.ts	25	SHA-256
+src/services/encryptionService.ts	94	AES-256-GCM
+src/services/encryptionService.ts	154	AES-256-GCM
+src/services/oci/ociService.ts	141	SHA-256
+src/services/spdx/spdxService.ts	32	SHA-256
+src/services/spdx/spdxService.ts	287	SHA-256
+src/services/spdx/spdxService.ts	297	SHA-256
+src/services/tea/teaCallerGate.ts	32	SHA-256
+src/services/tea/teaSbomStore.ts	76	SHA-256
+src/services/tea/teaService.ts	433	SHA-256
+src/test-utils/mockOciService.ts	21	SHA-256

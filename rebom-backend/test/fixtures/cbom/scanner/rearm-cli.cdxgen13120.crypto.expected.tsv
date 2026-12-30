@@ -1,0 +1,19 @@
+file	line	name
+cmd/agentCurrentSession.go	153	SHA-256
+cmd/agentDoc.go	91	SHA-256
+cmd/agentTaskPush.go	269	SHA-256
+cmd/checkimages.go	210	SHA-256
+cmd/instevent.go	130	SHA-256
+cmd/teaMachineGuard.go	188	X.509 certificate
+cmd/teaMachineGuard.go	188	public-key
+cmd/teaMachineGuard.go	384	TLS
+cmd/tokenCache.go	127	HMAC-SHA-256
+cmd/tokenCache.go	127	SHA-256
+internal/bomscore/report.go	133	SHA-256
+internal/bomscore/signature.go	466	SHA-256
+internal/bomscore/signature.go	468	SHA-512
+internal/bomscore/signature_key.go	164	X.509 certificate
+internal/bomscore/signature_key.go	164	public-key
+internal/elements/elements.go	363	SHA-256
+internal/elements/elements.go	541	SHA-256
+internal/elements/elements.go	596	SHA-256

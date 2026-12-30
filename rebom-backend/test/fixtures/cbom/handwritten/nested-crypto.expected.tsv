@@ -1,0 +1,7 @@
+file	line	name
+src/a.c	10	RSA
+src/a.c	20	RSA
+src/a.c	30	AES-256-GCM
+src/b.c	7	SHA-256
+src/tls/c.c	44	TLSv1.3
+src/tls/ca.pem		CN=nested-sample test CA

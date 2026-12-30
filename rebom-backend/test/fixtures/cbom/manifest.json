@@ -1,0 +1,752 @@
+{
+  "schema": 1,
+  "attachment": {
+    "path": "analysis/cbom-2026-12/attachments/t0-inputs.tar.xz",
+    "sha256": "e5a85eba2f5b5f4ed217e09dbe1fffaf0238ec360bc01231ca4602aa4ed2aed1"
+  },
+  "sourceCommits": {
+    "rearm": "ecf3997",
+    "rearm-cli": "75d7170"
+  },
+  "droppedPropertyNames": {
+    "prefixes": [
+      "cdx:crypto:pqc:",
+      "cdx:crypto:cnsa:",
+      "cdx:crypto:agility:"
+    ],
+    "suffixes": [
+      ":strength"
+    ]
+  },
+  "files": [
+    {
+      "path": "README.txt",
+      "sha256": "9dfbc9c00469f54d5475efe0286662bfe5ff0284e2c4f6ea2c4858eaad959441",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "HANDWRITTEN"
+    },
+    {
+      "path": "curated/backend.curated.cdx.json",
+      "sha256": "73cb703c84b207e3122fa64385ad7431a720e6291dc78100d05944dc6f0bbad5",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "DERIVED",
+      "input": {
+        "path": "baseline3/final/backend/baseline.tsv",
+        "sha256": "7b09f0cb449cebdc322b6d2b7bb910d680aa2b49d32fc1ca7f56985edef480d7"
+      },
+      "steps": [
+        "CURATED_FROM_BASELINE"
+      ],
+      "target": "backend",
+      "specVersion": "1.6",
+      "schemaValid": true,
+      "counts": {
+        "cryptoAssets": 37,
+        "byAssetType": {
+          "algorithm": 31,
+          "protocol": 6
+        },
+        "byDepth": {
+          "0": 37
+        },
+        "otherComponents": 0,
+        "expectedRows": 112
+      },
+      "expected": "curated/backend.curated.expected.tsv"
+    },
+    {
+      "path": "curated/backend.curated.expected.tsv",
+      "sha256": "4fe891a7e0ec00393a637ba11f9edc4f753c118596f2016cc2f6373afb3e0d75",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "EXPECTED",
+      "of": "curated/backend.curated.cdx.json"
+    },
+    {
+      "path": "curated/rearm-cli.curated.cdx.json",
+      "sha256": "1bb52a0bae0772a808ad3d8a056404cdca4130e47ef2bd0a638b021280626696",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "DERIVED",
+      "input": {
+        "path": "baseline3/final/rearm-cli/baseline.tsv",
+        "sha256": "ef521795f673c2a79c7949215ce0bbf77cf9483bb4e7b0421d8d39b5c37fb202"
+      },
+      "steps": [
+        "CURATED_FROM_BASELINE"
+      ],
+      "target": "rearm-cli",
+      "specVersion": "1.6",
+      "schemaValid": true,
+      "counts": {
+        "cryptoAssets": 37,
+        "byAssetType": {
+          "algorithm": 28,
+          "protocol": 9
+        },
+        "byDepth": {
+          "0": 37
+        },
+        "otherComponents": 0,
+        "expectedRows": 54
+      },
+      "expected": "curated/rearm-cli.curated.expected.tsv"
+    },
+    {
+      "path": "curated/rearm-cli.curated.expected.tsv",
+      "sha256": "71f3baf3d7262ac45007e04fe2834172d9ebe282e8d344d370a4f2a47ad81d90",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "EXPECTED",
+      "of": "curated/rearm-cli.curated.cdx.json"
+    },
+    {
+      "path": "curated/rebom-backend.curated.cdx.json",
+      "sha256": "0df9b34c5165eaa15f9563adeaa819a827a3193fa8b032dcf8c4376b2a5f857a",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "DERIVED",
+      "input": {
+        "path": "baseline3/final/rebom-backend/baseline.tsv",
+        "sha256": "3d3be3f3764c7fe4555f46efaafa598ac6cb3440883bf1c5429742fd5ac24d3a"
+      },
+      "steps": [
+        "CURATED_FROM_BASELINE"
+      ],
+      "target": "rebom-backend",
+      "specVersion": "1.6",
+      "schemaValid": true,
+      "counts": {
+        "cryptoAssets": 16,
+        "byAssetType": {
+          "algorithm": 9,
+          "protocol": 7
+        },
+        "byDepth": {
+          "0": 16
+        },
+        "otherComponents": 0,
+        "expectedRows": 30
+      },
+      "expected": "curated/rebom-backend.curated.expected.tsv"
+    },
+    {
+      "path": "curated/rebom-backend.curated.expected.tsv",
+      "sha256": "7d32312ec18aa257da31c00d99b366f6fba1b49465e80713f8e6fb6f6de80feb",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "EXPECTED",
+      "of": "curated/rebom-backend.curated.cdx.json"
+    },
+    {
+      "path": "handwritten/nested-crypto.cdx.json",
+      "sha256": "630df935eb9f599e8e66e58e374d595c9a67621ae0e6932e794e5d221f4acee7",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI"
+      ],
+      "kind": "HANDWRITTEN",
+      "specVersion": "1.6",
+      "schemaValid": true,
+      "counts": {
+        "cryptoAssets": 10,
+        "byAssetType": {
+          "algorithm": 7,
+          "certificate": 1,
+          "protocol": 1,
+          "related-crypto-material": 1
+        },
+        "byDepth": {
+          "0": 6,
+          "1": 1,
+          "2": 2,
+          "3": 1
+        },
+        "otherComponents": 3,
+        "expectedRows": 6
+      },
+      "expected": "handwritten/nested-crypto.expected.tsv"
+    },
+    {
+      "path": "handwritten/nested-crypto.expected.tsv",
+      "sha256": "2b367226b2f472728773516705b7dc26f3697f22783bfc802cc058de482c329b",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI"
+      ],
+      "kind": "EXPECTED",
+      "of": "handwritten/nested-crypto.cdx.json"
+    },
+    {
+      "path": "scanner/backend.cbomkit3-beta3.cdx.json",
+      "sha256": "d178a59b2a35e8d172cbaa10fdcc1b1f194e1bf9eb0a9aa0fcb76cff0396c9e3",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI"
+      ],
+      "kind": "DERIVED",
+      "input": {
+        "path": "evidence/generation/backend.cbomkit3-beta3.cdx.json",
+        "sha256": "28c643d086151aecc2184ef1dccc076e6b0751d246a559a4f184a9743a00a83d"
+      },
+      "steps": [
+        "AS_IS"
+      ],
+      "language": "java",
+      "target": "backend",
+      "specVersion": "1.6",
+      "schemaValid": true,
+      "counts": {
+        "cryptoAssets": 4,
+        "byAssetType": {
+          "algorithm": 3,
+          "related-crypto-material": 1
+        },
+        "byDepth": {
+          "0": 4
+        },
+        "otherComponents": 0,
+        "expectedRows": 27
+      },
+      "expected": "scanner/backend.cbomkit3-beta3.expected.tsv"
+    },
+    {
+      "path": "scanner/backend.cbomkit3-beta3.expected.tsv",
+      "sha256": "452398a2b631d3bc0226ad9f0e51a945dbf211db74662d904093c2d26b99d160",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI"
+      ],
+      "kind": "EXPECTED",
+      "of": "scanner/backend.cbomkit3-beta3.cdx.json"
+    },
+    {
+      "path": "scanner/backend.cdxgen13120.crypto.cdx.json",
+      "sha256": "a69d8a629389426563d02a9bfb8b2be40e148ac70f9fcd1f64fed1573c22868c",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "DERIVED",
+      "input": {
+        "path": "agents/a8-rerun/out/backend.cdxgen13120-excl.cdx.json",
+        "sha256": "1b3bebd5a4d3890095166a17ae57d0343b5b007790176f41539efda4e50a116c"
+      },
+      "steps": [
+        "CRYPTO_ONLY",
+        "DROP_VERDICTS"
+      ],
+      "droppedProperties": {
+        "count": 8,
+        "components": 2
+      },
+      "language": "java",
+      "target": "backend",
+      "specVersion": "1.6",
+      "schemaValid": true,
+      "counts": {
+        "cryptoAssets": 4,
+        "byAssetType": {
+          "algorithm": 4
+        },
+        "byDepth": {
+          "0": 4
+        },
+        "otherComponents": 0,
+        "expectedRows": 27
+      },
+      "expected": "scanner/backend.cdxgen13120.crypto.expected.tsv"
+    },
+    {
+      "path": "scanner/backend.cdxgen13120.crypto.expected.tsv",
+      "sha256": "addff8c55441d00f6b05f6b48090c707edc9f1607551465cedb5eba8d7387886",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "EXPECTED",
+      "of": "scanner/backend.cdxgen13120.crypto.cdx.json"
+    },
+    {
+      "path": "scanner/image.trivy0770.cdx.json",
+      "sha256": "6b7b5334716f78ff460dc87eac933cce8649044c49a07b3722b9f9906b7cd729",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI"
+      ],
+      "kind": "DERIVED",
+      "input": {
+        "path": "agents/a7-bench/out/image.trivy0770-pub.cdx.json",
+        "sha256": "d758b6ee8350f9df51b212b2ec7003315e5c8a704492a5fd94b5389280505f53"
+      },
+      "steps": [
+        "RENAME_ROOT"
+      ],
+      "target": "image",
+      "specVersion": "1.7",
+      "schemaValid": true,
+      "counts": {
+        "cryptoAssets": 266,
+        "byAssetType": {
+          "algorithm": 12,
+          "certificate": 118,
+          "related-crypto-material": 136
+        },
+        "byDepth": {
+          "0": 266
+        },
+        "otherComponents": 17,
+        "expectedRows": 305
+      },
+      "expected": "scanner/image.trivy0770.expected.tsv"
+    },
+    {
+      "path": "scanner/image.trivy0770.expected.tsv",
+      "sha256": "d4db5fcd40087591b3c8da3891dde4f028611a5ee164a6edf668b9b8c186e352",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI"
+      ],
+      "kind": "EXPECTED",
+      "of": "scanner/image.trivy0770.cdx.json"
+    },
+    {
+      "path": "scanner/rearm-cli.cdxgen13120.crypto.cdx.json",
+      "sha256": "804b96f9bb188d44befd0fe2c2ef54e32dc0932eb77cb9a564f0ec258ecbd37c",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "DERIVED",
+      "input": {
+        "path": "agents/a8-rerun/out/rearm-cli.cdxgen13120-excl.cdx.json",
+        "sha256": "2db443cbd07c687103c37a90d0a697861ff4434c54dc387c113a0636d47a0f84"
+      },
+      "steps": [
+        "GOLEM_FILTER",
+        "CRYPTO_ONLY",
+        "DROP_VERDICTS"
+      ],
+      "droppedProperties": {
+        "count": 14,
+        "components": 3
+      },
+      "golemFilter": {
+        "droppedComponents": 80
+      },
+      "language": "go",
+      "target": "rearm-cli",
+      "specVersion": "1.6",
+      "schemaValid": true,
+      "counts": {
+        "cryptoAssets": 6,
+        "byAssetType": {
+          "algorithm": 3,
+          "certificate": 1,
+          "protocol": 1,
+          "related-crypto-material": 1
+        },
+        "byDepth": {
+          "0": 6
+        },
+        "otherComponents": 0,
+        "expectedRows": 18
+      },
+      "expected": "scanner/rearm-cli.cdxgen13120.crypto.expected.tsv"
+    },
+    {
+      "path": "scanner/rearm-cli.cdxgen13120.crypto.expected.tsv",
+      "sha256": "2708f791189bb6873f0948c6c360890fc423499afd04c1506096060ec18e300a",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "EXPECTED",
+      "of": "scanner/rearm-cli.cdxgen13120.crypto.cdx.json"
+    },
+    {
+      "path": "scanner/rearm-cli.cdxgen13120.crypto.unfiltered.cdx.json",
+      "sha256": "e904141ad5f88cb6442a0a5d4b796e9bd6816983f29d5ed00ddb0cb206a7cf0f",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "DERIVED",
+      "input": {
+        "path": "agents/a8-rerun/out/rearm-cli.cdxgen13120-excl.cdx.json",
+        "sha256": "2db443cbd07c687103c37a90d0a697861ff4434c54dc387c113a0636d47a0f84"
+      },
+      "steps": [
+        "CRYPTO_ONLY",
+        "DROP_VERDICTS"
+      ],
+      "droppedProperties": {
+        "count": 14,
+        "components": 3
+      },
+      "language": "go",
+      "target": "rearm-cli",
+      "specVersion": "1.6",
+      "schemaValid": true,
+      "counts": {
+        "cryptoAssets": 86,
+        "byAssetType": {
+          "algorithm": 3,
+          "certificate": 1,
+          "protocol": 1,
+          "related-crypto-material": 81
+        },
+        "byDepth": {
+          "0": 86
+        },
+        "otherComponents": 0,
+        "expectedRows": 116
+      },
+      "expected": "scanner/rearm-cli.cdxgen13120.crypto.unfiltered.expected.tsv"
+    },
+    {
+      "path": "scanner/rearm-cli.cdxgen13120.crypto.unfiltered.expected.tsv",
+      "sha256": "50387a2f20ce237d79f782b7296d6c451066619155bb87eaa088cffe53c919a2",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "EXPECTED",
+      "of": "scanner/rearm-cli.cdxgen13120.crypto.unfiltered.cdx.json"
+    },
+    {
+      "path": "scanner/rebom-backend.cdxgen13120.crypto.cdx.json",
+      "sha256": "0b31410fa80c9a2f2735861572611c80098536ee39d036c91a4cc501d93ce037",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "DERIVED",
+      "input": {
+        "path": "agents/a8-rerun/out/rebom-backend.cdxgen13120-excl.cdx.json",
+        "sha256": "bc05aa2d0e69ba4dcecf1044d5491df9d48719640197bbfe6580d98f87c10cfe"
+      },
+      "steps": [
+        "CRYPTO_ONLY",
+        "DROP_VERDICTS"
+      ],
+      "droppedProperties": {
+        "count": 8,
+        "components": 2
+      },
+      "language": "js",
+      "target": "rebom-backend",
+      "specVersion": "1.6",
+      "schemaValid": true,
+      "counts": {
+        "cryptoAssets": 3,
+        "byAssetType": {
+          "algorithm": 3
+        },
+        "byDepth": {
+          "0": 3
+        },
+        "otherComponents": 0,
+        "expectedRows": 14
+      },
+      "expected": "scanner/rebom-backend.cdxgen13120.crypto.expected.tsv"
+    },
+    {
+      "path": "scanner/rebom-backend.cdxgen13120.crypto.expected.tsv",
+      "sha256": "2a7057b4586ecbf2e17c47234892c63a77714d058530b55c72d27ce3b565011f",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "CLI",
+        "ACTIONS"
+      ],
+      "kind": "EXPECTED",
+      "of": "scanner/rebom-backend.cdxgen13120.crypto.cdx.json"
+    },
+    {
+      "path": "secret/bare-pem-header.cdx.json",
+      "sha256": "d37200e9918c0613f0a0846b32d1cbc5a9e9d4d978034064af7f9f4a990481bf",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "ACTIONS"
+      ],
+      "kind": "HANDWRITTEN",
+      "specVersion": "1.6",
+      "schemaValid": true
+    },
+    {
+      "path": "secret/go-key-literal.cdx.json",
+      "sha256": "1a5f720cc06fb658cc0e48e0a9c7a1a7710ac0530521b48e9cadb79d1dc110e7",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "ACTIONS"
+      ],
+      "kind": "HANDWRITTEN",
+      "specVersion": "1.6",
+      "schemaValid": true
+    },
+    {
+      "path": "secret/jwk-private.cdx.json",
+      "sha256": "199e97869288db70c68a68baff32c1c1e7340ad36d7988d39e4ae6e32bf3b5d8",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "ACTIONS"
+      ],
+      "kind": "HANDWRITTEN",
+      "specVersion": "1.6",
+      "schemaValid": true
+    },
+    {
+      "path": "secret/key-block-in-string.cdx.json",
+      "sha256": "5da70df569af7d0dc1e06bc2092f211869e8a2afc556b217ca0f8cc7a599c7fd",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "ACTIONS"
+      ],
+      "kind": "HANDWRITTEN",
+      "specVersion": "1.6",
+      "schemaValid": true
+    },
+    {
+      "path": "secret/public-material.cdx.json",
+      "sha256": "7e4e07a17d4b200e116e1547f69ad8f1167bc686d0cb9a105d84b008d2c1923f",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "ACTIONS"
+      ],
+      "kind": "HANDWRITTEN",
+      "specVersion": "1.6",
+      "schemaValid": true
+    },
+    {
+      "path": "secret/quoted-key.sarif.json",
+      "sha256": "cab336b76f1e51191bab8c67e35bef583518e7334b17dbef4beaa1484852f4b0",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "ACTIONS"
+      ],
+      "kind": "HANDWRITTEN"
+    },
+    {
+      "path": "secret/secret-as-other.json",
+      "sha256": "e507d4cd383a9361292f19765b83a60ca5ca6750e4ba227a9fc7d0bebf678260",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "ACTIONS"
+      ],
+      "kind": "HANDWRITTEN",
+      "specVersion": "1.6",
+      "schemaValid": true
+    },
+    {
+      "path": "secret/secret-value.cdx.json",
+      "sha256": "6dd582c8c1b8faa169dfebac721ef4d280881361de3c5dc2aea6304e7074b2d9",
+      "in": [
+        "REBOM",
+        "BACKEND",
+        "ACTIONS"
+      ],
+      "kind": "HANDWRITTEN",
+      "specVersion": "1.6",
+      "schemaValid": true
+    }
+  ],
+  "curatedRows": {
+    "backend": {
+      "product": 113,
+      "used": 103,
+      "leftOut": {
+        "MATERIAL": 6,
+        "NO_ASSET": 4
+      }
+    },
+    "rebom-backend": {
+      "product": 33,
+      "used": 28,
+      "leftOut": {
+        "MATERIAL": 3,
+        "NO_ASSET": 2
+      }
+    },
+    "rearm-cli": {
+      "product": 55,
+      "used": 50,
+      "leftOut": {
+        "MATERIAL": 0,
+        "NO_ASSET": 5
+      }
+    }
+  },
+  "secretCases": [
+    {
+      "path": "secret/secret-value.cdx.json",
+      "expected": "REFUSE",
+      "cycloneDx": true,
+      "paths": [
+        {
+          "pointer": "/components/0/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "TYPE_VALUE"
+        },
+        {
+          "pointer": "/components/1/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "TYPE_VALUE"
+        },
+        {
+          "pointer": "/components/2/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "TYPE_VALUE"
+        },
+        {
+          "pointer": "/components/3/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "TYPE_VALUE"
+        },
+        {
+          "pointer": "/components/4/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "TYPE_VALUE"
+        },
+        {
+          "pointer": "/components/5/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "TYPE_VALUE"
+        },
+        {
+          "pointer": "/components/6/components/0/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "TYPE_VALUE"
+        },
+        {
+          "pointer": "/components/6/components/1/components/0/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "TYPE_VALUE"
+        }
+      ]
+    },
+    {
+      "path": "secret/key-block-in-string.cdx.json",
+      "expected": "REFUSE",
+      "cycloneDx": true,
+      "paths": [
+        {
+          "pointer": "/components/0/properties/0/value",
+          "rule": "PEM_PRIVATE_KEY"
+        },
+        {
+          "pointer": "/components/1/components/0/description",
+          "rule": "PEM_PRIVATE_KEY"
+        },
+        {
+          "pointer": "/components/2/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "PEM_PRIVATE_KEY"
+        }
+      ]
+    },
+    {
+      "path": "secret/jwk-private.cdx.json",
+      "expected": "REFUSE",
+      "cycloneDx": true,
+      "paths": [
+        {
+          "pointer": "/components/0/properties/0/value",
+          "rule": "JWK_PRIVATE"
+        },
+        {
+          "pointer": "/components/1/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "JWK_PRIVATE"
+        }
+      ]
+    },
+    {
+      "path": "secret/go-key-literal.cdx.json",
+      "expected": "REFUSE",
+      "cycloneDx": true,
+      "paths": [
+        {
+          "pointer": "/components/0/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "TYPE_VALUE"
+        }
+      ]
+    },
+    {
+      "path": "secret/secret-as-other.json",
+      "expected": "REFUSE",
+      "cycloneDx": true,
+      "paths": [
+        {
+          "pointer": "/components/0/cryptoProperties/relatedCryptoMaterialProperties/value",
+          "rule": "TYPE_VALUE"
+        }
+      ]
+    },
+    {
+      "path": "secret/bare-pem-header.cdx.json",
+      "expected": "ACCEPT",
+      "cycloneDx": true,
+      "paths": []
+    },
+    {
+      "path": "secret/public-material.cdx.json",
+      "expected": "ACCEPT",
+      "cycloneDx": true,
+      "paths": []
+    },
+    {
+      "path": "secret/quoted-key.sarif.json",
+      "expected": "ACCEPT",
+      "cycloneDx": false,
+      "paths": []
+    }
+  ]
+}
