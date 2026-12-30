@@ -2886,6 +2886,31 @@ export function assignMissingBomRefs(bom: any): any {
     !holder.service && holder.node?.name === node.name && versionOf(holder.node) === versionOf(node)
   const serial = typeof bom.serialNumber === 'string' && bom.serialNumber !== '' ? bom.serialNumber : undefined
   const cryptoPrefix = serial ?? bomRefOf(bom.metadata?.component)
+  // CBOM-23 T-1: the suffix walk stays one pass. Holders are only ever added and a holder's node never changes,
+  // so a candidate the walk skipped once stays skipped. A crypto asset takes the first free candidate: it resumes
+  // at the suffix its base gave last (nextFree). Another keyless node of a base, name and version gets what the
+  // first one of them got (resolved). Same refs as the walk from `#2` every time.
+  const suffixed = (base: string, n: number) => (n === 1 ? base : `${base}#${n}`)
+  const nextFree = new Map<string, number>()
+  const resolved = new Map<string, Array<{ name: string, version: any, ref: string }>>()
+  const refFor = (node: any, base: string, crypto: boolean): string => {
+    if (crypto) {
+      let n = nextFree.get(base) ?? 1
+      while (holders.has(suffixed(base, n))) n++
+      nextFree.set(base, n)
+      return suffixed(base, n)
+    }
+    const version = versionOf(node)
+    const known = resolved.get(base)
+    const hit = known?.find(e => e.name === node.name && e.version === version)
+    if (hit) return hit.ref
+    let n = 1
+    let ref = base
+    while (holders.has(ref) && !reusable(node, holders.get(ref)!, ref)) ref = suffixed(base, ++n)
+    if (known) known.push({ name: node.name, version, ref })
+    else resolved.set(base, [{ name: node.name, version, ref }])
+    return ref
+  }
   let assigned = 0
   const visit = (node: any): any => {
     if (!node || typeof node !== 'object') return node
@@ -2895,8 +2920,7 @@ export function assignMissingBomRefs(bom: any): any {
       const nameVersion = version === null ? node.name : `${node.name}@${version}`
       const crypto = isCryptoAsset(node)
       const base = crypto && cryptoPrefix !== undefined ? `${cryptoPrefix}#${nameVersion}` : nameVersion
-      let ref = base
-      for (let n = 2; holders.has(ref) && !reusable(node, holders.get(ref)!, ref); n++) ref = `${base}#${n}`
+      const ref = refFor(node, base, crypto)
       if (!holders.has(ref)) holders.set(ref, { node, service: false })
       if (crypto) cryptoAssigned.add(ref)
       copy = { ...node, 'bom-ref': ref }
