@@ -28,6 +28,7 @@ import { boundFailureText, ChildFailureKind, ChildProcessError } from '../../chi
 import { RELEASE_NODE_PROPERTY, DEPENDENCIES_INFERRED_PROPERTY, isReleaseNodeStamp, isRebomMergeOutput, stripReleaseNodeStamps } from './releaseNodeStamp';
 export { RELEASE_NODE_PROPERTY, DEPENDENCIES_INFERRED_PROPERTY } from './releaseNodeStamp';
 import { SPDX as CDXSpdx } from '@cyclonedx/cyclonedx-library';
+import { isCryptoAsset, mergeBomsKey, renameCryptoRefs } from './cryptoMerge';
 const canonicalize = require('canonicalize');
 import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
@@ -1618,7 +1619,9 @@ export function rekeyUnlistedInputs(ids: string[], inputs: any[],
     if (rootOut !== root) next.metadata = { ...input.metadata, component: rootOut }
     if (components !== input.components) next.components = components
     if (services !== input.services) next.services = services
-    return next
+    // CBOM-23 (CBOM-5 3.5): on the assembled input, whose components are the re-keyed ones, the refs
+    // inside cryptoProperties follow the renamed nodes too.
+    return renamed.size ? renameCryptoRefs(next, renamed) : next
   })
   if (count === 0) return none
   logger.info(`node re-key: ${count} nodes of unlisted merge inputs re-keyed before the merge`)
@@ -2848,6 +2851,10 @@ export function foldStripTwins(bom: any, produced: Set<string>): { bom: any, fol
  * fold the two, as they do any two purl-less nodes of one name and version); when it belongs to a
  * node of another name or version (or a service), `#2`, `#3`... is appended until free. A node
  * without a name is left as it is. Logged at info per node. Pure: the input itself when nothing changed.
+ * CBOM-23 (CBOM-5 3.3): a keyless `cryptographic-asset` gets `<prefix>#<name>@<version>` (or
+ * `<prefix>#<name>`), prefix the input's serialNumber when a non-empty string, else its root's bom-ref,
+ * else none (and no `#`), and that ref is never reused: `#2`, `#3`... is appended while any node or
+ * service of the input holds it. Nothing of the node but its name and version goes into the ref.
  */
 export function assignMissingBomRefs(bom: any): any {
   if (!bom || typeof bom !== 'object') return bom
@@ -2872,18 +2879,26 @@ export function assignMissingBomRefs(bom: any): any {
   if (Array.isArray(bom.services)) bom.services.forEach(collectServices)
 
   const versionOf = (n: any) => (n?.version === undefined || n?.version === null || n?.version === '' ? null : n.version)
-  const reusable = (node: any, holder: { node: any, service: boolean }) =>
+  // The refs this pass gave crypto assets: never reused by another keyless node.
+  const cryptoAssigned = new Set<string>()
+  const reusable = (node: any, holder: { node: any, service: boolean }, ref: string) =>
+    !isCryptoAsset(node) && !cryptoAssigned.has(ref) &&
     !holder.service && holder.node?.name === node.name && versionOf(holder.node) === versionOf(node)
+  const serial = typeof bom.serialNumber === 'string' && bom.serialNumber !== '' ? bom.serialNumber : undefined
+  const cryptoPrefix = serial ?? bomRefOf(bom.metadata?.component)
   let assigned = 0
   const visit = (node: any): any => {
     if (!node || typeof node !== 'object') return node
     let copy: any = null
     if (!bomRefOf(node) && typeof node.name === 'string' && node.name !== '') {
       const version = versionOf(node)
-      const base = version === null ? node.name : `${node.name}@${version}`
+      const nameVersion = version === null ? node.name : `${node.name}@${version}`
+      const crypto = isCryptoAsset(node)
+      const base = crypto && cryptoPrefix !== undefined ? `${cryptoPrefix}#${nameVersion}` : nameVersion
       let ref = base
-      for (let n = 2; holders.has(ref) && !reusable(node, holders.get(ref)!); n++) ref = `${base}#${n}`
+      for (let n = 2; holders.has(ref) && !reusable(node, holders.get(ref)!, ref); n++) ref = `${base}#${n}`
       if (!holders.has(ref)) holders.set(ref, { node, service: false })
+      if (crypto) cryptoAssigned.add(ref)
       copy = { ...node, 'bom-ref': ref }
       assigned++
       logger.info({ name: node.name, bomRef: ref }, 'keyless component given a bom-ref')
@@ -2916,6 +2931,18 @@ function namedByResolvableEntries(bom: any): Set<string> {
   return named
 }
 
+/** `provides[]` of every entry whose own `ref` resolves to a component or service of the document (CBOM-23). */
+function providedByResolvableEntries(bom: any): Set<string> {
+  const resolvable = componentBomRefs(bom)
+  if (Array.isArray(bom?.services)) bom.services.forEach((s: any) => serviceBomRefs(s, resolvable))
+  const provided = new Set<string>()
+  for (const dep of Array.isArray(bom?.dependencies) ? bom.dependencies : []) {
+    if (typeof dep?.ref !== 'string' || !resolvable.has(dep.ref)) continue
+    if (Array.isArray(dep?.provides)) dep.provides.forEach((r: any) => { if (typeof r === 'string') provided.add(r) })
+  }
+  return provided
+}
+
 /** `refs` appended to the merged root's entry (the first with its ref; created at index 0 when absent). */
 function appendUnderRoot(dependencies: any[], rootRef: string, refs: string[]): any[] {
   const index = dependencies.findIndex((d: any) => d?.ref === rootRef)
@@ -2935,7 +2962,8 @@ export type OrphanLinkResult = {
  * top-level component (`components[]` only) with a bom-ref that no resolvable dependency entry names
  * as `ref` or in `dependsOn`, and that is not the merged root, is appended in component order to the
  * merged root's `dependsOn`. Under FLAT the merged root is the release, and a component an input
- * lists without any edge is, on everything the document knows, its direct dependency. When it links
+ * lists without any edge is, on everything the document knows, its direct dependency. A
+ * `cryptographic-asset` in `provides` of an entry whose own `ref` resolves is not linked (CBOM-23). When it links
  * any, the root (`metadata.component`) carries exactly one DEPENDENCIES_INFERRED_PROPERTY entry with
  * their number, any entry of that name already on it removed first (FDAW-160 3.1). Pure: the input
  * itself when nothing is linked.
@@ -2946,11 +2974,14 @@ export function linkOrphanComponents(bom: any): OrphanLinkResult {
   const rootRef = bomRefOf(bom.metadata?.component)
   if (!rootRef) return none
   const named = namedByResolvableEntries(bom)
+  const provided = providedByResolvableEntries(bom)
   const linked: string[] = []
   const seen = new Set<string>()
   for (const c of bom.components) {
     const ref = bomRefOf(c)
     if (!ref || ref === rootRef || named.has(ref) || seen.has(ref)) continue
+    // CBOM-23 (CBOM-5 3.6): a crypto asset an entry provides is named, only not as a dependency.
+    if (isCryptoAsset(c) && provided.has(ref)) continue
     seen.add(ref)
     linked.push(ref)
   }
@@ -3802,13 +3833,6 @@ export interface ListedLicenseDrop {
   kept: any[]
   dropped: any[]
   expressions: string[]
-}
-
-/** The key rearm-cli merge-boms folds a component by: its purl, else its bom-ref, else none. */
-function mergeBomsKey(component: any): string {
-  if (typeof component?.purl === 'string' && component.purl !== '') return component.purl
-  if (typeof component?.['bom-ref'] === 'string') return component['bom-ref']
-  return ''
 }
 
 /**

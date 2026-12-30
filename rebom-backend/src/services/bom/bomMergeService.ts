@@ -6,6 +6,7 @@ import { findBomObjectWithMetaById } from './bomCrudService';
 import { rebindToHolderContext } from './holderContextRebind';
 import { extractTldFromBom, dropExcludedAndDevComponents, assignMissingBomRefs, stripPurlCredentials, stripUrlCredentialsInEveryText, foldStripTwins, unionOf, stripPersonalDataAndLocalPaths, linkOrphanComponents, recordMergeCounts, recordRemovedNames, RemovedComponent, RemovedNames, inheritedCountOf, MergeCounts, DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY, PERSONAL_DATA_STRIPPED_PROPERTY, LOCAL_PATHS_STRIPPED_PROPERTY, CREDENTIALS_STRIPPED_PROPERTY, ORPHAN_COMPONENTS_LINKED_PROPERTY, FILE_COMPONENTS_EXCLUDED_PROPERTY, extractFileFilteredBom, dedupeBomRefs, foldReleaseRoots, listedReleaseInputs, carryServices, dropDanglingRefs, placeholderBomObjects, declareUnknownCompositions, declareInferredCompositions, fillReleaseNode, fillAttachedRoots, markReleaseNode, linkUnfoldedRoots, establishPurl, rekeyUnlistedInputs, mergeRootKeyRecords, MergeRowMeta, recordRekeyedNodes, attachRebomToolToBom, normalizeLicensesInBom, settleLicenseFolds, logListedLicenseDrops, recordListedLicenseDrops } from './bomProcessingService';
 import { mergeToolsFromInputs, mergeLifecyclesFromInputs } from './bomToolsMerge';
+import { CRYPTOGRAPHIC_ASSET_TYPE, curatedLast, curatedLastOrder, curatedNodesLast, curatedOnlyKeys, inOrder, restoreFrameModules } from './cryptoMerge';
 import validateBom from '../../validateBom';
 import { createTmpFiles, deleteTmpFiles, shellExec } from '../../utils';
 import { buildChildEnv, ChildTool } from '../../childEnv';
@@ -20,7 +21,7 @@ export async function mergeBoms(ids: string[], rebomOptions: RebomOptions, org: 
  * root keys of the listed inputs, both computed from the original inputs and their row meta; and the
  * names of the components the merge left out, by record (FDAW-369 3.1), never written into the document.
  */
-export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: RebomOptions, org: string): Promise<{ bom: any, nestedProductSerials: string[], listedRootKeys: string[], removedComponents?: Record<string, RemovedNames> }> {
+export async function mergeBomsWithInputRecord(requestedIds: string[], rebomOptions: RebomOptions, org: string): Promise<{ bom: any, nestedProductSerials: string[], listedRootKeys: string[], removedComponents?: Record<string, RemovedNames> }> {
   try {
     let mergedBom = null
     let removedComponents: Record<string, RemovedNames> | undefined
@@ -29,7 +30,16 @@ export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: Rebo
     const keepExcludedScope = rebomOptions.keepExcludedScope === true
     const keepPersonalData = rebomOptions.keepPersonalData === true
     const keepLocalPaths = rebomOptions.keepLocalPaths === true
-    const { bomObjs: found, rowMeta, inputCounts } = await findBomsForMerge(ids, rebomOptions.tldOnly, ignoreDev, keepExcludedScope, org, rebomOptions.inputContexts)
+    const lookup = await findBomsForMerge(requestedIds, rebomOptions.tldOnly, ignoreDev, keepExcludedScope, org, rebomOptions.inputContexts)
+    const inputCounts = lookup.inputCounts
+    // CBOM-23 (CBOM-5 3.7): curated inputs last, decided once: ids, documents and row meta read in
+    // that order, aligned by index, for every pass below (the caller's array is not modified; with
+    // no curated input the arrays themselves are used). Each pass that keeps the first holder of a
+    // key then keeps another input's node over a curated one.
+    const order = curatedLastOrder(lookup.bomObjs)
+    const ids = inOrder(requestedIds, order)
+    const found = inOrder(lookup.bomObjs, order)
+    const rowMeta = inOrder(lookup.rowMeta, order)
     // Component releases without an SBOM join as synthetic inputs, after the per-input
     // tldOnly/ignoreDev filters (they have no components to filter), so merge-boms places
     // them and lists them in the root's dependencies like every other input.
@@ -247,8 +257,11 @@ export async function mergeBomObjects(bomObjects: any[], rebomOptions: RebomOpti
     // folded duplicate's nested components into the survivor, at every depth, with its own dependency entry (FDAW-428).
     // rebom still predicts the drops from the inputs (SCORE-40 ADR-8), at every depth,
     // to record them on the merged node (SCORE-44 ADR-2), and logs its own line beside the CLI's.
-    const drops = rebomOptions.structure !== BomStructure.HIERARCHICAL ? logListedLicenseDrops(bomObjects) : []
-    bomPaths = await createTmpFiles(bomObjects)
+    // CBOM-23 (CBOM-5 3.7): curated inputs last, for every step that reads the inputs in order
+    // (the same array when none moves or the caller already ordered them).
+    const ordered = curatedLast(bomObjects)
+    const drops = rebomOptions.structure !== BomStructure.HIERARCHICAL ? logListedLicenseDrops(ordered) : []
+    bomPaths = await createTmpFiles(ordered)
     const command = ['bomutils', 'merge-boms']
     
     if (rebomOptions.rootComponentMergeMode) {
@@ -297,10 +310,15 @@ export async function mergeBomObjects(bomObjects: any[], rebomOptions: RebomOpti
       jsonObj.metadata.tools.components = [];
     }
     // The merge writes fresh metadata: keep the tools that produced the inputs, and when.
-    mergeToolsFromInputs(jsonObj, bomObjects)
-    mergeLifecyclesFromInputs(jsonObj, bomObjects)
-    
-    const processedBom = await processBomObj(jsonObj)
+    mergeToolsFromInputs(jsonObj, ordered)
+    mergeLifecyclesFromInputs(jsonObj, ordered)
+
+    // CBOM-23 (CBOM-5 3.7): before the validation in processBomObj, the frame field merge-boms drops
+    // when empty; then the curated top-level nodes after every other, so each later fold by list
+    // order keeps another input's node.
+    const restored = restoreFrameModules(jsonObj).bom
+    const sorted = curatedNodesLast(restored, curatedOnlyKeys(ordered))
+    const processedBom = await processBomObj(sorted)
     if (!processedBom) {
       throw new Error('BOM processing failed - processBomObj returned null')
     }
@@ -445,7 +463,9 @@ function deduplicateBom(bom: any): any {
         } else {
           logger.info(`deduped comp by purl: ${component.purl}`)
         }
-      } else if ('name' in component && 'version' in component) {
+      } else if (component.type !== CRYPTOGRAPHIC_ASSET_TYPE && 'name' in component && 'version' in component) {
+        // CBOM-23 (CBOM-5 3.4): a purl-less cryptographic-asset is always kept; two with equal name
+        // and version are distinct assets (the rule of the upload-side copy, CBOM-3 3.2).
         let nver: string = component.name + '_' + component.version
         if (!(nver in name_dedup_map)) {
           out_components.push(component)
