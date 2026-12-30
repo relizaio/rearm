@@ -1,0 +1,472 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:53378f9d-793c-48f1-bc5e-c11177c9dda6",
+  "version": 2,
+  "metadata": {
+    "timestamp": "2026-12-28T07:28:12Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "go",
+          "version": "1.26.12"
+        },
+        {
+          "group": "@cdxgen",
+          "name": "cdxgen",
+          "version": "13.12.0",
+          "purl": "pkg:npm/%40cdxgen/cdxgen@13.12.0",
+          "type": "application",
+          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.12.0",
+          "publisher": "OWASP Foundation",
+          "authors": [
+            {
+              "name": "OWASP Foundation"
+            }
+          ]
+        }
+      ]
+    },
+    "lifecycles": [
+      {
+        "phase": "build"
+      }
+    ],
+    "component": {
+      "type": "application",
+      "group": "",
+      "name": "github.com/relizaio/rearm",
+      "version": "",
+      "purl": "pkg:golang/github.com/relizaio/rearm",
+      "bom-ref": "pkg:golang/github.com/relizaio/rearm"
+    }
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "name": "HMAC-SHA-256",
+      "bom-ref": "crypto/algorithm/HMAC-SHA-256@1.2.840.113549.2.9",
+      "description": "mac algorithm detected by golem",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.2.9",
+        "algorithmProperties": {
+          "primitive": "mac"
+        }
+      },
+      "properties": [
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "cmd/tokenCache.go:127:7"
+        },
+        {
+          "name": "cdx:golem:crypto:symbol",
+          "value": "crypto/hmac.New"
+        },
+        {
+          "name": "cdx:golem:crypto:usageScope",
+          "value": "runtime"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/tokenCache.go",
+            "line": 127,
+            "offset": 7,
+            "symbol": "crypto/hmac.New",
+            "additionalContext": "nameSource=literal"
+          }
+        ]
+      },
+      "tags": [
+        "cryptographic-asset"
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "SHA-256",
+      "bom-ref": "crypto/algorithm/SHA-256@2.16.840.1.101.3.4.2.1",
+      "description": "NIST Algorithm",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.2.1",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "nistQuantumSecurityLevel": 2
+        }
+      },
+      "properties": [
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "cmd/agentCurrentSession.go:153:9"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "cmd/agentDoc.go:91:9"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "cmd/agentTaskPush.go:269:9"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "cmd/checkimages.go:210:17"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "cmd/instevent.go:130:9"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "cmd/tokenCache.go:127:16"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "internal/bomscore/report.go:133:9"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "internal/bomscore/signature.go:466:89"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "internal/elements/elements.go:363:9"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "internal/elements/elements.go:541:12"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "internal/elements/elements.go:596:9"
+        },
+        {
+          "name": "cdx:golem:crypto:symbol",
+          "value": "crypto/sha256.New"
+        },
+        {
+          "name": "cdx:golem:crypto:usageScope",
+          "value": "runtime"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/agentCurrentSession.go",
+            "line": 153,
+            "offset": 9,
+            "symbol": "crypto/sha256.Sum256",
+            "additionalContext": "nameSource=literal"
+          },
+          {
+            "location": "cmd/agentDoc.go",
+            "line": 91,
+            "offset": 9,
+            "symbol": "crypto/sha256.Sum256",
+            "additionalContext": "nameSource=literal"
+          },
+          {
+            "location": "cmd/agentTaskPush.go",
+            "line": 269,
+            "offset": 9,
+            "symbol": "crypto/sha256.Sum256",
+            "additionalContext": "nameSource=literal"
+          },
+          {
+            "location": "cmd/checkimages.go",
+            "line": 210,
+            "offset": 17,
+            "symbol": "crypto/sha256.Sum256",
+            "additionalContext": "nameSource=literal"
+          },
+          {
+            "location": "cmd/instevent.go",
+            "line": 130,
+            "offset": 9,
+            "symbol": "crypto/sha256.Sum256",
+            "additionalContext": "nameSource=literal"
+          },
+          {
+            "location": "cmd/tokenCache.go",
+            "line": 127,
+            "offset": 16,
+            "symbol": "crypto/sha256.New",
+            "additionalContext": "nameSource=literal"
+          },
+          {
+            "location": "internal/bomscore/report.go",
+            "line": 133,
+            "offset": 9,
+            "symbol": "crypto/sha256.Sum256",
+            "additionalContext": "nameSource=literal"
+          },
+          {
+            "location": "internal/bomscore/signature.go",
+            "line": 466,
+            "offset": 89,
+            "symbol": "crypto/sha256.Sum256",
+            "additionalContext": "nameSource=literal"
+          },
+          {
+            "location": "internal/elements/elements.go",
+            "line": 596,
+            "offset": 9,
+            "symbol": "crypto/sha256.Sum256",
+            "additionalContext": "nameSource=literal"
+          },
+          {
+            "location": "internal/elements/elements.go",
+            "line": 541,
+            "offset": 12,
+            "symbol": "crypto/sha256.Sum256",
+            "additionalContext": "nameSource=literal"
+          },
+          {
+            "location": "internal/elements/elements.go",
+            "line": 363,
+            "offset": 9,
+            "symbol": "crypto/sha256.Sum256",
+            "additionalContext": "nameSource=literal"
+          }
+        ]
+      },
+      "tags": [
+        "cryptographic-asset"
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "SHA-512",
+      "bom-ref": "crypto/algorithm/SHA-512@2.16.840.1.101.3.4.2.3",
+      "description": "NIST Algorithm",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.2.3",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "internal/bomscore/signature.go:468:90"
+        },
+        {
+          "name": "cdx:golem:crypto:symbol",
+          "value": "crypto/sha512.Sum512"
+        },
+        {
+          "name": "cdx:golem:crypto:usageScope",
+          "value": "runtime"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/bomscore/signature.go",
+            "line": 468,
+            "offset": 90,
+            "symbol": "crypto/sha512.Sum512",
+            "additionalContext": "nameSource=literal"
+          }
+        ]
+      },
+      "tags": [
+        "cryptographic-asset"
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "TLS",
+      "bom-ref": "crypto/protocol/TLS@tls",
+      "description": "Cryptographic protocol detected by golem source analysis",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls"
+        }
+      },
+      "properties": [
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "cmd/teaMachineGuard.go:384:16"
+        },
+        {
+          "name": "cdx:golem:crypto:symbol",
+          "value": "crypto/tls.Config"
+        },
+        {
+          "name": "cdx:golem:crypto:usageScope",
+          "value": "runtime"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 384,
+            "offset": 16,
+            "symbol": "crypto/tls.Config"
+          }
+        ]
+      },
+      "tags": [
+        "cryptographic-asset"
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "X.509 certificate",
+      "bom-ref": "crypto/certificate/X.509%20certificate@x509",
+      "description": "Certificate asset detected by golem source analysis",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "algorithmProperties": {
+          "primitive": "unknown"
+        }
+      },
+      "properties": [
+        {
+          "name": "cdx:golem:crypto:callstackEngine",
+          "value": "golem-callgraph-static"
+        },
+        {
+          "name": "cdx:golem:crypto:callstackGranularity",
+          "value": "function"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "cmd/teaMachineGuard.go:188:18"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "internal/bomscore/signature_key.go:164:14"
+        },
+        {
+          "name": "cdx:golem:crypto:symbol",
+          "value": "crypto/x509.CertPool"
+        },
+        {
+          "name": "cdx:golem:crypto:usageScope",
+          "value": "runtime"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 188,
+            "offset": 18,
+            "symbol": "crypto/x509.CertPool"
+          },
+          {
+            "location": "internal/bomscore/signature_key.go",
+            "line": 164,
+            "offset": 14,
+            "symbol": "crypto/x509.ParsePKIXPublicKey"
+          }
+        ],
+        "callstack": {
+          "frames": [
+            {
+              "module": "github.com/relizaio/rearm",
+              "package": "github.com/relizaio/rearm/cmd",
+              "function": "init",
+              "fullFilename": "cmd/teaMachineGuard.go",
+              "line": 188,
+              "column": 18
+            }
+          ]
+        }
+      },
+      "tags": [
+        "cryptographic-asset"
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "public-key",
+      "bom-ref": "crypto/material/public-key@public-key",
+      "description": "Related cryptographic material indicator detected by golem source analysis; raw values are not emitted",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key"
+        }
+      },
+      "properties": [
+        {
+          "name": "cdx:golem:crypto:callstackEngine",
+          "value": "golem-callgraph-static"
+        },
+        {
+          "name": "cdx:golem:crypto:callstackGranularity",
+          "value": "function"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "cmd/teaMachineGuard.go:188:18"
+        },
+        {
+          "name": "cdx:golem:crypto:sourceLocation",
+          "value": "internal/bomscore/signature_key.go:164:14"
+        },
+        {
+          "name": "cdx:golem:crypto:symbol",
+          "value": "crypto/x509.CertPool"
+        },
+        {
+          "name": "cdx:golem:crypto:usageScope",
+          "value": "runtime"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 188,
+            "offset": 18,
+            "symbol": "crypto/x509.CertPool"
+          },
+          {
+            "location": "internal/bomscore/signature_key.go",
+            "line": 164,
+            "offset": 14,
+            "symbol": "crypto/x509.ParsePKIXPublicKey"
+          }
+        ],
+        "callstack": {
+          "frames": [
+            {
+              "module": "github.com/relizaio/rearm",
+              "package": "github.com/relizaio/rearm/cmd",
+              "function": "init",
+              "fullFilename": "cmd/teaMachineGuard.go",
+              "line": 188,
+              "column": 18
+            }
+          ]
+        }
+      },
+      "tags": [
+        "cryptographic-asset"
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:golang/github.com/relizaio/rearm",
+      "provides": [
+        "crypto/algorithm/HMAC-SHA-256@1.2.840.113549.2.9",
+        "crypto/algorithm/SHA-256@2.16.840.1.101.3.4.2.1",
+        "crypto/algorithm/SHA-512@2.16.840.1.101.3.4.2.3",
+        "crypto/certificate/X.509%20certificate@x509",
+        "crypto/material/public-key@public-key",
+        "crypto/protocol/TLS@tls"
+      ]
+    }
+  ]
+}

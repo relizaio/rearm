@@ -1,0 +1,1068 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:00000000-0000-4000-8000-0000000000b3",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-30T00:00:00Z",
+    "component": {
+      "type": "application",
+      "group": "",
+      "name": "github.com/relizaio/rearm",
+      "version": "",
+      "purl": "pkg:golang/github.com/relizaio/rearm",
+      "bom-ref": "pkg:golang/github.com/relizaio/rearm"
+    },
+    "properties": [
+      {
+        "name": "reliza:cbom:curated",
+        "value": "true"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/BLAKE2b-256/library",
+      "name": "BLAKE2b-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineDownload.go",
+            "line": 363
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/BLAKE2b-384/library",
+      "name": "BLAKE2b-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineDownload.go",
+            "line": 363
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/BLAKE2b-512/library",
+      "name": "BLAKE2b-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineDownload.go",
+            "line": 363
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/CSPRNG/direct",
+      "name": "CSPRNG",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "drbg"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/importSummary.go",
+            "line": 354
+          },
+          {
+            "location": "cmd/merge_boms.go",
+            "line": 284
+          },
+          {
+            "location": "cmd/spdx_helpers.go",
+            "line": 458
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/ECDH-P-256/protocol",
+      "name": "ECDH-P-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 384
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/ECDH-P-384/protocol",
+      "name": "ECDH-P-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 384
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/ECDH-P-521/protocol",
+      "name": "ECDH-P-521",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 384
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/ECDSA-P-256/direct",
+      "name": "ECDSA-P-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/bomscore/signature.go",
+            "line": 497
+          },
+          {
+            "location": "internal/bomscore/signature_key.go",
+            "line": 251
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/ECDSA-P-384/direct",
+      "name": "ECDSA-P-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/bomscore/signature.go",
+            "line": 497
+          },
+          {
+            "location": "internal/bomscore/signature_key.go",
+            "line": 251
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/ECDSA-P-521/direct",
+      "name": "ECDSA-P-521",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/bomscore/signature.go",
+            "line": 497
+          },
+          {
+            "location": "internal/bomscore/signature_key.go",
+            "line": 251
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/Ed25519/direct",
+      "name": "Ed25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/bomscore/signature.go",
+            "line": 492
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/HMAC-SHA-256/direct",
+      "name": "HMAC-SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "mac"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/tokenCache.go",
+            "line": 127
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/OpenPGP/subprocess",
+      "name": "OpenPGP",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "SUBPROCESS"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/agentEnrollkey.go",
+            "line": 120
+          },
+          {
+            "location": "cmd/agentGit.go",
+            "line": 374
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-1/library",
+      "name": "SHA-1",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineDownload.go",
+            "line": 363
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-1/subprocess",
+      "name": "SHA-1",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "SUBPROCESS"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/agentEnrollkey.go",
+            "line": 120
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-256/direct",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/agentCurrentSession.go",
+            "line": 153
+          },
+          {
+            "location": "cmd/agentDoc.go",
+            "line": 91
+          },
+          {
+            "location": "cmd/agentTaskPush.go",
+            "line": 269
+          },
+          {
+            "location": "cmd/checkimages.go",
+            "line": 210
+          },
+          {
+            "location": "cmd/instevent.go",
+            "line": 130
+          },
+          {
+            "location": "internal/bomscore/report.go",
+            "line": 133
+          },
+          {
+            "location": "internal/bomscore/signature.go",
+            "line": 466
+          },
+          {
+            "location": "internal/elements/elements.go",
+            "line": 363
+          },
+          {
+            "location": "internal/elements/elements.go",
+            "line": 541
+          },
+          {
+            "location": "internal/elements/elements.go",
+            "line": 596
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-256/library",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineDownload.go",
+            "line": 363
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-256/subprocess",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "SUBPROCESS"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/agentEnrollkey.go",
+            "line": 108
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-384/direct",
+      "name": "SHA-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/bomscore/signature.go",
+            "line": 467
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-384/library",
+      "name": "SHA-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineDownload.go",
+            "line": 363
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-512/direct",
+      "name": "SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "DIRECT"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/bomscore/signature.go",
+            "line": 468
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA-512/library",
+      "name": "SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineDownload.go",
+            "line": 363
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA3-256/library",
+      "name": "SHA3-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineDownload.go",
+            "line": 363
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA3-384/library",
+      "name": "SHA3-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineDownload.go",
+            "line": 363
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SHA3-512/library",
+      "name": "SHA3-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineDownload.go",
+            "line": 363
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SSHSIG/config",
+      "name": "SSHSIG",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "CONFIG"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/agentGit.go",
+            "line": 200
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SSHSIG/subprocess",
+      "name": "SSHSIG",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "SUBPROCESS"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/agentGit.go",
+            "line": 374
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SecP256r1MLKEM768/protocol",
+      "name": "SecP256r1MLKEM768",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 384
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/SecP384r1MLKEM1024/protocol",
+      "name": "SecP384r1MLKEM1024",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 384
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/TLSv1.2/library",
+      "name": "TLSv1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/agentOrientation.go",
+            "line": 72
+          },
+          {
+            "location": "cmd/tea.go",
+            "line": 344
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/TLSv1.2/protocol",
+      "name": "TLSv1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 384
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/TLSv1.2/subprocess",
+      "name": "TLSv1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "SUBPROCESS"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/plainsecret.go",
+            "line": 28
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/TLSv1.3/library",
+      "name": "TLSv1.3",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "LIBRARY"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/agentOrientation.go",
+            "line": 72
+          },
+          {
+            "location": "cmd/tea.go",
+            "line": 344
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/TLSv1.3/protocol",
+      "name": "TLSv1.3",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 384
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/TLSv1.3/subprocess",
+      "name": "TLSv1.3",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "SUBPROCESS"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/plainsecret.go",
+            "line": 28
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/X25519MLKEM768/protocol",
+      "name": "X25519MLKEM768",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 384
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "curated/x25519/protocol",
+      "name": "x25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree"
+        }
+      },
+      "properties": [
+        {
+          "name": "reliza:cbom:usage",
+          "value": "PROTOCOL"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "cmd/teaMachineGuard.go",
+            "line": 384
+          }
+        ]
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:golang/github.com/relizaio/rearm",
+      "provides": [
+        "curated/BLAKE2b-256/library",
+        "curated/BLAKE2b-384/library",
+        "curated/BLAKE2b-512/library",
+        "curated/CSPRNG/direct",
+        "curated/ECDH-P-256/protocol",
+        "curated/ECDH-P-384/protocol",
+        "curated/ECDH-P-521/protocol",
+        "curated/ECDSA-P-256/direct",
+        "curated/ECDSA-P-384/direct",
+        "curated/ECDSA-P-521/direct",
+        "curated/Ed25519/direct",
+        "curated/HMAC-SHA-256/direct",
+        "curated/OpenPGP/subprocess",
+        "curated/SHA-1/library",
+        "curated/SHA-1/subprocess",
+        "curated/SHA-256/direct",
+        "curated/SHA-256/library",
+        "curated/SHA-256/subprocess",
+        "curated/SHA-384/direct",
+        "curated/SHA-384/library",
+        "curated/SHA-512/direct",
+        "curated/SHA-512/library",
+        "curated/SHA3-256/library",
+        "curated/SHA3-384/library",
+        "curated/SHA3-512/library",
+        "curated/SSHSIG/config",
+        "curated/SSHSIG/subprocess",
+        "curated/SecP256r1MLKEM768/protocol",
+        "curated/SecP384r1MLKEM1024/protocol",
+        "curated/TLSv1.2/library",
+        "curated/TLSv1.2/protocol",
+        "curated/TLSv1.2/subprocess",
+        "curated/TLSv1.3/library",
+        "curated/TLSv1.3/protocol",
+        "curated/TLSv1.3/subprocess",
+        "curated/X25519MLKEM768/protocol",
+        "curated/x25519/protocol"
+      ]
+    }
+  ]
+}
