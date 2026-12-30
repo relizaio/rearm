@@ -114,6 +114,12 @@ const resolvers = {
 				BomService.parseHbomById(input.id, input.org),
 			'parseHbomById'
 		),
+		// CBOM-3 3.1: the crypto assets of one stored BOM version, with the secret report (pointers only).
+		parseCbomById: withErrorHandling(
+			async (_:any, input: { id: string, org: string, version: number }) =>
+				BomService.parseCbomById(input.id, input.org, input.version),
+			'parseCbomById'
+		),
 		bomDiff: async (_:any, input: any): Promise<Object> => DiffService.bomDiff(input.fromIds, input.toIds, input.org),
 		// Excel endpoints
 		bomByIdExcel: async (_:any, input: any): Promise<string> => {

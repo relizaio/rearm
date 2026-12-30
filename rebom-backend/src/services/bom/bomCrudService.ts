@@ -7,6 +7,9 @@ import { fetchFromOci, extractRepositoryNameFromBom, extractRepositoryNameFromSp
 import { parseBom, ParsedBom, ParsedBomComponent, parseHbom, ParsedHbom } from './bomComponentExtractor';
 import { repairDoubleEncodedRoot, fillRootFromRecordMeta, removedComponentListsOf } from './bomProcessingService';
 import { rebindToHolderContext, isSpdxRow } from './holderContextRebind';
+import { parseCbom, ParsedCbomDocument } from '../cbom/cbomParser';
+import { findSecretMaterial, isCycloneDxDocument, SecretPath } from '../cbom/secretMaterial';
+import { CbomSecretScanSource } from '../../types/enums';
 
 /** FDAW-513 3.2: a stored upload's root for one holder's upload context. */
 export interface HolderRoot {
@@ -143,6 +146,65 @@ export function rootCandidatesOf(parsed: ParsedBom): ParsedBomComponent[] {
 export async function parseHbomById(id: string, org: string): Promise<ParsedHbom> {
     const bom: any = await findBomObjectById(id, org);
     return parseHbom(bom);
+}
+
+/** At most this many pointers in a secret report (CBOM-3 3.7). */
+export const MAX_SECRET_PATHS = 200;
+
+/** CBOM-3 3.7: where secret material sits in a stored BOM version: pointers and rules only, never a value. */
+export interface CbomSecretMaterial {
+    source: CbomSecretScanSource;
+    total: number;
+    truncated: boolean;
+    paths: SecretPath[];
+}
+
+export interface ParsedCbom extends ParsedCbomDocument {
+    secretMaterial: CbomSecretMaterial;
+}
+
+function secretReportOf(doc: any, source: CbomSecretScanSource): CbomSecretMaterial {
+    const all = findSecretMaterial(doc);
+    return { source, total: all.length, truncated: all.length > MAX_SECRET_PATHS, paths: all.slice(0, MAX_SECRET_PATHS) };
+}
+
+/**
+ * CBOM-3 3.7: the secret report of a stored version. The raw copy first (the upload as rebom keeps it),
+ * fetched without a substitute; the processed copy when the row is SPDX-sourced, the raw copy is missing
+ * or not CycloneDX, or its fetch fails (logged at warn with the row uuid only).
+ */
+export async function secretScanOf(row: BomRecord, processed: any): Promise<CbomSecretMaterial> {
+    if (!row.source_spdx_uuid) {
+        try {
+            const raw = await resolveAndFetchRawBom(row, fetchFromOci, { allowSubstitute: false });
+            if (isCycloneDxDocument(raw)) return secretReportOf(raw, CbomSecretScanSource.RAW);
+        } catch {
+            logger.warn({ bomUuid: row.uuid }, 'CBOM secret scan: raw copy unavailable; scanning the processed copy');
+        }
+    }
+    return secretReportOf(processed, CbomSecretScanSource.PROCESSED);
+}
+
+/**
+ * CBOM-3 3.1: the crypto assets of version `version` of lineage `id` (serial number, with or without
+ * urn:uuid:) in `org`, read from that version's processed copy, with the secret report of 3.7.
+ * BomNotFoundError when there is no such row. Logs ids and counts only.
+ */
+export async function parseCbomById(id: string, org: string, version: number): Promise<ParsedCbom> {
+    const row = await findBomRowBySerialNumberAndVersion(id, version, org);
+    const document = await fetchProcessedBomWithRetry(row);
+    const parsed = parseCbom(document, version);
+    const secretMaterial = await secretScanOf(row, document);
+    logger.info({
+        bomUuid: row.uuid,
+        version,
+        status: parsed.status,
+        cryptoAssetCount: parsed.cryptoAssetCount,
+        otherComponentCount: parsed.otherComponentCount,
+        assetTotal: parsed.assetTotal,
+        secretPathCount: secretMaterial.total
+    }, 'Parsed CBOM');
+    return { ...parsed, secretMaterial };
 }
 
 export async function findBomMetasBySerialNumber(serialNumber: string, org: string): Promise<BomMetaDto[]> {

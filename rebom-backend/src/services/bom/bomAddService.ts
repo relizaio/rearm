@@ -844,7 +844,9 @@ function deduplicateBom(bom: any): any {
         } else {
           logger.info(`deduped comp by purl: ${component.purl}`)
         }
-      } else if ('name' in component && 'version' in component) {
+      } else if (component.type !== 'cryptographic-asset' && 'name' in component && 'version' in component) {
+        // CBOM-3 3.2: a purl-less cryptographic-asset is always kept; two with equal name and version
+        // (RSA 2048 as signature and as encryption) are distinct assets.
         let nver: string = component.name + '_' + component.version
         if (!(nver in name_dedup_map)) {
           out_components.push(component)
