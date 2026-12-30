@@ -20,6 +20,7 @@ version: 1
 components:
   - name: Infusion Pump
     type: PRODUCT
+    versionSchema: semver
     deviceClass: MEDICAL_UNTRACKED
     medicalDevice:
       issuingAgency: GS1
@@ -28,6 +29,8 @@ components:
       deviceSupportWindow: { eos: "2034-12-31", eol: "2031-06-30" }
       fdaPremarket: ENABLED
 ```
+
+An entry that creates the component or product needs `versionSchema` (here `semver`); an entry of type COMPONENT that creates one also needs `featureBranchVersioning` (for example `Branch.Micro`). Without them the entry is refused with "Version schema is required ..." or "Feature branch versioning is required ...". An entry for a component that already exists may leave both out: the stored values are kept.
 
 | Field | What it sets |
 |---|---|
@@ -50,7 +53,7 @@ The commands below are in rearm-cli 26.12.8 and later.
 
 - `rearm catalog apply -f catalog.yaml [--dry-run] [--no-source]`: applies a CATALOG file. Each entry applies on its own; an entry that is refused is one ERROR line with the reason and nothing of that entry is written, and the command exits 1 when the result holds an error, dry run or not.
 - `rearm catalog export [--component <name> ...] [-o catalog.yaml]`: writes the CATALOG file, `medicalDevice` included, in a form that applies again unchanged (see [What an export writes](#what-an-export-writes-and-what-an-unchanged-re-apply-does)).
-- `rearm medicaldevice set --component <name> [flags]`: sets the setup of one component or product without a file. Flags: `--type COMPONENT|PRODUCT` (creates the component when it does not exist), `--device-class NONE|MEDICAL_UNTRACKED|MEDICAL_TRACKED`, `--issuing-agency GS1|HIBCC|ICCBBA`, `--udi-bearing=true|false`, `--brand-name`, `--company-name`, `--gmdn-code`, `--end-of-support YYYY-MM-DD`, `--end-of-life YYYY-MM-DD`, `--clear-support-window`, `--fda-premarket ENABLED|DISABLED`, `--sbom-recipe <name>`, `--dry-run`. The command exports the entry first and fills every profile field you do not pass from it, so `--gmdn-code X` alone changes only the GMDN code. On a component that is not a device the kept profile is not carried back: pass the profile flags with `--device-class`.
+- `rearm medicaldevice set --component <name> [flags]`: sets the setup of one component or product without a file. Flags: `--type COMPONENT|PRODUCT` (asks to create the component when it does not exist; the command has no version schema flag, so the server refuses that create with "Version schema is required ...": create the component first, with a CATALOG entry or `rearm createcomponent`), `--device-class NONE|MEDICAL_UNTRACKED|MEDICAL_TRACKED`, `--issuing-agency GS1|HIBCC|ICCBBA`, `--udi-bearing=true|false`, `--brand-name`, `--company-name`, `--gmdn-code`, `--end-of-support YYYY-MM-DD`, `--end-of-life YYYY-MM-DD`, `--clear-support-window`, `--fda-premarket ENABLED|DISABLED`, `--sbom-recipe <name>`, `--dry-run`. The command exports the entry first and fills every profile field you do not pass from it, so `--gmdn-code X` alone changes only the GMDN code. On a component that is not a device the kept profile is not carried back: pass the profile flags with `--device-class`.
 - `rearm spec schema --kind CATALOG`: prints the JSON Schema of the file.
 - `rearm createcomponent ... --device-class MEDICAL_UNTRACKED --issuing-agency GS1 --udi-bearing=true --brand-name <b> --company-name <c> --gmdn-code <g>`: creates a component with its device class and profile. The profile flags need `--device-class MEDICAL_UNTRACKED` or `MEDICAL_TRACKED`. The device support window and the FDA premarket answer are set with `rearm medicaldevice set` or a CATALOG file.
 
