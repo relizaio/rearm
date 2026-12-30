@@ -1,6 +1,6 @@
 import { logger } from '../../logger';
 import { runQuery } from '../../utils';
-import { OciNotFoundError, DigestValidationError } from '../../types/errors';
+import { OciNotFoundError, DigestValidationError, RawBomUnavailableError } from '../../types/errors';
 import { fetchFromOci as defaultFetchFromOci, getMonthlyRepositoryName } from './index';
 import { extractRepositoryNameFromBom } from './ociRepositoryHelpers';
 import { fetchProcessedBomWithRetry } from './processedBomFetcher';
@@ -42,11 +42,17 @@ import type { BomRecord } from '../../types/bom.types';
  * the legacy pre-raw-copy behavior -- and stamp meta.rawBomMissing when every
  * candidate answered with an authoritative 404 so later requests skip the
  * probing entirely.
+ *
+ * `options.allowSubstitute` false (FDAW-510 3.4 step 2): instead of serving the
+ * substitute (meta.rawBomMissing, or no candidate holds the raw copy) throw
+ * RawBomUnavailableError. Default true: every existing caller as before.
  */
 export async function resolveAndFetchRawBom(
     bomRecord: BomRecord,
-    fetchFromOci: (tag: string, repo?: string, digest?: string) => Promise<any> = defaultFetchFromOci
+    fetchFromOci: (tag: string, repo?: string, digest?: string) => Promise<any> = defaultFetchFromOci,
+    options: { allowSubstitute?: boolean } = {}
 ): Promise<any> {
+    const allowSubstitute = options.allowSubstitute !== false;
     const bomUuid = bomRecord.uuid;
     const rawTag = bomUuid + '-raw';
     const meta = bomRecord.meta || ({} as any);
@@ -56,6 +62,7 @@ export async function resolveAndFetchRawBom(
     const rawDigest = meta.originalFileDigest;
 
     if (meta.rawBomMissing) {
+        if (!allowSubstitute) throw new RawBomUnavailableError(meta.serialNumber);
         logger.debug({ bomUuid }, 'Raw BOM marked missing; serving processed BOM substitute');
         return fetchProcessedSubstitute(bomRecord, recordedRepo, fetchFromOci);
     }
@@ -113,12 +120,15 @@ export async function resolveAndFetchRawBom(
         bomUuid,
         candidatesTried: candidates.map(c => c ?? '<base>'),
         ambiguousErrors: sawAmbiguousError
-    }, 'Raw BOM unavailable in all candidate repositories; serving processed BOM as substitute');
+    }, allowSubstitute
+        ? 'Raw BOM unavailable in all candidate repositories; serving processed BOM as substitute'
+        : 'Raw BOM unavailable in all candidate repositories; no substitute for this caller');
+    if (!allowSubstitute) throw new RawBomUnavailableError(meta.serialNumber);
     return fetchProcessedSubstitute(bomRecord, recordedRepo, fetchFromOci);
 }
 
 /** Ordered, de-duplicated candidate repositories; `undefined` = base legacy repo. */
-function buildCandidateRepos(
+export function buildCandidateRepos(
     rawPointer: string | undefined,
     recordedRepo: string | undefined,
     createdDate: Date | string | undefined
@@ -193,8 +203,12 @@ async function stampRawMissing(bomUuid: string): Promise<void> {
  * Startup census (SQL-only, no OCI traffic): how many CycloneDX rows still
  * need on-demand raw-repository resolution, and how many of those are in the
  * known-split shape (recorded repository differs from the upload month).
- * Always prints one line, mirroring the duplicate-components census.
+ * Always prints one line: at info, or at warn when there are known-split rows.
+ * A failed query logs one error line instead.
  */
+export const RAW_REPO_CENSUS_LINE =
+    '[RAW-REPO-CENSUS] rows pending on-demand raw-repository resolution (split rows would previously fail raw fetches with a digest error)';
+
 export async function logRawRepositoryCensus(): Promise<void> {
     try {
         const res = await runQuery(
@@ -210,10 +224,15 @@ export async function logRawRepositoryCensus(): Promise<void> {
             []
         );
         const row = res.rows?.[0] || {};
-        logger.warn({
+        const counts = {
             unresolvedRawRepoRows: Number(row.unresolved || 0),
             knownSplitRows: Number(row.split || 0)
-        }, '[RAW-REPO-CENSUS] rows pending on-demand raw-repository resolution (split rows would previously fail raw fetches with a digest error)');
+        };
+        if (counts.knownSplitRows > 0) {
+            logger.warn(counts, RAW_REPO_CENSUS_LINE);
+        } else {
+            logger.info(counts, RAW_REPO_CENSUS_LINE);
+        }
     } catch (error) {
         logger.error({ error }, '[RAW-REPO-CENSUS] census query failed');
     }

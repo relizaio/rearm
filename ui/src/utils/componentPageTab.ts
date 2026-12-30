@@ -60,7 +60,7 @@ export function resolveComponentSettingsTab (queryTab: unknown, visibleTabs: str
     return requested && visibleTabs.includes(requested) ? requested : SETTINGS_DEFAULT_TAB
 }
 
-/** FDAW-173 3.4: the settings panes a readiness row's Review link opens. */
+/** FDAW-173 3.4: the settings panes a readiness row's Open link opens. */
 export type ComponentSettingsPane = 'device' | 'regulatory'
 
 /**

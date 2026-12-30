@@ -12,6 +12,9 @@ vi.mock('@/utils/fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBuffer
 
 const { default: Card } = await import('./SubmissionDraftCard.vue')
 const { READINESS_STALE_OUTDATED_TEXT, STALE_COUNT_NOTE } = await import('@/utils/submissionDrafts')
+// FDAW-537: the grey tag of open must-fix rows while outdated; written out here so the test pins the words
+const CHANGED_TAG = 'Changed, rebuild to update'
+const noChanged = (w: any) => expect(all(w, 'draft-readiness-changed-tag').length).toBe(0)
 const { submissionDateText } = await import('@/utils/submissions')
 
 const BUILT_AT = '2026-11-13T06:07:08.123Z'
@@ -68,21 +71,24 @@ describe('FDAW-401 3.1: stale readiness rows', () => {
         expect(all(w, 'draft-readiness-tag').map((e: any) => e.text())).toEqual(['Must fix', 'Review'])
         for (const s of tagStyles(w)) { expect(s).not.toContain('#d03050'); expect(s).not.toContain('#f0a020') }
         const verb = testid(w, 'draft-readiness-verb')
-        expect(verb.text()).toBe('Add suppliers')
+        expect(verb.text()).toBe('Assign suppliers')
         expect((verb.element as HTMLButtonElement).disabled).toBe(false)
         await verb.trigger('click')
         expect(card().emitted('fix')?.[0]?.[0]).toBe('ADD_SUPPLIERS')
+        noChanged(w)
         w.unmount()
     })
     it('(b) job RUNNING: the same header and tags', async () => {
         const { w } = await mountCard(with_({ job: { state: 'RUNNING', attempt: 2, startedAt: '2026-11-13T07:00:00Z' } }))
         expectStale(w, REBUILDING, 'Rebuilding')
+        noChanged(w)
         w.unmount()
     })
     it('(c) job FAILED: the failed header, Not rechecked, draft-failure still shown', async () => {
         const { w } = await mountCard(with_({ job: { state: 'FAILED', attempt: 2, failureText: 'boom' } }))
         expectStale(w, FAILED, 'Not rechecked')
         expect(testid(w, 'draft-failure').exists()).toBe(true)
+        noChanged(w)
         w.unmount()
     })
     it('(d) job BUILT, unchanged: nothing stale, red and orange tags', async () => {
@@ -93,9 +99,10 @@ describe('FDAW-401 3.1: stale readiness rows', () => {
         const styles = tagStyles(w)
         expect(styles[0]).toContain('#d03050')
         expect(styles[1]).toContain('#f0a020')
+        noChanged(w)
         w.unmount()
     })
-    it('(e) job BUILT, inputs changed: the outdated header only', async () => {
+    it('(e) job BUILT, inputs changed: the outdated header, red kept, open must-fix row tagged Changed (FDAW-537)', async () => {
         const { w } = await mountCard(with_({ job: { state: 'BUILT', attempt: 1, startedAt: '2026-11-13T06:00:00Z' },
             changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: ['doclevel:' + U1] } }))
         expect(testid(w, 'draft-readiness-stale').text()).toBe(READINESS_STALE_OUTDATED_TEXT)
@@ -104,11 +111,31 @@ describe('FDAW-401 3.1: stale readiness rows', () => {
         const styles = tagStyles(w)
         expect(styles[0]).toContain('#d03050')
         expect(styles[1]).toContain('#f0a020')
+        // FDAW-537: one tag, on the open must-fix row (SUPPLIER) only, beside the red Must fix tag
+        const changed = all(w, 'draft-readiness-changed-tag')
+        expect(changed.length).toBe(1)
+        expect(changed[0].text()).toBe(CHANGED_TAG)
+        expect(changed[0].attributes('title')).toBe('Result from the build of ' + WHEN)
+        const rows = all(w, 'draft-readiness-row')
+        expect(rows[0].find('[data-testid="draft-readiness-changed-tag"]').exists()).toBe(true)
+        expect(rows[0].find('[data-testid="draft-readiness-tag"]').attributes('style')).toContain('#d03050')
+        expect(rows[1].find('[data-testid="draft-readiness-changed-tag"]').exists()).toBe(false)
+        expect(rows[2].find('[data-testid="draft-readiness-changed-tag"]').exists()).toBe(false)
+        expect(w.text()).not.toMatch(/\bfixed\b/i)
+        w.unmount()
+    })
+    it('(e2) outdated with no open must-fix row: no Changed tag (FDAW-537)', async () => {
+        const { w } = await mountCard(with_({ job: { state: 'BUILT', attempt: 1, startedAt: '2026-11-13T06:00:00Z' },
+            changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: ['doclevel:' + U1] },
+            readiness: { ruleSetVersion: '6', rows: [SUPPLIER_PASS, DEVICE, AUTHOR] } }))
+        expect(testid(w, 'draft-readiness-stale').text()).toBe(READINESS_STALE_OUTDATED_TEXT)
+        noChanged(w)
         w.unmount()
     })
     it('(f) finish: the new build brings normal rows (mounted twice, not setProps)', async () => {
         const before = await mountCard(with_({ job: { state: 'BUILT', attempt: 2, startedAt: '2026-11-13T07:00:00Z' } }))
         expect(testid(before.w, 'draft-readiness-stale').text()).toBe(REBUILDING)
+        noChanged(before.w)
         before.w.unmount()
         const after = await mountCard(with_({ job: { state: 'BUILT', attempt: 2, startedAt: '2026-11-13T07:00:00Z' },
             build: { ...D.build, builtAt: '2026-11-13T07:01:00.000Z' },
@@ -116,12 +143,14 @@ describe('FDAW-401 3.1: stale readiness rows', () => {
         expect(testid(after.w, 'draft-readiness-stale').exists()).toBe(false)
         expect(all(after.w, 'draft-readiness-stale-tag').length).toBe(0)
         expect(all(after.w, 'draft-readiness-text')[0].text()).toBe('Supplier name: Pass')
+        noChanged(after.w)
         after.w.unmount()
     })
     it('(h) readiness null while REQUESTED: unchecked line, no stale header', async () => {
         const { w } = await mountCard(with_({ job: { state: 'REQUESTED', attempt: 2 }, readiness: null }))
         expect(testid(w, 'draft-readiness-unchecked').exists()).toBe(true)
         expect(testid(w, 'draft-readiness-stale').exists()).toBe(false)
+        noChanged(w)
         w.unmount()
     })
 })

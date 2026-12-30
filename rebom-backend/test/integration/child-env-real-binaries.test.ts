@@ -119,6 +119,36 @@ describe('the real tools with the environment of their row', () => {
         expectToolEnvironment(rec.calls[1], ChildTool.CYCLONEDX_CLI);
     });
 
+    it('FDAW-499 a test 4: the planted SPDX, stripped before conversion, converts to a document with no s3cretH anywhere', async () => {
+        // Design 3.1: the same input unstripped gives the converted fixture spdx-input-strip/spdx-sample-planted.converted.cdx.json,
+        // whose zlib group holds u:s3cretH@ghcr.io (pinned in test/unit/spdxConvertInputStrip.test.ts).
+        const planted = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'spdx-input-strip', 'spdx-sample-planted.json'), 'utf8'));
+
+        const result = await SpdxService.convertSpdxToCycloneDx(planted);
+
+        expect(result.error).toBeUndefined();
+        expect(result.success).toBe(true);
+        expect(JSON.stringify(result.convertedBom)).not.toContain('s3cretH');
+        const zlib = result.convertedBom.components.find((c: any) => c.name === 'zlib');
+        expect(zlib.purl).toBe('pkg:oci/n@1.0.0?repository_url=ghcr.io/ns');
+        expect(rec.calls.map((c) => c.cmd)).toStrictEqual(['rearm', 'cyclonedx-cli']);
+    });
+
+    it('FDAW-499 a test 4, kept row: a login in a qualifier outside the three URL qualifiers still reaches group', async () => {
+        // The child a record entry (design 3.4) keeps a scheme-less login in any purl qualifier other than repository_url,
+        // download_url and vcs_url, and says it can still reach fields the converter derives, such as group. This row
+        // keeps that text and the code matched: if the rule or the converter changes, the record entry must change too.
+        const doc = spdx();
+        doc.packages[0].externalRefs[0].referenceLocator = 'pkg:oci/x@1.0.0?foo=keptuser:keptpw@ghcr.io/ns';
+
+        const result = await SpdxService.convertSpdxToCycloneDx(doc);
+
+        expect(result.error).toBeUndefined();
+        expect(result.success).toBe(true);
+        const component = result.convertedBom.components.find((c: any) => c.name === 'left-pad');
+        expect(component.group).toContain('keptuser:keptpw@ghcr.io');
+    });
+
     it('T-1200 score: rearm bomutils score gives a report with the REARM_BOM environment', async () => {
         const bom = fs.readFileSync(path.join(FIXTURES, 'score', 'full.cdx.json'), 'utf8');
 
