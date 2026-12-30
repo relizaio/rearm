@@ -289,6 +289,69 @@ describe('with package rules', () => {
     })
 })
 
+describe('what an assignment and sharing do to package exclusions', () => {
+    const NOT_APPLIED = (org: string) => `Package exclusions of ${org} are not applied on a shared Dependency-Track: all its packages, private ones included, are `
+        + 'then asked about at public registries by name and, if a Trivy server is configured, sent to it.'
+    const LEFT = 'This Dependency-Track still holds packages and package exclusions of an organization that used it before. After this step the '
+        + 'exclusions are replaced or removed, and Dependency-Track then asks public registries about the packages left there by name and, if a Trivy '
+        + 'server is configured, sends them to it. To prevent this, have the instance reset first by whoever deploys ReARM (documentation: To reset an '
+        + 'instance). This text no longer appears once ReARM has noticed the new instance, after about ten minutes.'
+    const FINDINGS = FIRST_SCAN.split('\n\n')[0] + '\n\n'
+    const holds = (name: string, sharing: 'EXCLUSIVE' | 'SHARED', of: string | null, organizations: any[] = []) =>
+        instance(name, sharing, organizations, { packageExclusionsOrganization: of })
+    const NOT_CHOSEN = 'Acme will be assigned to two. It is not scanned there yet: it had a connection to a Dependency-Track of its own, and scanning starts when '
+        + 'an administrator of Acme presses "Use the internal Dependency-Track" on its Integrations page. Its administrators see a warning that says so.\n\n'
+
+    it('first, shared: one sentence says what leaves, not two', () => {
+        const text = assignText(ACME, holds('two', 'SHARED', null), undefined, 'INTERNAL', null, false)
+        expect(text).toBe('Acme will be scanned by two: its SBOM data is uploaded there.\n\n' + FINDINGS + NOT_APPLIED('Acme') + '\n\n' + ROW_2)
+        expect(text).not.toContain('The internal Dependency-Track asks public package registries')
+    })
+
+    it.each([
+        ['a move to a shared instance', 'EXCLUSIVE', 'INTERNAL', MOVE, ROW_4],
+        ['a move between shared ones', 'SHARED', 'INTERNAL', MOVE, ROW_6],
+        ['a move with an external Dependency-Track', 'EXCLUSIVE', 'EXTERNAL', EXTERNAL_ON_TWO, ROW_4],
+        ['an assignment with an external Dependency-Track', undefined, 'EXTERNAL', EXTERNAL_ON_TWO, ROW_2],
+        ['an assignment before the internal one is chosen', undefined, 'NOT_CHOSEN', NOT_CHOSEN, ROW_2]
+    ] as const)('%s', (_name, fromSharing, use, start, end) => {
+        const from = fromSharing && holds('one', fromSharing, 'u-acme', [ACME])
+        expect(assignText(ACME, holds('two', 'SHARED', null), from, use, null, false)).toBe(start + NOT_APPLIED('Acme') + '\n\n' + end)
+        expect(assignText(ACME, holds('two', 'SHARED', null), from, use, null, true)).toContain(start + NOT_APPLIED('Acme') + '\n\n')
+    })
+
+    it('to an exclusive instance: the texts without it', () => {
+        expect(assignText(ACME, holds('two', 'EXCLUSIVE', null), undefined, 'INTERNAL', null, false)).toBe(SCANNED_BY_TWO + ROW_1)
+        expect(assignText(ACME, holds('two', 'EXCLUSIVE', null), holds('one', 'SHARED', null, [ACME]), 'INTERNAL', null, false)).toBe(MOVE + ROW_5)
+        expect(assignText(ACME, holds('two', 'EXCLUSIVE', null), undefined, 'EXTERNAL', null, false)).toBe(EXTERNAL_ON_TWO + ROW_1)
+    })
+
+    it('to an instance that still holds those of another organization', () => {
+        expect(assignText(ACME, holds('two', 'EXCLUSIVE', 'u-beta'), undefined, 'INTERNAL', null, false)).toBe(SCANNED_BY_TWO + LEFT + '\n\n' + ROW_1)
+        expect(assignText(ACME, holds('two', 'SHARED', 'u-beta'), holds('one', 'EXCLUSIVE', 'u-acme', [ACME]), 'INTERNAL', null, false))
+            .toBe(MOVE + NOT_APPLIED('Acme') + '\n\n' + LEFT + '\n\n' + ROW_4)
+    })
+
+    it('not when they are its own, nor those of an organization that is still there', () => {
+        expect(assignText(ACME, holds('two', 'EXCLUSIVE', 'u-acme'), undefined, 'INTERNAL', null, false)).not.toContain(LEFT)
+        expect(assignText(ACME, holds('two', 'SHARED', 'u-beta', [BETA]), undefined, 'INTERNAL', null, false)).not.toContain(LEFT)
+    })
+
+    it.each([false, true])('an instance is set to shared, package rules %s', packageRules => {
+        const before = (organizations: any[]) => sharingText(instance('one', 'EXCLUSIVE', organizations), packageRules)
+        const text = (of: string | null, organizations: any[]) => sharingText(holds('one', 'EXCLUSIVE', of, organizations), packageRules)
+        expect(text('u-acme', [ACME])).toBe(before([ACME]) + '\n\n' + NOT_APPLIED('Acme'))
+        expect(text(null, [ACME, BETA])).toBe(before([ACME]) + '\n\n' + NOT_APPLIED('Acme') + '\n\n' + NOT_APPLIED('Beta'))
+        expect(text('u-beta', [ACME])).toBe(before([ACME]) + '\n\n' + NOT_APPLIED('Acme') + '\n\n' + LEFT)
+        expect(text('u-beta', [])).toBe(before([]) + '\n\n' + LEFT)
+        expect(text(null, [])).toBe(before([]))
+    })
+
+    it.each([false, true])('an instance is set to exclusive, package rules %s: nothing of it', packageRules => {
+        expect(sharingText(holds('one', 'SHARED', 'u-beta', [ACME]), packageRules)).toBe(sharingText(instance('one', 'SHARED', [ACME]), packageRules))
+    })
+})
+
 describe('the hint on instances', () => {
     const START = 'Instances are created in the deployment configuration (the Helm values or the Compose overlay), not here. One more instance is '
         + 'one more Dependency-Track API server (about 2 GB of memory and 4 cores) with its own database (4 GB or more) and its own copy of the '

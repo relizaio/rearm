@@ -3,10 +3,12 @@
 // an organization goes to the internal Dependency-Track or deletes the connection to its own.
 import { describe, expect, it } from 'vitest'
 import { deleteDtrackText, notScannedText, orgScanAlerts, scanAlertText, useInternalText, type InternalDtrackScanProfileAlert, type InternalDtrackScanProfileAlertKind } from './internalDtrack'
+import { formatTime } from './licensePolicy'
+import type { PackageExclusions } from './packageExclusions'
 
 const KINDS: InternalDtrackScanProfileAlertKind[] = ['SETTINGS_INVALID', 'GITHUB_TOKEN_MISSING', 'TRIVY_TOKEN_REFUSED', 'TRIVY_UNREACHABLE',
-    'TRIVY_UNEXPECTED_RESPONSE', 'PASS_FAILING', 'DOWNLOAD_FAILED', 'DOWNLOAD_LATE', 'NEWER_VERSION']
-const EMPTY = { problem: null, step: null, error: null, httpStatus: null, source: null, extension: null, configKey: null,
+    'TRIVY_UNEXPECTED_RESPONSE', 'PASS_FAILING', 'DOWNLOAD_FAILED', 'DOWNLOAD_LATE', 'IDENTIFY_LATE', 'NEWER_VERSION']
+const EMPTY = { since: null, problem: null, step: null, error: null, httpStatus: null, source: null, extension: null, configKey: null,
     timeBudgetUsedUp: null, tokenSent: null }
 const text = (kind: string, more: Partial<InternalDtrackScanProfileAlert> = {}) =>
     scanAlertText({ ...EMPTY, kind: kind as InternalDtrackScanProfileAlertKind, ...more })
@@ -40,6 +42,9 @@ describe('the alert for a global administrator', () => {
         + 'without Trivy. Check the Secret and its token key, then restart the backend.'
     const FROM = (source: string) => `The last download of vulnerability data${source} failed. Dependency-Track tries again daily. Until a `
         + `download succeeds, vulnerability data${source} is missing or out of date.`
+    const NOT_MARKED = (since: string) => `Dependency-Track has not marked its stored packages by the package exclusions${since}. Of the packages `
+        + 'uploaded earlier, newly listed ones are still sent to Trivy, and ones taken off the list are still not checked by Trivy. ReARM keeps '
+        + 'trying. Details are in the backend log.'
     const PASS = (details: string) => `The scanning configuration cannot be applied or checked${details}. Details are in the backend log.`
     it.each([
         ['SETTINGS_INVALID', {}, `${NOT_IN_EFFECT}. ${CORRECT}`],
@@ -58,7 +63,14 @@ describe('the alert for a global administrator', () => {
         ['DOWNLOAD_FAILED', {}, FROM('')],
         ['DOWNLOAD_LATE', {}, 'Vulnerability data is not complete two hours after the configuration was applied. Findings can be incomplete; '
             + 'known findings are kept meanwhile.'],
-        ['NEWER_VERSION', {}, 'The instance was configured by a newer ReARM version; this version does not check it.'],
+        ['NEWER_VERSION', {}, 'The instance was configured by a newer ReARM version; this version does not check it. Until that version runs '
+            + 'again, uploads of organizations whose package exclusions are not on the instance wait, and their SBOM checks are refused.'],
+        ['IDENTIFY_LATE', { since: '2026-12-01T10:00:00Z' }, NOT_MARKED(`, waiting since ${formatTime('2026-12-01T10:00:00Z')}`)],
+        ['IDENTIFY_LATE', {}, NOT_MARKED('')],
+        ['PASS_FAILING', { step: 'PATTERN_READ' }, PASS(': reading the package exclusions on the instance')],
+        ['PASS_FAILING', { step: 'PATTERN_WRITE' }, PASS(': writing the package exclusions to the instance')],
+        ['PASS_FAILING', { step: 'IDENTIFY_READ' }, PASS(': reading whether the stored packages are marked by the package exclusions')],
+        ['PASS_FAILING', { step: 'IDENTIFY_START' }, PASS(': having the stored packages marked by the package exclusions')],
         ['A_LATER_KIND', {}, 'A_LATER_KIND']
     ])('%s, %o', (kind, more, expected) => expect(text(kind, more)).toBe(expected))
 
@@ -105,12 +117,18 @@ describe('the alert for the administrators of an organization', () => {
         expect(orgScanAlerts([kind])).toEqual([{ kind, text: expected }])
     })
 
+    it('IDENTIFY_LATE: what is and is not sent meanwhile, after an entry was added and after one was removed', () => {
+        expect(orgScanAlerts(['IDENTIFY_LATE'])).toEqual([{ kind: 'IDENTIFY_LATE', text: 'Marking the packages uploaded earlier by your package exclusions does '
+            + 'not succeed: newly listed ones are still sent to Trivy, and ones taken off the list are still not checked by Trivy. Contact the '
+            + 'administrator of this ReARM installation.' }])
+    })
+
     it('NEWER_VERSION and a kind this build does not know: nothing', () => {
         expect(orgScanAlerts(['NEWER_VERSION', 'A_LATER_KIND' as InternalDtrackScanProfileAlertKind])).toEqual([])
     })
 
     it('the same sentence once, under the first kind that has it', () => {
-        expect(orgScanAlerts(KINDS).map(a => a.kind)).toEqual(['SETTINGS_INVALID', 'GITHUB_TOKEN_MISSING', 'TRIVY_TOKEN_REFUSED', 'PASS_FAILING', 'DOWNLOAD_FAILED'])
+        expect(orgScanAlerts(KINDS).map(a => a.kind)).toEqual(['SETTINGS_INVALID', 'GITHUB_TOKEN_MISSING', 'TRIVY_TOKEN_REFUSED', 'PASS_FAILING', 'DOWNLOAD_FAILED', 'IDENTIFY_LATE'])
     })
 })
 
@@ -148,6 +166,13 @@ describe('before an organization uses the internal Dependency-Track', () => {
     })
     it('without one: nothing about a connection that is removed', () => {
         expect(useInternalText(false, CHECK, false).split('\n\n')).toEqual([USES, SCANNING, RULES, policies(''), BACK, REGISTRIES])
+    })
+    it('the package exclusions stand directly after what leaves the installation', () => {
+        const shared: PackageExclusions = { exclusions: [], revision: 'r', dependencyTrackState: 'SHARED', dependencyTrackAppliedAt: null, packageCount: 4, coveredCount: 0 }
+        expect(useInternalText(true, { ...CHECK, targetHasData: false, licenseList: 'NO_LIST' }, true, shared).split('\n\n').at(-1)).toBe(REGISTRIES
+            + ' This organization is on a shared internal Dependency-Track: package exclusions are not applied there, so this holds for all its packages.')
+        expect(useInternalText(false, CHECK, false, { ...shared, dependencyTrackState: 'APPLIED' }).split('\n\n').at(-1)).toBe(REGISTRIES
+            + ' This organization has no package exclusions. Enter the namespaces and names of your private packages under Package exclusions before you switch.')
     })
     it('an edition with package rules names those of the instance, one without them says nothing', () => {
         expect(useInternalText(false, CHECK, true).split('\n\n')[3]).toBe(policies(', and its package rules apply'))

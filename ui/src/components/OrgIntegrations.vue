@@ -269,6 +269,11 @@
                             </button>
                         </template>
 
+                        <!-- whatever scans the organization: the list can be entered before an internal Dependency-Track is there. One
+                             element for every form of the card, so that a change of the form does not close its window -->
+                        <PackageExclusions v-if="card.id === 'DEPENDENCYTRACK'" :key="orguuid" class="muted-12" :org="orguuid" :editable="isOrgAdmin"
+                            :uses-internal="dtrackStatus?.mode === 'INTERNAL'" :follows="scanningReads" />
+
                         <!-- Once a messaging channel is configured, events only
                              reach it when a subscription routes them there.
                              Applies to every channel card (Slack/Teams/Email/
@@ -948,10 +953,13 @@ import {
     type DependencyTrackInstance, type DependencyTrackMoveCheck, type DependencyTrackStatus, type InternalDtrackScanProfileAlertKind
 } from '../utils/internalDtrack'
 import { readMoveCheck, scanningChanges } from '../utils/internalDtrackApi'
+import type { PackageExclusions as PackageExclusionList } from '../utils/packageExclusions'
+import { readPackageExclusions } from '../utils/packageExclusionsApi'
 import { DEPENDENCY_TRACK_LICENSE_POLICY_QUERY, type LicensePolicy } from '../utils/licensePolicy'
 import LicensePolicyLine from './LicensePolicyLine.vue'
 import OrgInternalDtrackPolicies from './OrgInternalDtrackPolicies.vue'
 import DtrackBatchesAtRest from './DtrackBatchesAtRest.vue'
+import PackageExclusions from './PackageExclusions.vue'
 import { BATCHES_LOAD_ERROR, forceReuploadQuestion, loadBatchesAtRest, type BatchAtRest } from '../utils/incompleteScan'
 import WebhooksOfOrg from './WebhooksOfOrg.vue'
 import OrgGlobalPrValidationRules from './OrgGlobalPrValidationRules.vue'
@@ -1700,6 +1708,15 @@ async function onDeleteBaseInstance(card: CardConfig) {
     }
 }
 
+/** undefined when the list cannot be read, also from a backend without it: the question then says nothing about it. */
+async function readExclusionsForMove(org: string): Promise<PackageExclusionList | undefined> {
+    try {
+        return await readPackageExclusions(org)
+    } catch (err) {
+        if (!isSchemaDriftError(err)) console.error(err)
+    }
+}
+
 /**
  * Asks, and has the internal Dependency-Track scan the organization from then on. The text comes from what is read now: an
  * integration that somebody else entered since the page was opened is removed too, so it has to be named.
@@ -1710,7 +1727,7 @@ async function useInternalDtrack() {
     dtrackMoving.value = true
     try {
         await loadDtrackStatus()
-        const check = await loadMoveCheck()
+        const [check, exclusions] = await Promise.all([loadMoveCheck(), readExclusionsForMove(org)])
         if (org !== orguuid.value) return
         // somebody else pressed the button since the page was opened; the check is not asked for then
         if (dtrackStatus.value?.mode === 'INTERNAL') throw new Error(CHOICE_GONE_TEXT)
@@ -1718,7 +1735,7 @@ async function useInternalDtrack() {
         if (check === 'UNSUPPORTED' || !check.canUseInternal) throw new Error(CHOICE_GONE_TEXT)
         const result = await Swal.fire({
             titleText: `${USE_INTERNAL}?`,
-            text: useInternalText(dtrackStatus.value.mode === 'EXTERNAL', check, isProEdition(props.installationType)),
+            text: useInternalText(dtrackStatus.value.mode === 'EXTERNAL', check, isProEdition(props.installationType), exclusions),
             icon: 'warning',
             showCancelButton: true,
             confirmButtonText: 'Yes, use it',
@@ -2560,8 +2577,12 @@ async function reanalyzeDtrack() {
 }
 
 // ---- Data loaders ----------------------------------------------------------
+/** how often the page was read again */
+const scanningReads = ref(0)
+
 async function loadConfiguredIntegrations(useCache: boolean) {
     const cachePolicy: FetchPolicy = useCache ? 'cache-first' : 'network-only'
+    if (!useCache) scanningReads.value++
     await loadDtrackStatus()
     void loadMoveCheck()
     void loadOrgInstance()

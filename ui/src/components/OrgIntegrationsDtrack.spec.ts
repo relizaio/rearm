@@ -61,6 +61,8 @@ let moveCheck: any
 let kinds: any
 /** the batches at rest; an Error is a failed query */
 let batches: any
+/** the package exclusions; an Error is a refused query, by default as of a backend without them */
+let exclusions: any
 
 const mounted: VueWrapper[] = []
 async function mountCard (served: any, props: Record<string, any> = {}) {
@@ -82,6 +84,7 @@ beforeEach(() => {
     moveCheck = new Error('Validation error')
     kinds = []
     batches = []
+    exclusions = new Error('Validation error: packageExclusions')
     query.mockImplementation(async (o: any) => {
         switch (operation(o)) {
         case 'dependencyTrackStatus':
@@ -99,6 +102,9 @@ beforeEach(() => {
         case 'dependencyTrackBucketsAtRest':
             if (batches instanceof Error) throw batches
             return { data: { dependencyTrackBucketsAtRest: await batches } }
+        case 'packageExclusions':
+            if (exclusions instanceof Error) throw exclusions
+            return { data: { packageExclusions: exclusions } }
         case 'dependencyTrackLicensePolicy':
             if (policy instanceof Error) throw policy
             return { data: { dependencyTrackLicensePolicy: policy } }
@@ -1115,5 +1121,78 @@ describe('moving to the internal Dependency-Track', () => {
         await flushPromises()
         expect(mutationsSent()).toEqual(['createIntegration'])
         expect(scanningChanges.value).toBe(before + 1)
+    })
+})
+
+describe('package exclusions on the card', () => {
+    const BLOCK = '[data-testid="package-exclusions"]'
+    const LIST = { exclusions: [{ field: 'NAMESPACE', match: 'EXACT', value: '@acme', effects: ['NO_OUTSIDE_LOOKUP'], matchCount: 2 }], revision: 'r1',
+        dependencyTrackState: 'APPLIED', dependencyTrackAppliedAt: '2026-12-01T10:00:00Z', packageCount: 5, coveredCount: 2 }
+    const CAN = { canUseInternal: true, targetHasData: true, licenseList: 'IN_EFFECT' }
+    const reads = () => query.mock.calls.filter(c => operation(c[0]) === 'packageExclusions').map(c => c[0].variables)
+    const FORMS: [string, any][] = [['internal', INTERNAL], ['external', EXTERNAL], ['none', NONE], ['without the status', new Error('down')]]
+
+    it.each(FORMS)('%s: are there in every state, once, read once', async (_name, served) => {
+        for (const state of ['NOT_ASSIGNED', 'SHARED', 'WAITING', 'IDENTIFYING', 'IDENTIFY_LATE', 'APPLIED']) {
+            query.mockClear()
+            exclusions = { ...LIST, dependencyTrackState: state }
+            const { card } = await mountCard(served)
+            expect(card().findAll(BLOCK), state).toHaveLength(1)
+            expect(reads(), state).toEqual([{ org: ORG }])
+            mounted.splice(0).forEach(w => w.unmount())
+        }
+    })
+
+    it.each(FORMS)('%s: nothing from a backend without them, and no error', async (_name, served) => {
+        const { card } = await mountCard(served)
+        expect(card().find(BLOCK).exists()).toBe(false)
+        expect(vi.mocked(console.error).mock.calls.filter(c => String(c[0]).includes('packageExclusions'))).toEqual([])
+    })
+
+    it('only an organization that uses the internal one reads that its uploads wait', async () => {
+        exclusions = { ...LIST, dependencyTrackState: 'WAITING' }
+        for (const [served, isWaiting] of [[INTERNAL, true], [EXTERNAL, false], [NONE, false]] as const) {
+            const { card } = await mountCard(served)
+            expect(card().find(BLOCK).text().includes('Uploads of this organization wait')).toBe(isWaiting)
+            mounted.splice(0).forEach(w => w.unmount())
+        }
+    })
+
+    it('a member who is no administrator sees the list and cannot change it', async () => {
+        exclusions = LIST
+        const { card } = await mountCard(INTERNAL, { isOrgAdmin: false })
+        expect(card().find('[data-testid="open-package-exclusions"]').text()).toBe('Show')
+    })
+
+    it('another organization starts with its own', async () => {
+        exclusions = LIST
+        const { page, card } = await mountCard(INTERNAL)
+        exclusions = new Error('Validation error')
+        await page.setProps({ orguuid: '22222222-2222-4222-8222-222222222222' })
+        await flushPromises()
+        expect(card().find(BLOCK).exists()).toBe(false)
+    })
+
+    it('the question before the move is asked with the list of that moment, and the list is read again after it', async () => {
+        moveCheck = CAN
+        exclusions = LIST
+        const { card } = await mountCard({ ...EXTERNAL, internalState: 'READY' })
+        exclusions = { ...LIST, dependencyTrackState: 'WAITING' }
+        fire.mockResolvedValue({ isConfirmed: true })
+        mutate.mockImplementation(async () => { status = INTERNAL; return { data: { useInternalDependencyTrack: true } } })
+        await card().find('[data-testid="dtrack-use-internal"]').trigger('click')
+        await flushPromises()
+        expect(fire.mock.calls[0][0].text).toMatch(/are not carried over\. The entry under Package exclusions is not yet in effect on the internal Dependency-Track\. Wait until that block reads applied before you switch\.$/)
+        expect(reads()).toHaveLength(3)
+        expect(card().find(BLOCK).text()).toContain('Uploads of this organization wait')
+    })
+
+    it.each([['the backend has none', new Error('Validation error')], ['they cannot be read', new Error('down')]])('the question before the move without a word on them when %s', async (_name, served) => {
+        moveCheck = CAN
+        exclusions = served
+        const { card } = await mountCard({ ...EXTERNAL, internalState: 'READY' })
+        await card().find('[data-testid="dtrack-use-internal"]').trigger('click')
+        await flushPromises()
+        expect(fire.mock.calls[0][0].text).toMatch(/are not carried over\.$/)
     })
 })
