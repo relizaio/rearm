@@ -1,5 +1,7 @@
 import gql from 'graphql-tag'
 import { joinParagraphs } from './confirmation'
+import { formatTime } from './licensePolicy'
+import { exclusionsAtMoveText, type PackageExclusions } from './packageExclusions'
 
 // The internal Dependency-Track of an installation: how one organization is routed to it (any member), the instance it
 // is assigned to (its administrators) and the state and the organizations of each instance (global administrators), with
@@ -198,8 +200,9 @@ export const ASKS_REGISTRIES_TEXT = 'The internal Dependency-Track asks public p
  *
  * @param isExternal whether it has an external integration, which is removed in the same step
  * @param packageRules whether this edition has package rules
+ * @param exclusions the package exclusions of the organization; undefined when they could not be read
  */
-export function useInternalText (isExternal: boolean, check: DependencyTrackMoveCheck, packageRules: boolean): string {
+export function useInternalText (isExternal: boolean, check: DependencyTrackMoveCheck, packageRules: boolean, exclusions?: PackageExclusions): string {
     return joinParagraphs(
         'This organization will use the internal Dependency-Track.' + (isExternal
             ? ' The connection to your own Dependency-Track is removed in the same step: ReARM forgets its address and key. '
@@ -222,7 +225,7 @@ export function useInternalText (isExternal: boolean, check: DependencyTrackMove
             + 'a release with a package that was never scanned waits. If the data does not load, this stays so; a global administrator sees the '
             + 'cause under System Settings.',
         licenseListText(check.licenseList, packageRules),
-        `${ASKS_REGISTRIES_TEXT} Patterns for private packages set in your own Dependency-Track are not carried over.`)
+        `${ASKS_REGISTRIES_TEXT} Patterns for private packages set in your own Dependency-Track are not carried over. ${exclusionsAtMoveText(exclusions)}`.trim())
 }
 
 function licenseListText (state: DtrackMoveLicenseListState | null, packageRules: boolean): string {
@@ -266,6 +269,11 @@ export interface InternalDtrackInstance {
     organizationCount: number
     sharing: InternalDtrackSharing
     organizations: InternalDtrackOrganization[]
+    /**
+     * Whose package exclusions are, or can still be, on the instance, also after that organization left it; null for nobody's,
+     * undefined from a backend without package exclusions.
+     */
+    packageExclusionsOrganization?: string | null
 }
 
 export interface InternalDtrackOrganization {
@@ -290,15 +298,18 @@ export const INTERNAL_DTRACK_INSTANCES_QUERY = gql`
         internalDependencyTrackInstances {
             ${INSTANCE_FIELDS}
             organizations { internalNotUsedSince } #additive-field
+            packageExclusionsOrganization #additive-field
         }
     }`
 
 export type InternalDtrackScanProfileAlertKind = 'SETTINGS_INVALID' | 'GITHUB_TOKEN_MISSING' | 'TRIVY_TOKEN_REFUSED'
-    | 'TRIVY_UNREACHABLE' | 'TRIVY_UNEXPECTED_RESPONSE' | 'PASS_FAILING' | 'DOWNLOAD_FAILED' | 'DOWNLOAD_LATE' | 'NEWER_VERSION'
+    | 'TRIVY_UNREACHABLE' | 'TRIVY_UNEXPECTED_RESPONSE' | 'PASS_FAILING' | 'DOWNLOAD_FAILED' | 'DOWNLOAD_LATE'
+    | 'IDENTIFY_LATE' | 'NEWER_VERSION'
 
 /** One thing that is wrong now with the scanning of an instance. The fields after kind are null where they do not apply. */
 export interface InternalDtrackScanProfileAlert {
     kind: InternalDtrackScanProfileAlertKind
+    since: string | null
     problem: string | null
     step: string | null
     error: string | null
@@ -320,7 +331,7 @@ export const INTERNAL_DTRACK_SCAN_ALERTS_QUERY = gql`
     query internalDtrackScanProfileAlerts {
         internalDependencyTrackInstances {
             name
-            scanProfileAlerts { kind problem step error httpStatus source extension configKey timeBudgetUsedUp tokenSent }
+            scanProfileAlerts { kind since problem step error httpStatus source extension configKey timeBudgetUsedUp tokenSent }
         }
     }`
 
@@ -424,6 +435,10 @@ const SETTING_PROBLEM: Record<string, { words: string, toDo: string, isTrivy: bo
 }
 
 const STEP_TEXT: Record<string, string> = {
+    PATTERN_READ: 'reading the package exclusions on the instance',
+    PATTERN_WRITE: 'writing the package exclusions to the instance',
+    IDENTIFY_READ: 'reading whether the stored packages are marked by the package exclusions',
+    IDENTIFY_START: 'having the stored packages marked by the package exclusions',
     SECRET: 'storing a token in Dependency-Track',
     EXTENSION_LIST: 'reading the list of extensions',
     CONFIG_SCHEMA: 'reading what an extension can be configured with',
@@ -486,7 +501,13 @@ export function scanAlertText (a: InternalDtrackScanProfileAlert): string {
     case 'DOWNLOAD_LATE':
         return 'Vulnerability data is not complete two hours after the configuration was applied. Findings can be incomplete; known '
             + 'findings are kept meanwhile.'
-    case 'NEWER_VERSION': return 'The instance was configured by a newer ReARM version; this version does not check it.'
+    case 'IDENTIFY_LATE':
+        return `Dependency-Track has not marked its stored packages by the package exclusions${a.since ? `, waiting since ${formatTime(a.since)}` : ''}. Of the `
+            + 'packages uploaded earlier, newly listed ones are still sent to Trivy, and ones taken off the list are still not checked by Trivy. '
+            + 'ReARM keeps trying. Details are in the backend log.'
+    case 'NEWER_VERSION':
+        return 'The instance was configured by a newer ReARM version; this version does not check it. Until that version runs again, uploads of '
+            + 'organizations whose package exclusions are not on the instance wait, and their SBOM checks are refused.'
     default: return a.kind
     }
 }
@@ -505,7 +526,9 @@ const ORG_SCAN_ALERT_TEXT: Partial<Record<InternalDtrackScanProfileAlertKind, st
     TRIVY_UNEXPECTED_RESPONSE: ORG_TRIVY_TEXT,
     PASS_FAILING: 'ReARM cannot check or apply the scanning configuration of your Dependency-Track instance at the moment.' + CONTACT,
     DOWNLOAD_FAILED: ORG_DOWNLOAD_TEXT,
-    DOWNLOAD_LATE: ORG_DOWNLOAD_TEXT
+    DOWNLOAD_LATE: ORG_DOWNLOAD_TEXT,
+    IDENTIFY_LATE: 'Marking the packages uploaded earlier by your package exclusions does not succeed: newly listed ones are still sent to Trivy, '
+        + 'and ones taken off the list are still not checked by Trivy.' + CONTACT
 }
 
 /** What the administrators of an organization read: each sentence once, under the first kind that has it. */

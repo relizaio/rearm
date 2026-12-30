@@ -166,8 +166,8 @@ Dependency-Track evaluates a rule for one package at a time. The rule can read t
 | `resolved_license` | the license, if Dependency-Track knows it: `id`, `name`, `groups`, `is_osi_approved`, `is_fsf_libre`, `is_deprecated_id`, `is_custom` |
 | `license_name` | the name of a license that Dependency-Track does not know |
 | `license_expression` | a license expression, for example `MIT OR Apache-2.0` |
-| `published_at`, `latest_version`, `latest_version_published_at` | filled only when Dependency-Track could look the package up, and for a new package often only after its first check, see [After you save](#after-you-save). Empty for a package that the package exclusions of its organization cover. |
-| `is_internal` | true only for a package that the package exclusions of its organization cover |
+| `published_at`, `latest_version`, `latest_version_published_at` | filled only when Dependency-Track could look the package up, and for a new package often only after its first check, see [After you save](#after-you-save). Empty for a package that the [package exclusions](/integrations/dtrack#private-packages) of its organization cover. |
+| `is_internal` | true only for a package that the [package exclusions](/integrations/dtrack#private-packages) of its organization cover |
 | `classifier` | always `LIBRARY` |
 | hashes, `properties`, `scope` | always empty |
 

@@ -450,6 +450,8 @@ Never write `0.0.0.0/0` or `::/0` in `extraEgress`: it opens the private ranges 
 
 The list holds the addresses Dependency-Track is configured with. A host may redirect to another, and those are not listed: for example `packages.atlassian.com` to `maven.artifacts.atlassian.com`, `maven.google.com` to `dl.google.com` and `channels.nixos.org` to `releases.nixos.org`. For an allow list of exact host names it is a start and not complete. A missing registry host costs latest-version information only.
 
+The registries are asked about packages by name; see [Private packages](https://docs.rearmhq.com/integrations/dtrack.html#private-packages) in the documentation for how an organization keeps its own packages out.
+
 *The limits.*
 
 - A NetworkPolicy knows addresses and not host names. The hosts above sit on content delivery networks whose addresses change, so the policy cannot be narrowed to them: it keeps the pods away from private and in-cluster addresses, not from the public internet.
