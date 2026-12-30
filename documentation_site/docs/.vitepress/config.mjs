@@ -39,6 +39,7 @@ function sidebar() {
           {text: 'Signing exported SBOMs', link: '/workflows/signing-exported-sboms'},
           {text: 'Pull Requests', link: '/workflows/pull-requests'},
           {text: 'Committers & Commit Signing', link: '/workflows/committers'},
+          {text: 'Medical device setup as code', link: '/workflows/medical-device-setup-as-code'},
           {text: 'ReARM Pro Only', collapsed: false, items: [
             {text: 'DevOps: Instances & Delivery', link: '/workflows/devops'},
             {text: 'Supplier Intake over TEA', link: '/workflows/supplier-intake'},
