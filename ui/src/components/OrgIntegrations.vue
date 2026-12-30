@@ -1712,6 +1712,8 @@ async function useInternalDtrack() {
         await loadDtrackStatus()
         const check = await loadMoveCheck()
         if (org !== orguuid.value) return
+        // somebody else pressed the button since the page was opened; the check is not asked for then
+        if (dtrackStatus.value?.mode === 'INTERNAL') throw new Error(CHOICE_GONE_TEXT)
         if (!dtrackStatus.value || !check) throw new Error('Could not read how this organization is scanned. Nothing was changed.')
         if (check === 'UNSUPPORTED' || !check.canUseInternal) throw new Error(CHOICE_GONE_TEXT)
         const result = await Swal.fire({

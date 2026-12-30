@@ -1043,6 +1043,19 @@ describe('moving to the internal Dependency-Track', () => {
         expect(card().find(BUTTON).exists()).toBe(false)
     })
 
+    it('when somebody else moved it since the page was opened: says so, asks nothing, and shows the internal card', async () => {
+        moveCheck = CAN
+        const { card } = await mountCard(BESIDE)
+        status = INTERNAL
+        moveCheck = CANNOT
+        await press(card)
+        expect(fire).not.toHaveBeenCalled()
+        expect(mutate).not.toHaveBeenCalled()
+        expect(notify.mock.calls.map(c => c[0].content)).toEqual([
+            'This organization already uses the internal Dependency-Track, or none is assigned to it any more. Nothing was changed.'])
+        expect(card().text()).toContain('Internal Dependency-Track (managed by ReARM)')
+    })
+
     it('cannot be pressed twice', async () => {
         moveCheck = CAN
         const { card } = await mountCard(BESIDE)

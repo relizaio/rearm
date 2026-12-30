@@ -221,16 +221,17 @@ export function useInternalText (isExternal: boolean, check: DependencyTrackMove
             + 'data is loaded, packages ReARM already knows keep the vulnerabilities they have today, no new vulnerability is found for them, and '
             + 'a release with a package that was never scanned waits. If the data does not load, this stays so; a global administrator sees the '
             + 'cause under System Settings.',
-        licenseListText(check.licenseList),
+        licenseListText(check.licenseList, packageRules),
         `${ASKS_REGISTRIES_TEXT} Patterns for private packages set in your own Dependency-Track are not carried over.`)
 }
 
-function licenseListText (state: DtrackMoveLicenseListState | null): string {
+function licenseListText (state: DtrackMoveLicenseListState | null, packageRules: boolean): string {
     switch (state) {
     case 'NO_LIST':
     case 'INACTIVE':
-        return 'No license list is in effect on the internal Dependency-Track. After the move no license violation is reported, also for packages '
-            + 'you add later. Save and enforce a list first.'
+        return 'No license list is in effect on the internal Dependency-Track. After the move '
+            + (packageRules ? 'license violations are reported only by package rules with the violation type License' : 'no license violation is reported')
+            + ', also for packages you add later. Save and enforce a list first.'
     case 'NOT_IN_EFFECT':
         return 'A license list is saved on the internal Dependency-Track and is not in effect yet. Wait until it is.'
     default: return ''

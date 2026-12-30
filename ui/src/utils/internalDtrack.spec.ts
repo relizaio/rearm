@@ -163,6 +163,11 @@ describe('before an organization uses the internal Dependency-Track', () => {
     ])('%s', (_name, more, lines) => {
         expect(useInternalText(true, { ...CHECK, ...more } as any, false).split('\n\n').slice(5)).toEqual([...lines, REGISTRIES])
     })
+    it.each(['NO_LIST', 'INACTIVE'] as const)('%s, with package rules: a rule can still report license violations', licenseList => {
+        expect(useInternalText(true, { ...CHECK, licenseList }, true).split('\n\n')[5]).toBe('No license list is in effect on the internal Dependency-Track. '
+            + 'After the move license violations are reported only by package rules with the violation type License, also for packages you add later. '
+            + 'Save and enforce a list first.')
+    })
 })
 
 describe('before the external integration is deleted', () => {
