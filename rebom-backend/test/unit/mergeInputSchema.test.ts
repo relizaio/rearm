@@ -3,6 +3,35 @@ import { buildASTSchema, coerceInputValue, GraphQLInputType } from 'graphql';
 import typeDefs from '../../src/schema.graphql';
 import { MissingSbomReason } from '../../src/types';
 
+// FDAW-510 test 6: the store path of addBom with no database and no registry; every statement is recorded.
+const storeQueries = vi.hoisted(() => ({ calls: [] as { text: string, params?: any[] }[] }));
+vi.mock('../../src/utils', async (importOriginal) => {
+    const actual: any = await importOriginal();
+    const runQuery = async (text: string, params?: any[]) => {
+        storeQueries.calls.push({ text, params });
+        return /^INSERT/.test(text) ? { rows: [{ uuid: 'inserted', meta: params?.[1] }] } : { rows: [] as any[] };
+    };
+    return { ...actual, runQuery, withTransaction: async (fn: any) => fn({ query: runQuery }) };
+});
+vi.mock('../../src/bomRepository', async (importOriginal) => {
+    const actual: any = await importOriginal();
+    return { ...actual, allBomsBySerialNumber: vi.fn(async () => [] as any[]), bomById: vi.fn(async () => []) };
+});
+vi.mock('../../src/services/oci', async (importOriginal) => {
+    const actual: any = await importOriginal();
+    return {
+        ...actual,
+        pushToOci: vi.fn(async (tag: string) => ({ ociRepositoryName: 'rebom-artifacts-2026-12', fileSHA256Digest: `digest-of-${tag}`, originalSize: 10 })),
+        getMonthlyRepositoryName: () => 'rebom-artifacts-2026-12'
+    };
+});
+vi.mock('../../src/services/bom/bomProcessingService', async (importOriginal) => {
+    const actual: any = await importOriginal();
+    return { ...actual, getInitialEnrichmentStatus: vi.fn(async () => 'SKIPPED'), enrichBomAsync: vi.fn(async () => undefined) };
+});
+
+import { addBom } from '../../src/services/bom/bomAddService';
+
 /**
  * SCORE-40 (T-7, ADR-1, ADR-5): the merge options rebom's GraphQL schema accepts. The release node
  * facts and the placeholder entries take licenseExpression and licenseUrl; the request of the
@@ -128,6 +157,56 @@ describe('the merge input schema', () => {
             const fields = (schema.getType(type) as any).getFields();
             expect(String(fields['licenseExpression']?.type), type).toBe('String');
             expect(String(fields['licenseUrl']?.type), type).toBe('String');
+        }
+    });
+});
+
+/** FDAW-510 test 6: inputContexts on the merge options, never on a stored row's meta. */
+describe('the merge input schema: inputContexts', () => {
+    const SERIAL = 'urn:uuid:5100c0de-0000-4000-8000-000000000606';
+    const CONTEXT = { name: 'other', group: 'Demo Org', version: '1.0.0', belongsTo: 'DELIVERABLE', hash: 'sha256:abc', purl: 'pkg:generic/x@1', supplierName: 'Demo Org' };
+
+    it('accepts inputContexts entries of an id and a context, coerced as sent', () => {
+        const { value, errors } = coerce({ releaseRootIds: [SERIAL], inputContexts: [{ id: SERIAL, context: CONTEXT }] });
+
+        expect(errors).toStrictEqual([]);
+        expect(value.inputContexts).toHaveLength(1);
+        expect(value.inputContexts[0].id).toBe(SERIAL);
+        expect({ ...value.inputContexts[0].context }).toStrictEqual(CONTEXT);
+    });
+
+    it('refuses an entry without its id or its context, naming the field', () => {
+        expect(coerce({ inputContexts: [{ context: CONTEXT }] }).errors.map(([path]) => path)).toStrictEqual(['inputContexts.0']);
+        expect(coerce({ inputContexts: [{ id: SERIAL }] }).errors.map(([path]) => path)).toStrictEqual(['inputContexts.0']);
+    });
+
+    it('coerces a request without it, with no inputContexts key', () => {
+        const { value, errors } = coerce({ releaseRootIds: [SERIAL] });
+
+        expect(errors).toStrictEqual([]);
+        expect(value).not.toHaveProperty('inputContexts');
+    });
+
+    it('addCycloneDxBom stores no inputContexts in meta, for an upload and for a merge row', async () => {
+        for (const origin of ['UPLOAD', 'MERGE'] as const) {
+            storeQueries.calls.length = 0;
+            const doc = {
+                bomFormat: 'CycloneDX', specVersion: '1.6', serialNumber: SERIAL, version: 1,
+                metadata: { timestamp: '2026-12-24T00:00:00Z' },
+                components: [{ type: 'library', 'bom-ref': 'pkg:npm/left-pad@1.3.0', name: 'left-pad', version: '1.3.0', purl: 'pkg:npm/left-pad@1.3.0' }]
+            };
+            const rebomOptions: any = {
+                name: 'demo', group: 'Demo Org', version: '1.0.0', belongsTo: 'RELEASE', structure: 'FLAT', bomState: 'RAW',
+                stripBom: 'false', tldOnly: false, notes: '', storage: 'OCI', mod: 'raw',
+                inputContexts: [{ id: SERIAL, context: CONTEXT }]
+            };
+
+            await addBom({ bomInput: { format: 'CYCLONEDX', org: '00000000-0000-0000-0000-000000000510', bom: doc, rebomOptions } } as any, origin);
+
+            const inserts = storeQueries.calls.filter(c => c.text.startsWith('INSERT INTO rebom.boms'));
+            expect(inserts, origin).toHaveLength(1);
+            expect(inserts[0].params![1], origin).not.toHaveProperty('inputContexts');
+            expect(JSON.stringify(inserts[0].params), origin).not.toContain('inputContexts');
         }
     });
 });

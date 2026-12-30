@@ -143,7 +143,8 @@ describe('y comparisonRows (SAFE-69)', () => {
         expect(PARTS_INCOMPLETE_SUFFIX).toBe(' (incomplete: may be higher)')
         expect(PARTS_NOT_LOADED).toBe('not loaded')
         expect(LIVE_CLASS_TEXT).toBe('The current class of the component or product this release belongs to, read now: it was not'
-            + ' recorded with this release and is not part of finalized packages or exports.')
+            + ' recorded with this release. An FDA premarket package keeps the class current when it was built, in its'
+            + ' internal/ folder.')
         expect(COMPARISON_NOTE).toBe('Shown side by side only: ReARM draws no conclusion from these values, and levels of'
             + ' different schemes are not comparable. Supplier levels still pending review are not counted.')
     })

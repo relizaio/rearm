@@ -3,6 +3,7 @@ import graphqlClient from './graphql'
 import { holdsDocuments, isDocumentComponent } from './agentDocumentsView'
 import { notScannableReleaseTitle, notScannableCountLabel, type ArtifactNotScannable } from './artifactScanStatus'
 import { BOM_SCAN_STATES, type BomScanState } from './celConditionBuilder'
+import { scanBlockedText, type DtrackKeyState } from './dtrackKeyState'
 
 /**
  * Per-org cache of configuredBaseIntegrations. The list is keyed by org uuid;
@@ -135,7 +136,9 @@ export function releaseBomScanState (release: any): ReleaseBomScan | null {
  * submitted, so the dtrack-pending stage, which is derived from them, is skipped for a component that
  * holds documents (holdsDocuments).
  */
-export function getReleaseScanStatus (release: any, dtrackConfigured: boolean): ReleaseScanStatus {
+export function getReleaseScanStatus (release: any, dtrackConfigured: boolean, dtrackKey?: DtrackKeyState | null): ReleaseScanStatus {
+    // FDAW-526: while the org's Dependency-Track key refusal is stored, the two pending answers name it (same kind).
+    const blocked = scanBlockedText(dtrackKey)
     if (isScanNotApplicable(release)) {
         return { kind: 'not-applicable', label: '', title: 'Documents are not scanned for vulnerabilities' }
     }
@@ -153,6 +156,7 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean): 
         const hasDtrackPending = artifacts.some((a) => isBomDtrackPending(a))
         if (hasDtrackPending) {
             if (rejected) return rejectedStatus()
+            if (blocked) return { kind: 'dtrack-pending', label: 'Scan blocked', title: blocked }
             return {
                 kind: 'dtrack-pending',
                 label: 'DTrack pending',
@@ -173,6 +177,7 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean): 
     }
     if (!release?.metrics?.firstScanned) {
         if (rejected) return rejectedStatus()
+        if (blocked) return { kind: 'scan-pending', label: 'Scan blocked', title: blocked }
         return {
             kind: 'scan-pending',
             label: 'Scan pending',

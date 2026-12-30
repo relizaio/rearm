@@ -40,6 +40,8 @@ export const UNCHANGED_TEXT = '{n} levels unchanged'
 export const NO_LEVELS_TEXT = 'No safety levels are shown for this release.'
 export const NOT_AVAILABLE_TEXT = 'The safety impact report is not available in this edition.'
 export const PENDING_TEXT = '{n} levels uploaded on this release are pending review and are not counted'
+// FDAW-453: the singular form for exactly one pending level
+export const PENDING_TEXT_ONE = '1 level uploaded on this release is pending review and is not counted'
 export const TRUNCATED_TEXT = 'Showing the first {shown} of {total}; download the JSON for the same list.'
 export const ENTRIES_TRUNCATED_TEXT = 'Showing {shown} of {total} entries on this side, those that differ from the'
     + ' other side first; the change is computed over all of them.'
@@ -317,7 +319,7 @@ export const ALL_TEXTS: string[] = [
     TITLE, RECORD_NOTE, BASELINE_FDA_PACKAGE, BASELINE_PREVIOUS, BASELINE_NONE,
     BASELINE_NONE_CANCELLED, BASELINE_NOT_VISIBLE, BASELINE_LIVE_TEXT, BASELINE_INSTANT_PACKAGE, BASELINE_INSTANT_RELEASE,
     BASELINE_INSTANT_UNKNOWN, DECIDED_AFTER_BASELINE_FLAG, NOT_COMPARED_TEXT,
-    NO_CHANGES_TEXT, UNCHANGED_TEXT, NO_LEVELS_TEXT, NOT_AVAILABLE_TEXT, PENDING_TEXT, TRUNCATED_TEXT,
+    NO_CHANGES_TEXT, UNCHANGED_TEXT, NO_LEVELS_TEXT, NOT_AVAILABLE_TEXT, PENDING_TEXT, PENDING_TEXT_ONE, TRUNCATED_TEXT,
     ENTRIES_TRUNCATED_TEXT, MANUFACTURER_NOT_VISIBLE, CLASS_COLUMN_YOURS, CLASS_COLUMN_PARTS, DEVICE_PICTURE_TITLE, CHANGES_TITLE, DOWNLOAD_JSON_TEXT,
     ...Object.values(NOT_COMPARED_REASON_TEXTS), ASSET_LINE, BLUEPRINT_LINE, INVENTORY_PENDING_BANNER,
     INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER, DOWNLOAD_LOGGED_TEXT, FINDINGS_TITLE, DECISIONS_TITLE, CONCLUDED_DECISIONS_TITLE,

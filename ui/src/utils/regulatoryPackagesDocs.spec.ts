@@ -14,7 +14,7 @@ import {
 import { NOT_PRINTABLE, PRINT_BUTTON } from './documentPrint'
 import { bannedWordsIn } from './bannedWords'
 import { DOWNLOAD_TYPE_LABELS } from './downloadLog'
-import { READINESS_STALE_REBUILDING_TAG, READINESS_STALE_FAILED_TAG, STALE_COUNT_NOTE, draftStaleBanner } from './submissionDrafts'
+import { READINESS_CHANGED_TAG, READINESS_STALE_REBUILDING_TAG, READINESS_STALE_FAILED_TAG, STALE_COUNT_NOTE, draftStaleBanner } from './submissionDrafts'
 
 const doc = (f: string): string => readFileSync(resolve(__dirname, '../../../documentation_site/docs/workflows', f), 'utf8')
 const page = doc('regulatory-packages.md')
@@ -266,7 +266,7 @@ describe('documentation: the zip names on the package page and the manifest exam
                 mediaTypes: [...m[3].matchAll(/`([^`]+)`/g)].map(x => x[1]) }))
         expect(rows.map(r => r.part)).toEqual(['AGGREGATE_SBOM', 'VDR', 'VEX', 'VULNERABILITY_ASSESSMENT', 'NARRATIVE',
             'SUPPORT_ADDENDUM', 'MISSING_INFORMATION', 'METHODS_STATEMENT', 'DEVICE_SUPPORT_STATEMENT', 'RAW_ARTIFACTS',
-            'CHECK_REPORT', 'OVERLAY_SNAPSHOT', 'SAFETY_VIEW', 'SAFETY_IMPACT_REPORT']) // FDAW-228: the safety view; FDAW-267: the Safety impact report last
+            'CHECK_REPORT', 'OVERLAY_SNAPSHOT', 'SAFETY_VIEW', 'SAFETY_IMPACT_REPORT', 'MANUFACTURER_SAFETY_CLASS']) // FDAW-228: the safety view; FDAW-267: the Safety impact report; FDAW-456: the manufacturer safety class last
         const manifest = JSON.parse(section(page, '### The manifest').match(/```json\n([\s\S]*?)\n```/)![1])
         const order = manifest.parts.map((p: any) => p.part).filter((p: string, i: number, a: string[]) => i === 0 || a[i - 1] !== p)
         expect(order).toEqual(rows.map(r => r.part))
@@ -281,6 +281,18 @@ describe('documentation: the zip names on the package page and the manifest exam
 })
 
 // FDAW-334: the texts that later tasks made false, made true again (merge gate (c)).
+// FDAW-456 4.3 item 16: the manufacturer safety class part, and the supplier page no longer says the class is in no package.
+describe('documentation: the manufacturer safety class part (FDAW-456)', () => {
+    it('the parts table holds the MANUFACTURER_SAFETY_CLASS row word for word', () => {
+        expect(page).toContain("| `MANUFACTURER_SAFETY_CLASS` | `REQUIRED` | `INCLUDE` | `safety-class.json` | `application/json` | The manufacturer-assigned safety class, in `internal/`: for each scheme, the class current for the component or product of the package when it is built, and when it was declared; an empty list when none was declared. Not in it: the reason, the risk file reference, who declared it, earlier declarations and the classes of a product's components. A Final version's file is the class at its Finalize: a declaration after the build makes the draft read as changed (Rebuild first) |")
+    })
+    it('the supplier safety levels page says an FDA premarket package keeps the class, not that no package holds it', () => {
+        const supplier = doc('supplier-safety-levels.md')
+        expect(supplier).not.toContain('not included in finalized packages or exports')
+        expect(supplier).toContain('it is not recorded with a release; an FDA premarket package keeps the class current when it was built (see [Regulatory packages](./regulatory-packages)).')
+    })
+})
+
 describe('documentation: texts made true again (FDAW-334)', () => {
     const docs = '../../../documentation_site/docs/'
     const read = (rel: string): string => readFileSync(resolve(__dirname, docs + rel), 'utf8')
@@ -462,7 +474,7 @@ describe('documentation: texts made true again (FDAW-334)', () => {
 
 describe('documentation: the draft banner bullet (FDAW-401)', () => {
     const DOCS_TEXT = "The count is of changes since the build and the list is of the kinds of input that differ from it, so they can differ: "
-        + "one input can carry several changes (Add suppliers counts one per component), and an input can be listed without being counted, "
+        + "one input can carry several changes (Assign suppliers counts one per component), and an input can be listed without being counted, "
         + "for example a variant's outbound deliverables, or findings after a catalog update. "
         + 'The banner then says how many inputs, for example "6 changes since this build, in 2 inputs". '
         + 'While a rebuild is requested or running, the readiness rows are greyed and each is tagged "Rebuilding"; '
@@ -480,7 +492,7 @@ describe('documentation: the draft banner bullet (FDAW-401)', () => {
         expect(bullet).toContain('"' + t.slice(0, -1) + '"')
         for (const f of [
             'The count is of changes since the build and the list is of the kinds of input that differ from it',
-            'Add suppliers counts one per component',
+            'Assign suppliers counts one per component',
             "be listed without being counted, for example a variant's outbound deliverables, or findings after a catalog update",
         ]) {
             expect(bullet).toContain(f)
@@ -490,6 +502,48 @@ describe('documentation: the draft banner bullet (FDAW-401)', () => {
             expect(page).not.toContain(x)
         }
         expect(STALE_COUNT_NOTE).not.toContain('per save')
+    })
+    it('FDAW-537: the bullet says open must-fix rows are tagged Changed after a change, never fixed', () => {
+        const bullet = page.split('\n').find(l => l.startsWith('- **The banner** says')) as string
+        expect(bullet).toContain('After a change, until the draft is rebuilt, each open "Must fix" row keeps its red tag and is also tagged "Changed, rebuild to update", whichever input the change was to: the tag does not say the item is fixed, only the rebuild checks it again.')
+        expect(bullet).toContain('tagged "' + READINESS_CHANGED_TAG + '"')
+    })
+})
+
+// FDAW-489 4.3 item 7, 4.4 item 11b and 4.7 item 19: one name for the supplier action, the attest button's count, and
+// federated identities on the pages that name who reads submissions and downloads package parts by API.
+describe('FDAW-489: one name, the attest count and federated identities', () => {
+    const ascii = /^[\x20-\x7e]*$/
+    const lineWith = (text: string, s: string): string => text.split('\n').find(l => l.includes(s)) as string
+
+    it('regulatory-packages.md does not contain "Add suppliers"', () => {
+        expect(page).not.toContain('Add suppliers')
+        expect(page).toContain('(Assign suppliers counts one per component)')
+    })
+
+    it('sbom-support-attestation.md: Attest N counts what the sweep writes, Apply to N what the selector matches', () => {
+        const attestation = doc('sbom-support-attestation.md')
+        const SENTENCE = '**Review selection** counts the components before you confirm. With **Shown components** the confirm button reads '
+            + '**Attest N components**, where N is the number of components the sweep will write, without those it will skip or expects to fail, '
+            + 'and it cannot be pressed when that number is 0. With **By ecosystem** or **By namespace** it reads **Apply to N components**, '
+            + 'where N is the number of components the selector matches.'
+        expect(attestation).toContain(SENTENCE)
+        expect(attestation).not.toContain('**Review selection** counts what matches; the confirm button then reads')
+    })
+
+    it('FDAW-489 sweep: federated identities', () => {
+        const access = readFileSync(resolve(__dirname, '../../../documentation_site/docs/configure/programmatic-access.md'), 'utf8')
+        const sentences: [string, string][] = [
+            [page, 'the second for a FREEFORM or USER API key or a federated identity (a CI job that a federated trust rule admits)'],
+            [page, 'FREEFORM and USER API keys, and federated identities, read through the four programmatic operations below'],
+            [page, 'FREEFORM and USER API keys, and federated identities, with read access read submissions'],
+            [access, 'Supported for FREEFORM and USER keys, and federated identities, with read access'],
+        ]
+        for (const [text, s] of sentences) {
+            expect(text, s).toContain(s)
+            expect(lineWith(text, s), s).toMatch(ascii)
+        }
+        expect(page).not.toContain('the second for a FREEFORM or USER key.')
     })
 })
 

@@ -64,6 +64,8 @@ describe('parts and options (row 20)', () => {
         expect(packagePartLabel('OVERLAY_SNAPSHOT')).toBe('Value snapshot')
         expect(packagePartLabel('SAFETY_VIEW')).toBe('Safety view')
         expect(packagePartLabel('SAFETY_IMPACT_REPORT')).toBe('Safety impact report')
+        // FDAW-456: the manufacturer safety class
+        expect(packagePartLabel('MANUFACTURER_SAFETY_CLASS')).toBe('Manufacturer safety class')
     })
 
     it('labels the stored check part Check report (FDAW-16 row 16)', () => {
@@ -401,15 +403,17 @@ describe('the Regulatory pane in words (FDAW-78 row 14)', () => {
 
 // FDAW-214 C-12 (T-15): the VDR and VEX part names carry their expansion as a hover; no other part has one.
 describe('the part help (FDAW-214 C-12)', () => {
-    it('has exactly the keys OVERLAY_SNAPSHOT, SAFETY_IMPACT_REPORT, SAFETY_VIEW, VDR and VEX, each a part label key, with the C-12 texts', async () => {
+    it('has exactly the keys MANUFACTURER_SAFETY_CLASS, OVERLAY_SNAPSHOT, SAFETY_IMPACT_REPORT, SAFETY_VIEW, VDR and VEX, each a part label key, with the C-12 texts', async () => {
         const { PACKAGE_PART_HELP } = await import('./packageSettings')
-        expect(Object.keys(PACKAGE_PART_HELP).sort()).toEqual(['OVERLAY_SNAPSHOT', 'SAFETY_IMPACT_REPORT', 'SAFETY_VIEW', 'VDR', 'VEX'])
+        expect(Object.keys(PACKAGE_PART_HELP).sort()).toEqual(['MANUFACTURER_SAFETY_CLASS', 'OVERLAY_SNAPSHOT', 'SAFETY_IMPACT_REPORT', 'SAFETY_VIEW', 'VDR', 'VEX'])
         for (const k of Object.keys(PACKAGE_PART_HELP)) expect(PACKAGE_PART_LABELS, k).toHaveProperty(k)
         expect(PACKAGE_PART_HELP.OVERLAY_SNAPSHOT).toBe('The values ReARM held for the components of the SBOM when the package was built; in the zip, the file ending overlay-snapshot.json under internal/')
         // FDAW-228: the safety view
         expect(PACKAGE_PART_HELP.SAFETY_VIEW).toBe('The safety levels of the release and the releases it is made of, as the Safety Context tab worked them out when the package was built; in the zip, the file ending safety-view.json under internal/')
         // FDAW-267: the Safety impact report
         expect(PACKAGE_PART_HELP.SAFETY_IMPACT_REPORT).toBe('The Safety impact report of the release as ReARM worked it out when the package was built, for the organization; in the zip, the file ending safety-impact-report.json under internal/')
+        // FDAW-456: the manufacturer safety class
+        expect(PACKAGE_PART_HELP.MANUFACTURER_SAFETY_CLASS).toBe('The safety class the manufacturer assigned to the component or product, as ReARM held it when the package was built; in the zip, the file ending safety-class.json under internal/')
         expect(PACKAGE_PART_HELP.VDR).toBe('Vulnerability Disclosure Report: every known vulnerability of the release and its assessment')
         expect(PACKAGE_PART_HELP.VEX).toBe('Vulnerability Exploitability eXchange: for each vulnerability, whether it affects the device')
     })

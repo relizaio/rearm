@@ -85,7 +85,10 @@ kubectl get networkpolicy -n <namespace>
 
 The list holds `<release>-rebom-backend-egress`. A listed policy proves nothing: a cluster whose network plugin does not enforce NetworkPolicy accepts the object and ignores it. Run the check in [Checking that it is enforced](#checking-that-it-is-enforced).
 
-## Allowing an internal TEA server (ReARM Pro)
+## Allowing an internal TEA server {#allowing-an-internal-tea-server-rearm-pro}
+
+::: warning ReARM Pro only
+:::
 
 A supplier's TEA server on a private address is refused until its address range is in `extraEgress`, on every port but the DNS port while `dns.to` is empty (see [What it does not cover](#what-it-does-not-cover)). For a server in `10.30.4.0/24` on port 443:
 
@@ -173,7 +176,10 @@ The full commands, the meaning of each line and the fourth row of the table are 
 - **Forwarding.** A public address that forwards inward, a reverse proxy or an egress proxy, is a public address to the policy.
 - **Who sets it.** The setting belongs to whoever runs `helm`. An administrator of an organization in ReARM cannot see or change it.
 
-## How a blocked connection shows in ReARM (ReARM Pro)
+## How a blocked connection shows in ReARM {#how-a-blocked-connection-shows-in-rearm-rearm-pro}
+
+::: warning ReARM Pro only
+:::
 
 A connection the policy refuses is not an error message of its own. On most network plugins (Calico, Cilium) it is a connect timeout, on others (kube-router, as in k3s) an immediate refusal.
 

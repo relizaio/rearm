@@ -116,12 +116,17 @@ describe('PackageSettingsEditor', () => {
     it('locks REQUIRED parts at INCLUDE, shows the applicable options, and warns on a missing generator', async () => {
         const w = await mountWith()
         await pickMode(w, 'OVERRIDE')
+        // FDAW-535: a required part shows the plain 'Always included' label and no Selection dropdown.
         for (const part of ['AGGREGATE_SBOM', 'VDR', 'NARRATIVE', 'SUPPORT_ADDENDUM']) {
-            expect(select(w, 'package-selection-' + part).props('disabled'), part).toBe(true)
-            expect(select(w, 'package-selection-' + part).props('value'), part).toBe('INCLUDE')
-            expect(w.find('[data-testid="package-selection-reason-' + part + '"]').text()).toBe('Always included: FDA premarket requires this part')
+            expect(select(w, 'package-selection-' + part), part).toBeUndefined()
+            const reason = w.find('[data-testid="package-selection-reason-' + part + '"]')
+            expect(reason.text()).toBe('Always included: FDA premarket requires this part')
+            // the Selection cell holds the label only: no select of any kind beside it
+            expect(reason.element.parentElement!.querySelector('.n-base-selection'), part).toBeNull()
+            expect(reason.classes(), part).not.toContain('text-muted')
         }
         expect(select(w, 'package-selection-VEX').props('disabled')).toBe(false)
+        expect(w.find('[data-testid="package-selection-reason-VEX"]').exists()).toBe(false)
         for (const id of ['package-suppressed-VEX', 'package-in-triage-VEX', 'package-vex-format-VEX', 'package-suppressed-VDR']) {
             expect(select(w, id), id).toBeDefined()
         }
@@ -138,6 +143,30 @@ describe('PackageSettingsEditor', () => {
         expect(w.find('[data-testid="package-part-DEVICE_SUPPORT_STATEMENT"]').find('[data-testid="package-no-generator"]').exists())
             .toBe(true)
         expect(noGen[0].attributes('title')).toContain('No generator is registered for this part')
+    })
+
+    it('FDAW-535: an OVERRIDE save of the FDA view still sends selection INCLUDE for every required part', async () => {
+        const w = await mountWith()
+        await pickMode(w, 'OVERRIDE')
+        await w.find('[data-testid="package-save"]').trigger('click')
+        await flushPromises()
+        expect(mutate).toHaveBeenCalledTimes(1)
+        const parts = mutate.mock.calls[0][0].variables.settings.parts
+        for (const part of ['AGGREGATE_SBOM', 'VDR', 'NARRATIVE', 'SUPPORT_ADDENDUM']) {
+            expect(parts.find((p: any) => p.part === part)?.selection, part).toBe('INCLUDE')
+        }
+        const form = { ...packageFormFromView(views.FDA_PREMARKET, 'COMPONENT'), mode: 'OVERRIDE' }
+        expect(mutate.mock.calls[0][0].variables.settings).toEqual(packageSettingsInput(form, 'COMPONENT'))
+    })
+
+    it('FDAW-535: in INHERIT (read-only) a required part shows the Always included label and no select', async () => {
+        const w = await mountWith()
+        expect(checkedMode(w)).toBe('INHERIT')
+        for (const part of ['AGGREGATE_SBOM', 'VDR', 'NARRATIVE', 'SUPPORT_ADDENDUM']) {
+            expect(select(w, 'package-selection-' + part), part).toBeUndefined()
+            expect(w.find('[data-testid="package-selection-reason-' + part + '"]').text()).toBe('Always included: FDA premarket requires this part')
+        }
+        expect(select(w, 'package-selection-VEX').props('disabled')).toBe(true)
     })
 
     it('FDAW-17 row 17 (e): the excluded note shows under a VDR or VEX part whose value is EXCLUDE, not under INCLUDE', async () => {

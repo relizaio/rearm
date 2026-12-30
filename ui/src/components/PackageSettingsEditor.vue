@@ -73,11 +73,11 @@
                                     <n-tag size="small" :type="p.requirement === 'REQUIRED' ? 'error' : 'default'" :data-testid="'package-requirement-' + p.part">{{ labelOrHumanized(REQUIREMENT_LABELS, p.requirement) }}</n-tag>
                                 </td>
                                 <td :title="PACKAGE_FIELD_HELP.selection">
-                                    <n-select :data-testid="'package-selection-' + p.part" v-model:value="p.selection"
-                                        :options="PACKAGE_SELECTION_OPTIONS" :filterable="false" :disabled="p.requirement === 'REQUIRED' || readOnly" />
-                                    <div v-if="p.requirement === 'REQUIRED'" :data-testid="'package-selection-reason-' + p.part" class="text-muted">
+                                    <div v-if="p.requirement === 'REQUIRED'" :data-testid="'package-selection-reason-' + p.part">
                                         Always included: {{ packageKindLabel(kind) }} requires this part
                                     </div>
+                                    <n-select v-else :data-testid="'package-selection-' + p.part" v-model:value="p.selection"
+                                        :options="PACKAGE_SELECTION_OPTIONS" :filterable="false" :disabled="readOnly" />
                                 </td>
                                 <td>
                                     <div v-for="f in optionFields(p.part)" :key="f.field" class="package-option" :title="PACKAGE_FIELD_HELP[f.field]">

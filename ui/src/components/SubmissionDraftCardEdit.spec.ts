@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 //
 // FDAW-173 T-14 (ARCHITECTURE round 3, 3.3 to 3.5): the draft card's Edit reason and Edit cover summary while
-// Editing, the reason's history as text, and the readiness rows' Review link and no-source line.
+// Editing, the reason's history as text, and the readiness rows' Open link and no-source line.
 import { describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -67,7 +67,7 @@ describe('FDAW-173 T-14: the draft card while Editing', () => {
         w.unmount()
     })
 
-    it('awaiting confirmation, or a reader: no edit button, no Review link and no no-source line', async () => {
+    it('awaiting confirmation, or a reader: no edit button, no Open link and no no-source line', async () => {
         for (const props of [{ draft: with_(AWAIT) }, { isWritable: false }]) {
             const { w } = await mountCard({ coverSummaryEditable: true, ...props })
             expect(testid(w, 'draft-edit-actions').exists()).toBe(false)
@@ -103,7 +103,7 @@ describe('FDAW-173 T-14: the draft card while Editing', () => {
         noOrg.w.unmount()
     })
 
-    it('SBOM author: the no-source sentence as text and no Review link in that row', async () => {
+    it('SBOM author: the no-source sentence as text and no Open link in that row', async () => {
         const { w } = await mountCard()
         const row = all(w, 'draft-readiness-row')[1]
         expect(row.find('[data-testid="draft-readiness-review"]').exists()).toBe(false)

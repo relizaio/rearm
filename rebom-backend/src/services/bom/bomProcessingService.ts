@@ -1,4 +1,7 @@
 import { logger } from '../../logger';
+import { CREDENTIAL_URL_PATTERN, credentialUserinfo, stripUrlCredentials, stripPurlQualifierCredentials, stripCredentialText } from './urlCredentials';
+// FDAW-472 B: the S10 functions live in urlCredentials.ts; re-exported so every caller keeps its import
+export { CREDENTIAL_URL_PATTERN, stripUrlCredentials, stripPurlQualifierCredentials } from './urlCredentials';
 import { RebomOptions, RootComponentMergeMode, HIERARCHICHAL, BomStructure, normalizeBomStructure, EnrichmentStatus, BomRecord, MissingSbomComponent, BomHash, ReleaseNodeFacts, ArtifactBelongsTo, normalizeArtifactBelongsTo, RemovedComponent, RemovedNames, RemovedComponentList } from '../../types';
 export type { RemovedComponent, RemovedNames } from '../../types';
 import { BomValidationError, BomStorageError, OciStorageError, BomConversionError } from '../../types/errors';
@@ -1056,7 +1059,8 @@ export function placeholderBomObjects(list: MissingSbomComponent[] | null | unde
     const component: any = { type: missing.type, name: missing.name, version: missing.version }
     if (missing.group) component.group = missing.group
     if (missing.supplierName) component.supplier = { name: missing.supplierName }
-    if (missing.purl) component.purl = missing.purl
+    // FDAW-472 3.3.2: the placeholder purl through S10, as every input's
+    if (missing.purl) component.purl = stripPurlQualifierCredentials(missing.purl)
     const hashes = cycloneDxHashes(missing.hashes)
     if (hashes.length) component.hashes = hashes
     const licenses = declaredLicenses(missing.licenseExpression, missing.licenseUrl)
@@ -2234,54 +2238,11 @@ export const LOCAL_PATH_PROPERTY_NAMES: ReadonlySet<string> = new Set([
  */
 export const ADDRESS_PATTERN = /(?:^|(?<=[\s<(\["',;:]))[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?=$|[\s>)\]"',;.])/
 
-/**
- * S10: a URL token, a scheme, `://` and the authority up to the first `/`, `?`, `#` or whitespace.
- * Bounded on the left by any character that cannot be part of a scheme, so it is found at the start
- * of a value, inside free text and after `=` (FDAW-6 departure: wider than ADDRESS_PATTERN's bound).
- * Group 1 is the scheme, group 2 the authority. Single character classes only: linear on any input.
- */
-export const CREDENTIAL_URL_PATTERN = /(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#\s]*)/
-
-/** Schemes in which any userinfo is a credential: HTTP has no key-based login. */
-const HTTP_SCHEMES = new Set(['http', 'https', 'git+http', 'git+https'])
-
-/** The three URL-valued purl qualifiers the purl specification defines. */
-const URL_PURL_QUALIFIERS = new Set(['repository_url', 'download_url', 'vcs_url'])
 
 /** The properties named SrcFile whose value is an absolute local path are removed (S7). */
 const SRC_FILE_PROPERTY = 'SrcFile'
 const ABSOLUTE_LOCAL_PATH = /^(?:\/|~\/|\\\\|[A-Za-z]:\\)/
 
-/**
- * The userinfo of an authority (everything before its last `@`, RFC 3986) when it is a credential:
- * a userinfo with a password (`user:pass`), any userinfo in an HTTP scheme, or a userinfo that itself
- * carries a raw `@` in any scheme (malformed: RFC 3986 encodes it, so a hand-written `u:p@ss@host` or
- * `git@token@host` is read as hiding a secret). Undefined otherwise.
- */
-function credentialUserinfo(scheme: string, authority: string): string | undefined {
-  const at = authority.lastIndexOf('@')
-  if (at <= 0) return undefined
-  const userinfo = authority.slice(0, at)
-  if (userinfo.includes(':') || userinfo.includes('@') || HTTP_SCHEMES.has(scheme.toLowerCase())) return userinfo
-  return undefined
-}
-
-/**
- * Every URL token of a string with its credential userinfo removed (S10). Returns the string itself
- * when no token carries a credential.
- */
-export function stripUrlCredentials(value: string): string {
-  if (typeof value !== 'string' || !value.includes('://')) return value
-  const pattern = new RegExp(CREDENTIAL_URL_PATTERN.source, 'g')
-  let changed = false
-  const out = value.replace(pattern, (whole: string, scheme: string, authority: string) => {
-    const userinfo = credentialUserinfo(scheme, authority)
-    if (userinfo === undefined) return whole
-    changed = true
-    return `${scheme}://${authority.slice(userinfo.length + 1)}`
-  })
-  return changed ? out : value
-}
 
 /** True when a string carries a URL with a credential userinfo (the test T8 runs on the output). */
 export function carriesUrlCredential(value: unknown): boolean {
@@ -2601,72 +2562,34 @@ export function stripPersonalDataAndLocalPaths(bom: any, rules: StripRules = { p
   return { bom: out ?? bom, personalData: counts.personalData, localPaths: counts.localPaths, credentials: counts.credentials }
 }
 
-/**
- * S10 on one purl-shaped string (FDAW-6 review F-12): string surgery on the encoded value of each
- * `repository_url`, `download_url` and `vcs_url` qualifier only. The value is decoded with
- * decodeURIComponent (a `+` stays a `+`) for the test; when it carries a credential userinfo, the
- * userinfo's bytes, from after `://` (raw or `%3A%2F%2F`) up to and including the last `@` (raw or
- * `%40`) before the authority ends, are cut from the encoded value. Every other byte is kept.
- */
-export function stripPurlQualifierCredentials(purl: string): string {
-  if (typeof purl !== 'string') return purl
-  const hashAt = purl.indexOf('#')
-  const head = hashAt < 0 ? purl : purl.slice(0, hashAt)
-  const subpath = hashAt < 0 ? '' : purl.slice(hashAt)
-  const queryAt = head.indexOf('?')
-  if (queryAt < 0) return purl
-  const pairs = head.slice(queryAt + 1).split('&')
-  let changed = false
-  const edited = pairs.map((pair) => {
-    const eq = pair.indexOf('=')
-    if (eq < 0) return pair
-    const key = pair.slice(0, eq)
-    if (!URL_PURL_QUALIFIERS.has(key.toLowerCase())) return pair
-    const encoded = pair.slice(eq + 1)
-    let decoded: string
-    try { decoded = decodeURIComponent(encoded) } catch { decoded = encoded }
-    const m = new RegExp(`^${CREDENTIAL_URL_PATTERN.source}`).exec(decoded)
-    if (!m || credentialUserinfo(m[1], m[2]) === undefined) return pair
-    const sep = /:\/\/|%3A%2F%2F/i.exec(encoded)
-    if (!sep) return pair
-    const authStart = sep.index + sep[0].length
-    const endMatch = /\/|%2F|\?|%3F|#|%23/i.exec(encoded.slice(authStart))
-    const authEnd = endMatch ? authStart + endMatch.index : encoded.length
-    const authority = encoded.slice(authStart, authEnd)
-    let cut = -1
-    for (const m2 of authority.matchAll(/@|%40/gi)) cut = m2.index! + m2[0].length
-    if (cut < 0) return pair
-    changed = true
-    return `${key}=${encoded.slice(0, authStart)}${encoded.slice(authStart + cut)}`
-  })
-  if (!changed) return purl
-  return `${head.slice(0, queryAt)}?${edited.join('&')}${subpath}`
-}
 
 export type PurlCredentialResult = {
   bom: any,
-  credentials: number
+  credentials: number,
+  /** FDAW-508 3.4: each new purl and bom-ref the strip wrote; present only when it edited something. */
+  produced?: Set<string>
 }
 
 /**
  * S10 on purls, per input (FDAW-6 review F-13): before the engine, the rekey and every pass that finds
  * an input's root by its bom-ref, so the inputs those passes read carry the same bom-ref as the
  * merged node. Every node at any depth, `metadata.component` included: the `purl` and a purl-shaped
- * (`pkg:`) `bom-ref` lose a credential userinfo in their three URL qualifiers
- * (stripPurlQualifierCredentials); a renamed bom-ref is re-pointed everywhere in the input
+ * (`pkg:`) `bom-ref` lose a credential userinfo in every part, the three URL qualifiers also by their
+ * own rule (stripPurlQualifierCredentials, FDAW-512); a renamed bom-ref is re-pointed everywhere in the input
  * (renameReferences). One count per node edited. Pure: the input itself when nothing changed.
  */
 export function stripPurlCredentials(bom: any): PurlCredentialResult {
   if (!bom || typeof bom !== 'object') return { bom, credentials: 0 }
   let credentials = 0
   const renamed = new Map<string, string>()
+  const produced = new Set<string>()
   const visit = (node: any): any => {
     if (!node || typeof node !== 'object') return node
     let copy: any = null
     let edited = false
     if (typeof node.purl === 'string') {
       const purl = stripPurlQualifierCredentials(node.purl)
-      if (purl !== node.purl) { copy = { ...node, purl }; edited = true }
+      if (purl !== node.purl) { copy = { ...node, purl }; edited = true; produced.add(purl) }
     }
     const ref = bomRefOf(node)
     if (ref && ref.startsWith('pkg:')) {
@@ -2675,6 +2598,7 @@ export function stripPurlCredentials(bom: any): PurlCredentialResult {
         copy = { ...(copy ?? node), 'bom-ref': next }
         edited = true
         renamed.set(ref, next)
+        produced.add(next)
       }
     }
     if (edited) credentials++
@@ -2692,7 +2616,225 @@ export function stripPurlCredentials(bom: any): PurlCredentialResult {
   if (!credentials) return { bom, credentials: 0 }
   if (renamed.size) out = renameReferences(out, renamed)
   logger.info(`Purl credential strip: ${credentials} nodes lost a credential userinfo from a URL qualifier`)
-  return { bom: out, credentials }
+  return { bom: out, credentials, produced }
+}
+
+export type IngestStripResult = {
+  bom: any,
+  removed: number
+}
+
+/**
+ * FDAW-472 3.2.2, FDAW-508 3.2: the credential strip of every ingest path (CycloneDX and SPDX uploads,
+ * both reprocess functions, both probes): stripPurlCredentials, then S10 over the URL fields
+ * (stripPersonalDataAndLocalPaths with personal data and local paths off: only S10 runs), then S10 on
+ * every other text value (stripUrlCredentialsInEveryText; a `pkg:` value by the package-URL rule, every
+ * part, FDAW-512), then the fold of the duplicates the strip made (foldStripTwins). `removed` is the sum
+ * of the three credential counts; each pass counts only what the passes before it left. Pure: the input itself when nothing changed.
+ */
+export function stripCredentialsForIngest(bom: any): IngestStripResult {
+  const purls = stripPurlCredentials(bom)
+  const fields = stripPersonalDataAndLocalPaths(purls.bom, { personalData: false, localPaths: false })
+  const texts = stripUrlCredentialsInEveryText(fields.bom)
+  const twins = foldStripTwins(texts.bom, unionOf(purls.produced, texts.produced))
+  return { bom: twins.bom, removed: purls.credentials + fields.credentials + texts.credentials }
+}
+
+/** The union of the produced sets of the strip passes (FDAW-508 3.4); a set given alone is returned as it is. */
+export function unionOf(...sets: (Set<string> | undefined)[]): Set<string> {
+  const given = sets.filter((s): s is Set<string> => !!s && s.size > 0)
+  if (given.length === 1) return given[0]
+  const out = new Set<string>()
+  for (const s of given) for (const v of s) out.add(v)
+  return out
+}
+
+export type EveryTextStripResult = {
+  bom: any,
+  credentials: number,
+  produced: Set<string>
+}
+
+/**
+ * FDAW-508 3.2: S10 on every string value of a document, at any depth (object keys are never edited).
+ * A value that starts with `pkg:` goes through the package-URL rule, every part (stripPurlQualifierCredentials,
+ * FDAW-512 3.1: the part before `?`, each qualifier and the subpath, the three URL qualifiers also by their
+ * own rule); every other value through the scheme-URL rule (stripUrlCredentials). Each string is edited
+ * by a pure function of itself, so a bom-ref and every reference to it get the same text with no rename
+ * map. One count per text value
+ * edited; `produced` holds each edited value. Copy on change: an unchanged subtree is the same instance,
+ * and a document with nothing to strip is returned as the input itself. Logs the count only.
+ */
+export function stripUrlCredentialsInEveryText(bom: any): EveryTextStripResult {
+  let credentials = 0
+  const produced = new Set<string>()
+  const visit = (value: any): any => {
+    if (typeof value === 'string') {
+      const next = stripCredentialText(value)
+      if (next !== value) {
+        credentials++
+        produced.add(next)
+      }
+      return next
+    }
+    if (!value || typeof value !== 'object') return value
+    if (Array.isArray(value)) return mapIfChanged(value, visit)
+    let copy: any = null
+    for (const key of Object.keys(value)) {
+      const child = value[key]
+      const next = visit(child)
+      if (next !== child) {
+        copy = copy ?? { ...value }
+        copy[key] = next
+      }
+    }
+    return copy ?? value
+  }
+  const out = visit(bom)
+  if (!credentials) return { bom, credentials: 0, produced }
+  logger.info(`URL credential strip, whole document: ${credentials} text values edited`)
+  return { bom: out, credentials, produced }
+}
+
+/** FDAW-508 3.4 (b): the string lists in which a later copy of a value the strip made is dropped. */
+const TWIN_STRING_LISTS = new Set(['dependsOn', 'provides', 'assemblies', 'subjects'])
+/** FDAW-508 3.4 (c): the arrays in which a later element equal to an earlier one, with a strip-made key, is dropped. */
+const TWIN_NODE_LISTS = new Set(['components', 'services'])
+
+/**
+ * FDAW-508 3.4: folds the duplicates the credential strip itself made, so an upload that only the
+ * logins kept valid is not refused (uniqueItems). One post-order walk, at every depth:
+ * (a) a `dependencies` entry whose `ref` is in `produced` and equals an earlier entry's is merged into
+ * it (`dependsOn` and `provides`: union, in first-seen order) and removed; (b) in every string list under
+ * `dependsOn`, `provides`, `assemblies`, `subjects` and a compositions entry's `dependencies`, a later
+ * copy of a value in `produced` is dropped; (c) in every `components` and `services` array, a later
+ * element whose JSON equals an earlier sibling's and whose `bom-ref` or `purl` is in `produced` is dropped.
+ * Duplicates of other values are left alone. Equality in (c) is by a structural id (shapeId) computed once
+ * per node: linear in the document, no pairwise comparison. The id maps are made per call. Copy on change:
+ * the input itself when `produced` is empty or nothing folds. Logs the count only.
+ */
+export function foldStripTwins(bom: any, produced: Set<string>): { bom: any, folded: number } {
+  if (!produced || produced.size === 0 || !bom || typeof bom !== 'object') return { bom, folded: 0 }
+  let folded = 0
+  // Per call (F-6): an id means something only in the map that made it.
+  const interned = new Map<string, number>()
+  const ids = new WeakMap<object, number>()
+  const signOf = (value: any): string =>
+    (value !== null && typeof value === 'object' ? `#${shapeId(value)}` : JSON.stringify(value === undefined ? null : value))
+  const shapeId = (node: any): number => {
+    const known = ids.get(node)
+    if (known !== undefined) return known
+    let sig: string
+    if (Array.isArray(node)) {
+      sig = `[${node.map(signOf).join(',')}]`
+    } else {
+      const items: string[] = []
+      for (const key of Object.keys(node)) {
+        if (node[key] === undefined) continue
+        items.push(`${JSON.stringify(key)}:${signOf(node[key])}`)
+      }
+      sig = `{${items.join(',')}}`
+    }
+    let id = interned.get(sig)
+    if (id === undefined) {
+      id = interned.size
+      interned.set(sig, id)
+    }
+    ids.set(node, id)
+    return id
+  }
+  const isCandidate = (node: any) => !!node && typeof node === 'object' && !Array.isArray(node)
+    && ((typeof node['bom-ref'] === 'string' && produced.has(node['bom-ref'])) || (typeof node.purl === 'string' && produced.has(node.purl)))
+
+  const foldStrings = (list: any[]): any[] => {
+    const seen = new Set<string>()
+    let out: any[] | null = null
+    list.forEach((v, i) => {
+      if (typeof v === 'string' && produced.has(v)) {
+        if (seen.has(v)) {
+          out = out ?? list.slice(0, i)
+          folded++
+          return
+        }
+        seen.add(v)
+      }
+      if (out) out.push(v)
+    })
+    return out ?? list
+  }
+  const unionInto = (kept: any, later: any, key: string): any => {
+    const extra = later?.[key]
+    if (!Array.isArray(extra) || extra.length === 0) return kept
+    const base: any[] = Array.isArray(kept[key]) ? kept[key] : []
+    const have = new Set(base)
+    const added = extra.filter((v: any) => !have.has(v) && (have.add(v), true))
+    if (!added.length && Array.isArray(kept[key])) return kept
+    return { ...kept, [key]: [...base, ...added] }
+  }
+  const foldEntries = (list: any[]): any[] => {
+    const byRef = new Map<string, number>()
+    let out: any[] | null = null
+    list.forEach((entry, i) => {
+      const ref = entry && typeof entry === 'object' ? entry.ref : undefined
+      if (typeof ref === 'string') {
+        const at = byRef.get(ref)
+        if (at !== undefined && produced.has(ref)) {
+          out = out ?? list.slice(0, i)
+          out[at] = unionInto(unionInto(out[at], entry, 'dependsOn'), entry, 'provides')
+          folded++
+          return
+        }
+        if (at === undefined) byRef.set(ref, out ? out.length : i)
+      }
+      if (out) out.push(entry)
+    })
+    return out ?? list
+  }
+  const foldNodes = (list: any[]): any[] => {
+    const kept = new Set<number>()
+    let out: any[] | null = null
+    list.forEach((node, i) => {
+      if (isCandidate(node)) {
+        const id = shapeId(node)
+        if (kept.has(id)) {
+          out = out ?? list.slice(0, i)
+          folded++
+          return
+        }
+        kept.add(id)
+      }
+      if (out) out.push(node)
+    })
+    return out ?? list
+  }
+  const visit = (value: any, key: string | undefined): any => {
+    if (!value || typeof value !== 'object') return value
+    if (Array.isArray(value)) {
+      const items = mapIfChanged(value, (v: any) => visit(v, undefined))
+      if (key === undefined) return items
+      if (TWIN_NODE_LISTS.has(key)) return foldNodes(items)
+      if (TWIN_STRING_LISTS.has(key)) return foldStrings(items)
+      if (key === 'dependencies') {
+        // A compositions entry's dependencies is a list of refs; a document's is a list of entries.
+        return items.some((v: any) => typeof v === 'string') ? foldStrings(items) : foldEntries(items)
+      }
+      return items
+    }
+    let copy: any = null
+    for (const k of Object.keys(value)) {
+      const child = value[k]
+      const next = visit(child, k)
+      if (next !== child) {
+        copy = copy ?? { ...value }
+        copy[k] = next
+      }
+    }
+    return copy ?? value
+  }
+  const out = visit(bom, undefined)
+  if (!folded) return { bom, folded: 0 }
+  logger.info(`Credential strip twin fold: ${folded} duplicates folded`)
+  return { bom: out, folded }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3096,7 +3238,9 @@ export function establishPurl(origPurl: string | undefined, rebomOverride: Rebom
       );
     }
   }
-  return purlStr || ''
+  // FDAW-472 3.2.2 (F-9): the stored root and the read override never carry a qualifier credential,
+  // also when the purl is built from the original purl's qualifiers.
+  return stripPurlQualifierCredentials(purlStr || '')
 }
 
 /**
@@ -3162,7 +3306,7 @@ export function repairDoubleEncodedRoot(bom: any): any {
 export function computeRootDepIndex(bom: any): number {
   const rootComponentPurl: string = bom.metadata?.component?.["bom-ref"]
   if (!rootComponentPurl) {
-    logger.error("No bom-ref found in metadata.component");
+    logger.warn("No bom-ref found in metadata.component");
     return -1;
   }
   
@@ -3850,7 +3994,7 @@ export function logListedLicenseDrops(bomObjects: any[]): ListedLicenseDrop[] {
  * fresh, nor a nested copy of the key), then within its `components` the first of `path[1]`, and so
  * on (a drop without a path is read as `[key]`). Only the expressions the node's served `licenses`
  * lacks by key are recorded, so a CLI that kept one leaves no record; a path that does not resolve
- * logs one info line and records nothing. Returns the number of properties added.
+ * logs one info line with the path and records nothing. Returns the number of properties added.
  */
 export function recordListedLicenseDrops(bom: any, drops: ListedLicenseDrop[]): number {
   if (!Array.isArray(drops) || drops.length === 0) return 0
@@ -3866,7 +4010,7 @@ export function recordListedLicenseDrops(bom: any, drops: ListedLicenseDrop[]): 
       level = Array.isArray(node.components) ? node.components : []
     }
     if (!node) {
-      logger.info({ key: drop.key, expressions: drop.expressions }, 'merge-boms left no top-level component of the key: the dropped licence expression is not recorded')
+      logger.info({ key: drop.key, path, expressions: drop.expressions }, 'merge-boms left no component at this path: the dropped licence expression is not recorded')
       continue
     }
     const served = new Set((Array.isArray(node.licenses) ? node.licenses : []).map(licenseKey))
@@ -4086,7 +4230,9 @@ export async function computeBomDigestOnly(format: string, bom: any): Promise<st
     }
     cdxBom = result.convertedBom;
   }
-  return computeBomDigest(cdxBom);
+  // FDAW-472 3.2.2: the ingest strip first (on the CycloneDX document; for SPDX, the converted one).
+  // This probe still runs no processBomObj, so its digest can differ from the ingest digest.
+  return computeBomDigest(stripCredentialsForIngest(cdxBom).bom);
 }
 
 export interface EnrichedBomProbeResult {
@@ -4103,6 +4249,8 @@ export async function computeEnrichedBomContent(format: string, bom: any, org: s
     }
     cdxBom = convResult.convertedBom;
   }
+  // FDAW-472 3.2.2: the ingest strip first, so BEAR never sees a credential and the result holds none.
+  cdxBom = stripCredentialsForIngest(cdxBom).bom;
   const credentials = await getBearCredentials(org);
   if (!credentials) {
     return { status: EnrichmentStatus.SKIPPED };
@@ -4647,6 +4795,9 @@ export async function reprocessCycloneDxBom(bomRecord: BomRecord): Promise<any |
       rawBom = stripped.bom;
     }
 
+    // FDAW-472 3.2.2: the raw copy keeps the upload's credentials; the rebuilt copy does not.
+    rawBom = stripCredentialsForIngest(rawBom).bom;
+
     // Re-augment the BOM with component context
     const rebomOptions = bomRecord.meta;
     const augmentedBom = augmentBomForStorage(rawBom, rebomOptions, new Date());
@@ -4667,7 +4818,7 @@ export async function reprocessCycloneDxBom(bomRecord: BomRecord): Promise<any |
  * Reprocesses an SPDX-sourced BOM from its raw SPDX artifact.
  * Fetches raw SPDX, re-converts to CycloneDX, returns BOM ready for enrichment.
  */
-async function reprocessSpdxBom(bomRecord: BomRecord, spdxUuid: string, org: string): Promise<any | null> {
+export async function reprocessSpdxBom(bomRecord: BomRecord, spdxUuid: string, org: string): Promise<any | null> {
   try {
     logger.debug({ spdxUuid, bomUuid: bomRecord.uuid }, 'Fetching raw SPDX BOM for reprocessing');
     
@@ -4693,7 +4844,8 @@ async function reprocessSpdxBom(bomRecord: BomRecord, spdxUuid: string, org: str
     }
     
     logger.debug({ bomUuid: bomRecord.uuid }, 'SPDX BOM reprocessed (converted to CycloneDX)');
-    return conversionResult.convertedBom;
+    // FDAW-472 3.2.2: the retained SPDX file keeps the upload's credentials; the rebuilt copy does not.
+    return stripCredentialsForIngest(conversionResult.convertedBom).bom;
     
   } catch (error) {
     logger.error({ 

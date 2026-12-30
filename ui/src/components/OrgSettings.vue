@@ -1366,23 +1366,6 @@
                             :is-org-admin="isOrgAdmin"
                             :installation-type="myUser.installationType"
                             @changed="applyFdaSwitch" />
-                        <div class="mt-4" data-testid="org-regulatory-block">
-                            <template v-if="fdaSwitch.offered">
-                                <h5>Regulatory package settings</h5>
-                                <PackageSettingsEditor
-                                    :org-uuid="orgResolved"
-                                    scope="ORGANIZATION"
-                                    :is-writable="isOrgAdmin"
-                                    :installation-type="myUser.installationType"
-                                    :names="perspectiveNamesMap" />
-                            </template>
-                            <SubmissionSecondConfirmerSetting
-                                :org-uuid="orgResolved"
-                                :is-writable="isOrgAdmin" />
-                            <RegistryHashSetting
-                                :org-uuid="orgResolved"
-                                :is-org-admin="isOrgAdmin" />
-                        </div>
                         <!-- FDAW-174: the four organization texts have their own titled section on the
                              Regulatory sub-tab and their own Save; they are no longer part of General. -->
                         <div class="adminSettingsBlock mt-4" data-testid="org-submission-texts-block">
@@ -1426,7 +1409,7 @@
                                         <n-input v-model:value="orgSettings.fdaAssessmentNarrative"
                                             :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
                                             type="textarea" :rows="5" style="max-width: 760px;"
-                                            placeholder="A short summary of the device software in this release and of what its package contains." />
+                                            placeholder="Example: A short summary of the device software in this release and of what its package contains." />
                                         <span class="text-muted" style="margin-top: 4px; max-width: 760px;">
                                             The starting text for each release's cover summary: the
                                             manufacturer's own summary of the release and its package,
@@ -1444,7 +1427,7 @@
                                     <n-input v-model:value="orgSettings.fdaPatchesMayCeaseStatement"
                                             :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
                                         type="textarea" :rows="3" style="max-width: 760px;"
-                                        placeholder="After end of support, security patches and software updates may no longer be provided." />
+                                        placeholder="Example: After end of support, security patches and software updates may no longer be provided." />
                                 </n-form-item>
 
                                 <n-form-item label="Risk-transfer process reference (labeling)">
@@ -1452,7 +1435,7 @@
                                         <n-input v-model:value="orgSettings.fdaRiskTransferProcessRef"
                                             :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
                                             style="max-width: 760px;"
-                                            placeholder="e.g. DHF-PROC-4471 rev C, or a URL to the controlled document" />
+                                            placeholder="Example: DHF-PROC-4471 rev C, or a URL to the controlled document" />
                                         <span class="text-muted" style="margin-top: 4px; max-width: 760px;">
                                             A <strong>reference</strong>, not the process itself.
                                             Pasting the process here creates a second, unversioned
@@ -1465,12 +1448,35 @@
                                     <n-input v-model:value="orgSettings.fdaRiskIncreasesNotice"
                                             :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
                                         type="textarea" :rows="3" style="max-width: 760px;"
-                                        placeholder="Cybersecurity risk to users can be expected to increase after end of support." />
+                                        placeholder="Example: Cybersecurity risk to users can be expected to increase after end of support." />
                                 </n-form-item>
                             </n-form>
                             <p data-testid="fda-prose-tea-note" class="text-muted" style="max-width: 760px;">{{ FDA_PROSE_TEA_NOTE }}</p>
                             <n-button type="primary" data-testid="org-submission-texts-save" :loading="savingOrgSettings"
                                 :disabled="!submissionTextsDirty" @click="saveSubmissionTexts">Save texts</n-button>
+                        </div>
+                        <div class="mt-4" data-testid="org-regulatory-block">
+                            <template v-if="fdaSwitch.offered">
+                                <!-- FDAW-535: collapsed on every visit, its defaults fit most organizations.
+                                     The show directive mounts the editor on the first expand and then keeps it
+                                     mounted, so collapsing never drops an unsaved edit. -->
+                                <n-collapse data-testid="org-package-settings-collapse">
+                                    <n-collapse-item title="Regulatory package settings" name="package-settings" display-directive="show">
+                                        <PackageSettingsEditor
+                                            :org-uuid="orgResolved"
+                                            scope="ORGANIZATION"
+                                            :is-writable="isOrgAdmin"
+                                            :installation-type="myUser.installationType"
+                                            :names="perspectiveNamesMap" />
+                                    </n-collapse-item>
+                                </n-collapse>
+                            </template>
+                            <SubmissionSecondConfirmerSetting
+                                :org-uuid="orgResolved"
+                                :is-writable="isOrgAdmin" />
+                            <RegistryHashSetting
+                                :org-uuid="orgResolved"
+                                :is-org-admin="isOrgAdmin" />
                         </div>
                     </n-tab-pane>
                     <n-tab-pane name="tea" tab="Transparency Exchange API" v-if="teaProfilesAvailable(myUser.installationType)">

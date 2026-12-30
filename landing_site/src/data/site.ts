@@ -22,6 +22,7 @@ export const productNav = [
   { label: 'Findings Aggregation', href: '/product/findings-aggregation/' },
   { label: 'Release Policies', href: '/product/release-policies/' },
   { label: 'AI Governance', href: '/product/ai-governance/' },
+  { label: 'Transparency Exchange API', href: '/product/tea/' },
 ];
 
 export const useCaseNav = [
@@ -40,6 +41,7 @@ export const pageHrefs: Record<string, string> = {
   'Findings Aggregation': '/product/findings-aggregation/',
   'Release Policies': '/product/release-policies/',
   'AI Governance': '/product/ai-governance/',
+  'Transparency Exchange API': '/product/tea/',
   'SBOM Aggregation': '/use-cases/sbom-aggregation/',
   'VEX Exploitability eXchange': '/use-cases/vex-exploitability-exchange/',
   'Medical Devices': '/use-cases/medical-devices/',
@@ -49,7 +51,6 @@ export const pageHrefs: Record<string, string> = {
   'Deployment Governance, DevOps, BYOC': '/use-cases/deployment-governance/',
   'EU CRA': '/use-cases/eu-cra/',
   'EU CRA Compliance': '/use-cases/eu-cra/',
-  'OpenChain CRA Checklist': '/use-cases/openchain-cra-mapping/',
   Pricing: '/pricing/',
 };
 
@@ -61,22 +62,14 @@ export type ProdPage = {
 };
 export type UcStep = { num: string; title: string; body: string; cap: string };
 export type UcLink = { text: string; href: string };
-export type UcMappingRow = { items: string; asks: string; coverage: 'Supported' | 'Partial'; how: string };
-export type UcMapping = {
-  label: string; intro: string; introLink?: UcLink;
-  groups: { title: string; section: string; rows: UcMappingRow[] }[];
-  outOfScopeTitle: string; outOfScope: string[]; disclaimer: string;
-  docsText: string; docsHref: string; sourceText: string; sourceHref: string;
-};
 export type UcSeeAlso = { eyebrow: string; title: string; body: string; cta: string; href: string };
 export type UcPage = {
   id: string; path: string; label: string; persona: string; h1: string; pain: string;
   a1: string; a2: string; stripLabel: string; strip: string[]; evidence: string;
   publicDemo: boolean; shot: string | false; note: string | false; steps: UcStep[];
-  // Optional: a checklist-to-feature mapping after the steps, a note under the
-  // standards strip (with an optional link to a related page), and a link card
-  // in the steps grid.
-  mapping?: UcMapping; stripNote?: string; stripLink?: UcLink; seeAlso?: UcSeeAlso;
+  // Optional: a note under the standards strip (with an optional link to a
+  // related page), and a link card in the steps grid.
+  stripNote?: string; stripLink?: UcLink; seeAlso?: UcSeeAlso;
 };
 
 export const levels = design.levels as string[];
@@ -171,7 +164,7 @@ export const regulations = ['EU CRA', 'NIS2', 'DORA', 'US EO 14028 / 14144', 'FD
 // pageHrefs renders as a plain (non-link) label instead of an orphaned link.
 export const capHrefs: Record<string, string> = {
   'Audit Evidence': '/product/release-policies/#audit-trail',
-  Distribution: '/product/sbom-xbom-management/#distribution',
+  Distribution: '/product/tea/',
   'Dependency Search': '/product/sbom-xbom-management/#dependency-search',
   'ReARM CD': 'https://github.com/relizaio/rearm-cd',
 };

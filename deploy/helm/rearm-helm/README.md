@@ -4,7 +4,7 @@
 
 ## Installing
 
-Prerequisites: a Kubernetes cluster and Helm 3.8 or later (for OCI charts).
+Prerequisites: a Kubernetes cluster and Helm 3.10 or later.
 
 Prepare a values file (`rearm-values.yaml`) as described in the [installation guide](https://docs.rearmhq.com/installation/), then run:
 
@@ -17,6 +17,8 @@ The guide also covers the login URIs, the Keycloak admin credentials and the fir
 ## Reference
 
 Every option of this chart is documented in `values.yaml`, next to the value. The sections below hold what needs more room than a comment.
+
+`values.schema.json` holds the type and a short description of each value. Helm checks your values against it on every install, upgrade and `helm template`. It is permissive: it refuses only a value of the wrong kind, such as text where a section belongs, and it accepts keys it does not know. A change to the keys of `values.yaml` needs the same change there: `python3 tests/check_values_schema.py` compares the two.
 
 ## Run mode of the artifact service
 

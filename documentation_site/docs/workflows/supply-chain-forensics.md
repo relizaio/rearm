@@ -105,7 +105,10 @@ The finding search is also accessible from the **Finding Analysis** page - click
 
 ![Search by Findings Results](./images/search_by_finding_results.png)
 
-## Perspective Filtering (ReARM Pro)
+## Perspective Filtering {#perspective-filtering-rearm-pro}
+
+::: warning ReARM Pro only
+:::
 
 All search modes respect the currently selected **Perspective**. If a perspective is active, results are scoped to the components and releases within that perspective. The modal title includes the perspective name when filtering is active.
 
