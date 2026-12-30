@@ -181,7 +181,14 @@ public enum AdvisoryLockKey {
 	 * The daily re-request of every instance that is not archived (TPF-291 3.12); a scheduler lock of its own,
 	 * so a drain tick in progress does not make the day's sweep skip. 64, the next after the drain.
 	 */
-	INSTANCE_METRICS_REREQUEST(64);
+	INSTANCE_METRICS_REREQUEST(64),
+	/**
+	 * One release's SBOM reconcile pass (FDAW-448 3.3.2): the drain and a draft build's catch-up never run two
+	 * passes of one release at once, since both delete and insert its index rows. Two-key form, second key
+	 * hashtext of the release; session-level on a dedicated connection (ReleaseReconcileLock); not a scheduler
+	 * lock. 65, the next after the instance metrics re-request.
+	 */
+	SBOM_RECONCILE_RELEASE(65);
 	
 	private int queryVal;
 	

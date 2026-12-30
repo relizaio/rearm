@@ -23,9 +23,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.github.packageurl.MalformedPackageURLException;
-import com.github.packageurl.PackageURL;
-
 import io.reliza.model.ArtifactSbomComponent;
 import io.reliza.model.JustifiedUnknownReason;
 import io.reliza.model.LevelOfSupport;
@@ -175,7 +172,7 @@ public class SupportGapService {
 		List<SupportGapGroup> nsEntries = namespaced.stream()
 				.map(g -> new SupportGapGroup(SupportGapGroupKind.MISSING, g.count(), null, null, null, null,
 						null == g.namespaceKey() ? SupportGapNamespaceForm.NO_NAMESPACE : SupportGapNamespaceForm.NAMESPACE,
-						g.type(), decodedNamespace(g.type(), g.namespaceKey()), g.namespaceKey()))
+						g.type(), SupportBulkSelector.decodedNamespace(g.type(), g.namespaceKey()), g.namespaceKey()))
 				.sorted(Comparator.comparing(SupportGapGroup::count, Comparator.reverseOrder())
 						.thenComparing(SupportGapGroup::type)
 						.thenComparing(SupportGapGroup::namespaceKey, Comparator.nullsFirst(Comparator.naturalOrder())))
@@ -256,7 +253,7 @@ public class SupportGapService {
 		boolean explicit = SupportBulkSelector.EXPLICIT_RECEIPT_FORM.equals(form);
 		String type = explicit || null == sel.get("type") ? null : sel.get("type").toString();
 		String namespace = explicit || null == sel.get("namespace") ? null
-				: decodedNamespace(type, sel.get("namespace").toString());
+				: SupportBulkSelector.decodedNamespace(type, sel.get("namespace").toString());
 		String asserter = null == a.getAssertedBy() ? null
 				: names.computeIfAbsent(a.getAssertedBy(),
 						u -> userService.getUserData(u).map(UserData::getName).orElse(null));
@@ -282,19 +279,6 @@ public class SupportGapService {
 			Function<Group, UUID> id) {
 		return groups.values().stream().flatMap(List::stream).filter(g -> kind == g.kind()).map(id)
 				.filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new));
-	}
-
-	/**
-	 * The decoded display form of a stored namespace ({@code %40babel} to {@code @babel}), as the purl parser
-	 * reads it; the stored spelling when it does not parse. The filter takes the stored spelling back.
-	 */
-	static String decodedNamespace(String type, String namespaceKey) {
-		if (null == namespaceKey) return null;
-		try {
-			return new PackageURL(("pkg:" + type + "/" + namespaceKey + "/x").replace("+", "%2B")).getNamespace();
-		} catch (MalformedPackageURLException | RuntimeException e) {
-			return namespaceKey;
-		}
 	}
 
 	/** Every fact with zeros and empty lists: a release with no components (3.3 item 1). */

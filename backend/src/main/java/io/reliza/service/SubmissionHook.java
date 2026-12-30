@@ -4,7 +4,10 @@
 
 package io.reliza.service;
 
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -170,6 +173,23 @@ public interface SubmissionHook {
 	List<SubmissionVersionData> listVersions(UUID org, UUID submission);
 
 	Optional<SubmissionVersionData> getVersion(UUID org, UUID submission, int version);
+
+	/** A head and one of its version numbers (FDAW-349). */
+	record VersionRef(UUID submission, int version) {}
+
+	/**
+	 * The given versions of the organisation's heads in one read (FDAW-349): a ref with no stored row of that org is
+	 * absent. The default asks getVersion once per ref, so an implementation without a batch read answers the same.
+	 */
+	default Map<VersionRef, SubmissionVersionData> getVersions(UUID org, Collection<VersionRef> refs) {
+		Map<VersionRef, SubmissionVersionData> out = new LinkedHashMap<>();
+		if (null == org || null == refs) return out;
+		for (VersionRef r : refs) {
+			if (null == r || null == r.submission()) continue;
+			getVersion(org, r.submission(), r.version()).ifPresent(v -> out.put(r, v));
+		}
+		return out;
+	}
 
 	/** The head's act record, oldest first (FDAW-1 D2). */
 	List<SubmissionActData> listActs(UUID org, UUID submission);

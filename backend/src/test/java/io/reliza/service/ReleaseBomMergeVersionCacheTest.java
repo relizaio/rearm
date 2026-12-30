@@ -203,9 +203,34 @@ class ReleaseBomMergeVersionCacheTest {
 	}
 
 	@Test
-	void theMergeVersionIsTwentyTwo() {
-		assertEquals(22, ReleaseService.MERGE_VERSION,
-				"22 = a BOM file of a spec version the merge does not read is left out of the inputs (TPF-322); rows"
+	void theRulesAreAtTwentyThreeAndTheHistoryListsTheNamesOfTheComponentsLeftOut() throws Exception {
+		String source = Files.readString(Path.of("src/main/java/io/reliza/service/ReleaseService.java"),
+				StandardCharsets.UTF_8);
+		assertTrue(source.contains("\t * 23 = the merge keeps, in its row and not in the SBOM, the names of the components it"
+				+ " left out as dev,"), "the javadoc line of 23");
+		assertTrue(source.contains("statement (FDAW-369); rows stored under 22 have none and are"), "the javadoc names the task");
+	}
+
+	@Test
+	void theRulesAreAtTwentyFourAndKeepTheNestedComponentsOfAFoldedDuplicate() throws Exception {
+		String source = Files.readString(Path.of("src/main/java/io/reliza/service/ReleaseService.java"),
+				StandardCharsets.UTF_8);
+		assertTrue(source.contains("\t * 24 = a FLAT merge keeps the components nested in a folded duplicate, at every depth,"
+				+ " with the duplicate's own\n"), "the javadoc line of 24");
+		assertTrue(source.contains("(FDAW-428, rearm-cli 26.12.7); rows stored under 23 may lack those components"),
+				"the javadoc names the task and the engine release");
+	}
+
+	@Test
+	void theMergeVersionIsTwentyFour() {
+		assertEquals(24, ReleaseService.MERGE_VERSION,
+				"24 = a FLAT merge keeps the components nested in a folded duplicate, at every depth, with the duplicate's"
+				+ " own dependency entry and their edges (FDAW-428, rearm-cli 26.12.7); rows stored under 23 may lack those"
+				+ " components and edges, and are rebuilt once,"
+				+ " after 23 = the merge keeps, in its row and not in the SBOM, the names of the components it left out as dev,"
+				+ " excluded or optional scope, for the SBOM methods statement (FDAW-369); rows stored under 22 have none"
+				+ " and are rebuilt once,"
+				+ " after 22 = a BOM file of a spec version the merge does not read is left out of the inputs (TPF-322); rows"
 				+ " stored under 21 for a release that holds such a file may be short of files attached after it, because"
 				+ " their rebuild failed, and are rebuilt once,"
 				+ " after 21 = the default merge records on each node the components it linked under it"

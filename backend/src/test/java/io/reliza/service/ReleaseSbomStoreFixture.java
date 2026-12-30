@@ -9,12 +9,14 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import io.reliza.service.registryhash.RegistryHashService;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.mockito.Mockito;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -114,7 +116,7 @@ final class ReleaseSbomStoreFixture {
 		ReflectionTestUtils.setField(s, "self", s);
 		// FDAW-168: the registry hash switches are off, as on an installation that never turned them on
 		ReflectionTestUtils.setField(s, "registryHashService",
-				org.mockito.Mockito.mock(io.reliza.service.registryhash.RegistryHashService.class));
+				Mockito.mock(RegistryHashService.class));
 		return s;
 	}
 }

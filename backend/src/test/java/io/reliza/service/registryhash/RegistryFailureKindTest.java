@@ -12,6 +12,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -125,7 +126,7 @@ class RegistryFailureKindTest extends LookupTestBase {
 
 	@Test
 	void iAnswersAreCountedPerLookup() throws Exception {
-		stub.on(DOC, RegistryStub.status(404, java.util.Map.of()));
+		stub.on(DOC, RegistryStub.status(404, Map.of()));
 		RegistryExchanges ex = exchanges();
 		RegistryBase base = ex.bases().metadata(Ecosystem.NPM);
 		assertEquals(0, ex.answers());

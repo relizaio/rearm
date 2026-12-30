@@ -16,6 +16,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -39,7 +40,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -245,6 +248,8 @@ abstract class TeaPublicationIntegrationTestBase {
 	@Autowired ReleaseArtifactIndexRepository releaseArtifactIndexRepository;
 	@Autowired ApiKeyService apiKeyService;
 	@Autowired LicenseStatus licenseStatus;
+	/** FDAW-380: the pool the after-commit auto-integrate hop runs on, real in the test build (TestAsyncConfig:29-35). */
+	@Autowired @Qualifier("autoIntegrateExecutor") TaskExecutor autoIntegratePool;
 	@Autowired EntityManagerFactory emf;
 	@Autowired GetComponentService getComponentService;
 	@Autowired GetOrganizationService getOrganizationService;
@@ -641,6 +646,15 @@ abstract class TeaPublicationIntegrationTestBase {
 		}
 		ossReleaseService.updateReleaseLifecycle(release, ReleaseLifecycle.ASSEMBLED, WU);
 		return new World(component, branch.getUuid(), release, inventory);
+	}
+
+	/**
+	 * FDAW-380: until every auto-integrate hop queued so far has returned. Call it before stubbing, clearing or
+	 * verifying a spy the hop calls (ReleaseService, OssReleaseService, SharedReleaseService, BranchService,
+	 * GetComponentService) when this test, or the one before it, made a release ASSEMBLED.
+	 */
+	void awaitAutoIntegrateQuiet() {
+		AutoIntegrateQuiescence.await(autoIntegratePool, Duration.ofSeconds(60), getClass().getSimpleName());
 	}
 
 	/** A ReARM-stored BOM row with an internal BOM pointer and a retained-upload digest, no rebom side. */

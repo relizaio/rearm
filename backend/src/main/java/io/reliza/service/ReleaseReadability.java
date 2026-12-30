@@ -3,6 +3,7 @@
 */
 package io.reliza.service;
 
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -40,6 +41,14 @@ public final class ReleaseReadability {
 	/** A global administrator: every release, of any organization. */
 	static ReleaseReadability globalAdmin(UUID org) {
 		return new ReleaseReadability(org, true, true, Set.of(), Set.of());
+	}
+
+	/**
+	 * Every release of {@code org} and nothing of another organization: the readability of a package, which is built
+	 * for the organization, not for a reader (FDAW-228). Not a caller's readability; never built from a request.
+	 */
+	public static ReleaseReadability wholeOrganization(UUID org) {
+		return new ReleaseReadability(Objects.requireNonNull(org, "org"), false, true, Set.of(), Set.of());
 	}
 
 	/**

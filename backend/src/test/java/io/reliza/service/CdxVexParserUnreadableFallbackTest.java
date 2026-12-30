@@ -19,6 +19,7 @@ import io.reliza.model.dto.CdxVexParseResult;
 import io.reliza.model.dto.CdxVexParseResult.SkippedEntry;
 import io.reliza.model.dto.CdxVexStatement;
 import io.reliza.model.dto.VexParseResult;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * FDAW-244 section 4 T-5 and T-11: an entry the library still refuses after the enum checks is isolated by parsing
@@ -117,7 +118,7 @@ class CdxVexParserUnreadableFallbackTest {
 
     @Test
     void theDefaultBoundIsTheReleaseImportsRowBound() {
-        assertEquals(5000L, org.springframework.test.util.ReflectionTestUtils.getField(new CdxVexParser(),
+        assertEquals(VexImportService.DEFAULT_MAX_PROPOSALS, ReflectionTestUtils.getField(new CdxVexParser(),
             "maxFallbackEntries"));
     }
 

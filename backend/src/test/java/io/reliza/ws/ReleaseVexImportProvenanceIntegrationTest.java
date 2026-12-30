@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import io.reliza.model.dto.VulnAnalysisWebDto;
 import java.time.ZonedDateTime;
 import java.util.UUID;
 
@@ -80,7 +81,7 @@ class ReleaseVexImportProvenanceIntegrationTest extends ReleaseVexImportTestBase
 		assertNull(after.getAnalysisHistory().get(1).getImportedFrom());
 		assertNotNull(after.getAnalysisHistory().get(0).getImportedFrom(), "the imported entry keeps it");
 		// The web DTO exposes the provenance of each entry.
-		io.reliza.model.dto.VulnAnalysisWebDto web = io.reliza.model.dto.VulnAnalysisWebDto.fromVulnAnalysisData(after);
+		VulnAnalysisWebDto web = VulnAnalysisWebDto.fromVulnAnalysisData(after);
 		assertEquals(r.artifact(), web.getAnalysisHistory().get(0).getImportedFromArtifact());
 		assertEquals(va.getAnalysisHistory().get(0).getImportedFrom().proposal(),
 				web.getAnalysisHistory().get(0).getImportedFromProposal());

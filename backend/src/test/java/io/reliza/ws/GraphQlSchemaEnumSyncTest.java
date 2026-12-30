@@ -59,6 +59,7 @@ import io.reliza.model.ModelFacts;
 import io.reliza.model.ModelOntologyData;
 import io.reliza.model.RearmIdentifierType;
 import io.reliza.model.RearmSpecificationType;
+import io.reliza.model.RegistryHashLookupState;
 import io.reliza.model.SafetyContextData;
 import io.reliza.model.SafetyContextProposalData;
 import io.reliza.model.SafetyContextRecordData;
@@ -200,6 +201,8 @@ class GraphQlSchemaEnumSyncTest {
 			entry("NotificationEmailDigestModeEnum", EmailDigestPolicy.EmailDigestMode.class),
 			entry("NotificationEvaluationModeEnum", EvaluationMode.class),
 			entry("OAuthType", CommonVariables.OauthType.class),
+			// The schema enum is the read-side lookup state; the stored row state is the Java RegistryHashState (a subset).
+			entry("RegistryHashState", RegistryHashLookupState.class),
 			entry("RemvovableType", CommonVariables.Removable.class),
 			entry("SessionAuthMethod", AgentSessionData.AuthMethod.class),
 			entry("SessionOwnerSource", AgentSessionData.OwnerSource.class),
@@ -345,12 +348,9 @@ class GraphQlSchemaEnumSyncTest {
 	/**
 	 * Real drift awaiting a decision, pinned EXACTLY: fixing it, or drifting further, fails until
 	 * the entry is updated or removed. Empty: every drift found when this guard was introduced
-	 * has been decided (AggregationType, OAuthType, Status).
+	 * has been decided (AggregationType, OAuthType, Status, RegistryHashState: FDAW-340).
 	 */
-	private static final Map<String, KnownDrift> KNOWN_DRIFT = Map.of("RegistryHashState",
-			new KnownDrift(Set.of(), Set.of("NOT_APPLICABLE", "NOT_REQUESTED", "OFF"), "FDAW-168 3.3 and 3.7: the Java enum"
-					+ " is the stored row state; the schema enum adds three states derived per component that no row"
-					+ " holds, and is output only (no argument takes it)"));
+	private static final Map<String, KnownDrift> KNOWN_DRIFT = Map.of();
 
 	private static Map<String, Set<String>> schemaEnums;
 	private static Map<String, List<Class<?>>> javaEnumsBySimpleName;

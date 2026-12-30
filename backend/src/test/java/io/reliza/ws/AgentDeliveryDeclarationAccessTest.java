@@ -225,7 +225,7 @@ public class AgentDeliveryDeclarationAccessTest {
 				d.getUuid(), r.coder().getUuid(), pr, SHA, null, null, as(r.key())));
 		assertTrue(coder.getMessage().contains("role that merges (PR_MERGE)"), coder.getMessage());
 		AgentTaskData done = fetcher.agentTaskDeclareDeliveryProgrammatic(d.getUuid(), r.merger().getUuid(), pr, SHA, null,
-				"merged on reliza.rearmhq.com", as(r.key()));
+				"merged on rearm.example.com", as(r.key()));
 		assertEquals(TaskStatus.COMPLETED, done.getStatus());
 		assertEquals(AgentActor.ofSession(r.merger().getUuid()), done.getDeliveries().get(0).by());
 	}

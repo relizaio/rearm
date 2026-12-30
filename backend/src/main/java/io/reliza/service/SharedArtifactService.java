@@ -48,6 +48,7 @@ import io.reliza.model.MetricsAudit;
 import io.reliza.model.MetricsAudit.MetricsEntityType;
 import io.reliza.repositories.ArtifactRepository;
 import io.reliza.repositories.MetricsAuditRepository;
+import io.reliza.repositories.ReleaseSbomRepository;
 import io.reliza.util.BackoffPolicy;
 import lombok.extern.slf4j.Slf4j;
 import java.nio.charset.StandardCharsets;
@@ -76,6 +77,9 @@ public class SharedArtifactService {
 
 	@Autowired
 	private io.reliza.repositories.ReleaseRepository releaseRepository;
+
+	@Autowired
+	private ReleaseSbomRepository releaseSbomRepository;
 
     private final String url;
     private final WebClient webClient;
@@ -351,6 +355,11 @@ public class SharedArtifactService {
 				} else {
 					bomNode = rebomService.findBomByIdJson(ad.getInternalBom().id(), ad.getOrg());
 				}
+				// FDAW-416 3.10: on a document ReARM made (a SYNTHETIC row a release SBOM head names), its own
+				// containment records on top-level components are captured before the seam's reserved sweep and
+				// put back after it; every other row is swept as before.
+				List<FlatComponents.KeptRecord> kept = isReleaseSbomIdentityRow(ad)
+						? FlatComponents.containmentRecordsOf(bomNode) : List.of();
 				// Through the same seam as the other two egresses. This path used to inject
 				// unconditionally, which is how the three egresses drifted apart in the first
 				// place: one injected, two stripped, and nothing named the difference.
@@ -377,6 +386,7 @@ public class SharedArtifactService {
 								ad.getUuid(), stripEx.getMessage(), stripEx);
 					}
 				}
+				FlatComponents.restoreContainmentRecords(bomNode, kept);
 				byteArray = bomNode.toString().getBytes(StandardCharsets.UTF_8);
 			}
 			String bomFileName = ad.getTags().stream()
@@ -395,6 +405,21 @@ public class SharedArtifactService {
 
 		return monoResponseEntity;
     }
+	/**
+	 * Whether {@code ad} is the row of a release SBOM identity (FDAW-416 3.10): its internal BOM belongs to SYNTHETIC
+	 * (only {@code SyntheticArtifactService.upload} writes that; no user request can) and a release SBOM head names it
+	 * (heads are written only by {@code ReleaseSbomService}). Both are server-owned facts, never read from the
+	 * document. The put-back this gates relies on every version {@code ReleaseSbomService.ensureVersion} stores
+	 * being {@code ReleaseService.generateMergedBomForPublication}'s output (the sweep, then the lift), and on the
+	 * processed download reading that row's exact numeric version, not the latest one under its serial.
+	 */
+	private boolean isReleaseSbomIdentityRow(ArtifactData ad) {
+		return null != ad.getInternalBom()
+				&& Utils.ArtifactBelongsTo.SYNTHETIC == ad.getInternalBom().belongsTo()
+				&& null != ad.getUuid()
+				&& releaseSbomRepository.existsByArtifact(ad.getUuid());
+	}
+
 	/**
 	 * Null-safe "is this the sha256 record for this scope?".
 	 *

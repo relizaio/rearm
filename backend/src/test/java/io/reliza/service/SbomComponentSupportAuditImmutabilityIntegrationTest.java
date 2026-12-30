@@ -25,10 +25,11 @@ import io.reliza.repositories.SbomComponentSupportAuditRepository;
 class SbomComponentSupportAuditImmutabilityIntegrationTest {
 
 	@Test
-	void theRepositoryOffersTheInsertAndTheThreeReadsOnly() {
+	void theRepositoryOffersTheInsertAndTheFourReadsOnly() {
 		assertTrue(Repository.class.isAssignableFrom(SbomComponentSupportAuditRepository.class));
 		assertFalse(CrudRepository.class.isAssignableFrom(SbomComponentSupportAuditRepository.class));
-		assertEquals(List.of("countSince", "findByBatchIdAndOrgOrderByAssertedDateAsc",
+		// FDAW-399: countBetween, a read of the draft activity count
+		assertEquals(List.of("countBetween", "countSince", "findByBatchIdAndOrgOrderByAssertedDateAsc",
 				"findBySbomComponentUuidOrderByAssertedDateDesc", "save"), Arrays.stream(SbomComponentSupportAuditRepository.class.getMethods()).map(Method::getName)
 						.sorted().toList());
 	}

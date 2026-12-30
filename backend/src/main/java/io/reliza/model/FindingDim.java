@@ -16,6 +16,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.Immutable;
 import org.hibernate.annotations.Type;
 
 import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
@@ -32,9 +33,11 @@ import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityAliasDto;
  * {@code cweId}, {@code ruleId}, {@code location}, {@code violationType}). {@code aliases} is NON-KEY
  * payload (representative variant): it is the sole historically-drifting field, so keying on it would
  * split one finding into multiple dimension rows and break the dedup contract. FK-free, mirroring
- * {@link FindingChangeEvent} / {@link MetricsAudit}.
+ * {@link FindingChangeEvent} / {@link MetricsAudit}. Insert-only: the entity is {@code @Immutable} and its
+ * repository only reads.
  */
 @Entity
+@Immutable
 @Table(schema=ModelProperties.DB_SCHEMA, name="finding_dim")
 public class FindingDim implements Serializable {
 	private static final long serialVersionUID = 380002;

@@ -1,6 +1,8 @@
 # Trigger Jenkins Pipeline from ReARM
 
-N.B. This functinality is not part of ReARM Community Edition and is only available on ReARM Pro.
+::: warning ReARM Pro only
+This functionality is not part of ReARM Community Edition.
+:::
 
 ## Jenkins Part
 

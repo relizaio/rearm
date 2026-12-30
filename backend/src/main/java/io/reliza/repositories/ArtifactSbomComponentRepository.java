@@ -25,6 +25,35 @@ public interface ArtifactSbomComponentRepository extends CrudRepository<Artifact
 
 	boolean existsByCanonicalArtifactUuid(UUID canonicalArtifactUuid);
 
+	/** A root candidate of a canonical artifact: only what the caller reads (SAFE-69 d2). */
+	interface RootCandidateRow {
+		UUID getCanonicalArtifactUuid();
+		String getCanonicalPurl();
+	}
+
+	/**
+	 * Per canonical artifact of the org, the rows whose component is flagged root
+	 * ({@code record_data.isRoot}) and that have no in-edge from another component of that artifact:
+	 * a {@code parents} entry with a source other than the row's own component (a null entry, an entry
+	 * without a source or a self-loop is no in-edge), as {@code SbomComponentService.hasInEdgeFromOther}
+	 * decides. The artifact ids arrive as ONE comma-joined string cast to a {@code uuid[]}.
+	 */
+	@Query(value = """
+			SELECT a.canonical_artifact_uuid AS canonicalArtifactUuid, sc.canonical_purl AS canonicalPurl
+			FROM rearm.artifact_sbom_components a
+			JOIN rearm.sbom_components sc ON sc.uuid = a.sbom_component_uuid AND sc.org = a.org
+			WHERE a.org = CAST(:orgUuidAsString AS uuid)
+			AND a.canonical_artifact_uuid = ANY(CAST(string_to_array(:canonicalArtifactUuids, ',') AS uuid[]))
+			AND (sc.record_data->>'isRoot') = 'true'
+			AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(a.parents) p
+			    WHERE jsonb_typeof(p) = 'object'
+			    AND p->>'sourceSbomComponentUuid' IS NOT NULL
+			    AND p->>'sourceSbomComponentUuid' <> CAST(a.sbom_component_uuid AS text))
+			""", nativeQuery = true)
+	List<RootCandidateRow> findRootCandidatesByOrgAndCanonicalArtifactUuidIn(
+			@Param("orgUuidAsString") String orgUuidAsString,
+			@Param("canonicalArtifactUuids") String canonicalArtifactUuids);
+
 	/**
 	 * A representative artifact row for a canonical sbom_component — used by the
 	 * enrichment puller to resolve a component back to one of the BOMs that

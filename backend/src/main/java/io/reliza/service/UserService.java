@@ -622,6 +622,8 @@ public class UserService {
 	public static final String SIGNUP_EMAIL_MISMATCH =
 			"The email address sent does not match the email address of your account.";
 	public static final String SIGNUP_EMAIL_INVALID = "The email address entered is not a valid email address.";
+	public static final String SIGNUP_EMAIL_NOT_ADDABLE = "Your sign-in did not provide an email address, and one "
+			+ "cannot be added to your account here. Contact your administrator.";
 	public static final String SIGNUP_VERIFICATION_SEND_FAILED = "Your account was saved, but the verification email "
 			+ "could not be sent. Wait a few minutes, then use Resend on the next screen.";
 	public static final String SIGNUP_ACCOUNT_EMAIL_INVALID_PREFIX = "The email address of your account (";
@@ -719,6 +721,11 @@ public class UserService {
 		if (hasStored && supplied && !stored.equals(email)) {
 			throw new SignupRefusal(new RelizaException(SIGNUP_EMAIL_MISMATCH));
 		}
+		// FDAW-360: an address entered on an account without one must carry no hidden code point; a stored one is not re-judged
+		if (!hasStored && supplied) {
+			String hidden = EmailAddresses.hiddenCharacterTextAnyLength(email);
+			if (null != hidden) throw new SignupRefusal(new RelizaException(hidden));
+		}
 		// only an address that will get a verification mail is judged by the validator; a verified stored
 		// address gets no mail from this flow
 		boolean mailDue = !(hasStored && ud.isPrimaryEmailVerified());
@@ -735,6 +742,10 @@ public class UserService {
 				throw new SignupRefusal(re);
 			}
 		}
+		// FDAW-363 (F-4): an address entered on an account that has none is not saved: it would become the live,
+		// unverified primary address that the seat census, invitation joins and mail use. A verify-first flow is
+		// a follow-up. (!hasStored implies supplied here: :718 refused the rest.)
+		if (!hasStored) throw new SignupRefusal(new RelizaException(SIGNUP_EMAIL_NOT_ADDABLE));
 		VerificationChallenge challenge = null;
 		if (mailDue) {
 			// with no stored address there is no entry for the target yet, so no earlier challenge to rate limit
@@ -887,7 +898,7 @@ public class UserService {
 				updated = true;
 			}
 		} catch (Exception e) {
-			log.error("Failed to updated user email", e);
+			log.error("Failed to updated user email: {}", LogSafe.failure(e));
 		}
 		return updated;
 		
@@ -991,7 +1002,7 @@ public class UserService {
 				oud = Optional.empty();
 			}
 		} catch (Exception e) {
-			log.error("Error when verifying email", e);
+			log.error("Error when verifying email: {}", LogSafe.failure(e));
 			oud = Optional.empty();
 		}
 		return oud;
