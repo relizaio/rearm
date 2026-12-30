@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Writable } from 'stream';
+import pino from 'pino';
 import { resolveLogLevel, LOG_LEVELS, UNKNOWN_LOG_LEVEL_LINE } from '../../src/logger';
 
 const NODE_ENVS: (string | undefined)[] = [undefined, 'production', 'development'];
@@ -131,6 +132,14 @@ describe('the logger built at module load', () => {
     expect(logger.level).toBe('error');
     expect(logger.isLevelEnabled('warn')).toBe(false);
     expect(logger.isLevelEnabled('error')).toBe(true);
+  });
+
+  it('writes the level in uppercase with LOG_TYPE json', async () => {
+    setEnv({ LOG_TYPE: 'json', LOG_LEVEL: 'trace' });
+    const logger = await loadLogger();
+    (logger as any)[pino.symbols.streamSym] = sink;
+    for (const level of ['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const) logger[level]('a line');
+    expect(lines.map((l) => l.level)).toEqual(['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL']);
   });
 
   for (const value of ['verbose', 'constructor']) {
