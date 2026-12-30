@@ -23,7 +23,7 @@ Read this before you decide. The dialog of the button says the same in short.
 - **Ids and severities change.** A finding that was listed under `DEBIAN-CVE-...`, `UBUNTU-CVE-...` or `ALPINE-CVE-...` is listed under its CVE id. The severity of a finding can be another one.
 - **Assessments.** One made under such an id of a distribution no longer applies. One made under a CVE id can close a finding that is open today.
 - **Rules and notifications act.** The rules of every release whose findings change are evaluated again, those of old and shipped releases as well. A rule can reject or lock a release, start a build, publish or send an email, and most of this is not taken back. Each vulnerability that is new to the organization sends one notification to each subscription that matches.
-- **What leaves the installation.** The internal instance asks public package registries about your packages by name. If a Trivy server is configured, it is sent the list of packages. Patterns for private packages that you set in the old Dependency-Track are not carried over.
+- **What leaves the installation.** The internal instance asks public package registries about your packages by name. If a Trivy server is configured, it is sent the list of packages. Patterns for private packages that you set in the old Dependency-Track are not carried over: enter your private packages under `Package exclusions` before the move, see [Private packages](/integrations/dtrack#private-packages). What was sent once cannot be called back.
 
 Until a package has been scanned on the internal instance, its releases show the earlier findings. A release with a package that was never scanned before waits as `Scan pending`.
 
@@ -41,6 +41,7 @@ If your old Dependency-Track has no license policy and you want none, do step 1 
 
 - An internal instance is assigned to the organization: its Integrations page shows the button `Use the internal Dependency-Track`. If it does not, ask a global administrator to [assign one](/integrations/dtrack#assigning-moving-and-removing-an-organization). The instance is `READY` in System Settings.
 - The vulnerability data of the internal instance should be loaded. The dialog of the button says so if it is not: press the button, read the dialog, and press `Cancel`. The move is possible before that. But until the data is loaded ReARM then keeps, for every package it knows, the vulnerabilities it has today, finds no new ones, and step 11 cannot be completed.
+- If you have private packages whose names must not leave the installation, an administrator of the organization enters them now under `Package exclusions` on the Dependency-Track card. [Private packages](/integrations/dtrack#private-packages) says what to enter. The list can be saved while the organization still uses the old Dependency-Track. On a [shared instance](/integrations/dtrack#sharing-an-instance) it is not applied.
 - Write down the address of the old Dependency-Track and keep the API key ReARM uses there. ReARM shows neither of them again, and you need both to go back.
 - You can sign in to the old Dependency-Track as an administrator, and you have a machine with `curl`, `jq` and Python 3.8 or later that reaches it.
 - Choose one release with many packages to compare before and after. Take a release of a component, not of a product, whose SBOM artifacts all read `yes`: click the icon `Explain scan status` at each SBOM artifact and look at the row `Read from the present Dependency-Track`. An SBOM that does not read `yes` before the move may not do so after it either.
@@ -49,15 +50,17 @@ If your old Dependency-Track has no license policy and you want none, do step 1 
 
 The key ReARM uses is not allowed to read policies. In the old Dependency-Track open `Administration` -> `Access Management` -> `Teams`, create a team named `rearm-policy-export`, give it the permission `POLICY_MANAGEMENT` and no other, create an API key for it and copy the key. Do not add the permission to the team of ReARM's own key.
 
+If portfolio access control is turned on in a Dependency-Track 5, give the team the permission `PORTFOLIO_ACCESS_CONTROL_BYPASS` as well. Without it the export leaves out the projects that the team cannot see, and a policy that is limited to them reads as one for all projects.
+
 **This key can change your policies.** Delete the team right after step 6, and also if you stop before that.
 
 ### 3. Export the policies
 
-Work in a new directory that only you can read. The address begins with `https://`: over `http://` the key can be read on the way. If your Dependency-Track has no `https://` address, run these lines on its own host. Run this block alone:
+Work in a new directory that only you can read. In the block below, replace `https://dtrack.example.com` with the address of the API server of the old Dependency-Track, without a slash at the end. The address begins with `https://`: over `http://` the key can be read on the way. If your Dependency-Track has no `https://` address, run these lines on its own host. Run this block alone:
 
 ```bash
 umask 077; mkdir dt-export; cd dt-export
-DT=https://dtrack.example.com    # the API server of the old Dependency-Track, without a slash at the end
+DT=https://dtrack.example.com
 ```
 
 Then run this line alone, paste the key and press Enter. The key is not shown and not kept in the history of the shell. If you paste other lines together with this one, the next line is taken as the key.
@@ -95,15 +98,16 @@ python3 dtrack_policies_to_rearm.py --policies policy-*.json \
     -o rearm-license-list.json | tee rearm-license-report.txt
 ```
 
-It writes the list to `rearm-license-list.json` and a report to the screen and to `rearm-license-report.txt`. Nothing is changed in ReARM yet. If the script stops with a message instead, for example because a page was fetched twice, export again.
+It writes the list to `rearm-license-list.json` and a report to the screen and to `rearm-license-report.txt`. Nothing is changed in ReARM yet. If the script stops with a message instead, for example because a page was fetched twice, export again. If it says that the files were given in another order, correct the command.
 
 ### 5. Read the report
 
 The report has an entry for each policy, with `TAKEN`, `PARTLY_TAKEN`, `NOT_TAKEN` or `NOT_DECIDED` and the reasons. Below the policies it says how it stands with the whole list:
 
 - `Every license rule of the policies read is on the list.` You are done with this step. If the sentence goes on with "if the license groups named as empty really are empty", look at these groups in the old Dependency-Track first.
-- `License rules that are NOT on the list: in ... policies.` Look for the lines that begin with `NOT ON THE LIST, reported by this policy before:`. For each, decide with the [table below](#what-the-script-does-with-a-policy) whether to add the licenses by hand in step 7.
-- `NOT DECIDED: ... policies name something that is not in the export.` Export again. If the license or license group is still missing, it was deleted in the old Dependency-Track, and that condition reported nothing.
+- `License rules that are NOT on the list: in ... policies.` Look for the lines that begin with `NOT ON THE LIST, reported by this policy before:`. For each, decide with the [table below](#what-the-script-does-with-a-policy) whether to add the licenses by hand in step 7. If a line says that this is the most the policy can have reported, a part of the policy is not decided: see the next points.
+- `NOT DECIDED: ... policies name something that is not in the export.` Export again. If a license group is still missing, it was deleted in the old Dependency-Track. A condition with `IS` on such a group was never met. One with `IS_NOT` was met by every component in version 5, and by none in version 4. If your old Dependency-Track is version 5, the `NOT ON THE LIST` line of the policy says what is lost.
+- `NOT DECIDED: ... policies hold something that this script does not know.` The line at the policy names it. Look at the policy in the old Dependency-Track, and decide by hand.
 
 If the report names a custom license that is on the list by its name, add its id in step 7 as a second name entry, with the disposition the report gives.
 
@@ -121,6 +125,8 @@ python3 dtrack_policies_to_rearm.py --policies policy-*.json \
 
 Each answer must be what you expect: `reported: it is denied`, `reported: it is not on the allowed side`, or `not reported: ...`. An expression with `AND`, `OR` or `WITH` cannot be judged by the script. If you have no license violation today, ask for the licenses your policies forbid.
 
+The GNU licenses have several ids. The internal Dependency-Track reads `GPL-3.0`, `GPL-3.0-only` and `GPL-3.0-or-later` as the same license, and the answer says so if it is given for that reason. On the allowed side, a license "or later" also covers the later versions, and a component with a license "or later" is allowed if a later version is.
+
 **Now delete the team** `rearm-policy-export` in the old Dependency-Track. That ends its key.
 
 ### 7. Enter the list in ReARM
@@ -128,9 +134,9 @@ Each answer must be what you expect: `reported: it is denied`, `reported: it is 
 Open the license policy of the internal instance: on the organization's Integrations page, on the Dependency-Track card, click `Edit` below `License policy`. A global administrator can also do it in System Settings (`/sysSettings` at the end of your ReARM address), at the instance under `Internal Dependency-Track`. If the instance is [shared](/integrations/dtrack#sharing-an-instance), the list applies to every organization that uses it.
 
 - **From the file:** click `Import from file` and choose `rearm-license-list.json`. A line says how many licenses were added as denied and as allowed, how many were on the list already, and how many conflicts were set to denied. The import adds to the list that is there and removes nothing. Add by hand what you decided in step 5.
-- **By typing a list of allowed licenses:** choose `Allowed` beside the license before you add the first one, because the editor starts with `Denied`. It keeps your choice for the next ones. Then choose `Report them as violations` under `Licenses that are not on the list`.
+- **By typing a list of allowed licenses:** choose `Allowed` beside the license before you add the first one, because the editor starts with `Denied`. It keeps your choice for the next ones. The row `Add license by name` has a choice of its own: choose `Allowed` there too before you add a license by its name. Then choose `Report them as violations` under `Licenses that are not on the list`.
 
-Set `Enforced` and click `Save`. Before the move the list has no effect on your releases, unless other organizations use the instance already.
+Set `Enforced` and click `Save`. If ReARM asks whether to change the license policy, confirm with `Yes, save`. Before the move the list has no effect on your releases, unless other organizations use the instance already.
 
 ### 8. Wait until the list is in effect, and note today's state
 
@@ -145,10 +151,11 @@ Move `rearm-license-report.txt` and `rearm-license-list.json` to a place where y
 
 ### 10. Move
 
-Check once more that you have the address and the key of step 1. On the organization's Integrations page press `Use the internal Dependency-Track` and read the dialog.
+Check once more that you have the address and the key of step 1, and that your private packages are entered under `Package exclusions`. On the organization's Integrations page press `Use the internal Dependency-Track` and read the dialog.
 
 - **Do not delete the integration first.** The button removes it itself. A deleted integration leaves the organization unscanned until the button is pressed.
 - **If the dialog says that no license list is in effect,** or that one is not in effect yet, cancel and go back to step 7. If you want no list, this is expected, and no license violation will be reported.
+- **If it says that there are no package exclusions, or that entries keep nothing back or are not yet in effect,** and you have private packages, cancel and do first what it says. See [Private packages](/integrations/dtrack#private-packages).
 - **If it says that the vulnerability data is not loaded yet,** cancel and wait, unless you accept what step 1 says about it.
 
 Confirm with `Yes, use it`.
@@ -168,7 +175,7 @@ On the page of the release you chose, open `Explain scan status` at each SBOM ar
 | `not yet` with a number of packages, and `Blocking components` is not 0 | A table on the panel lists packages whose results are not read yet, with the state of their upload. `SUBMITTED`: the internal instance is still analyzing. `FAILED`: the upload failed and is tried again. `AT_REST`: see below. If the reason given is that the data is not loaded, it is the case of the row above. |
 
 - **An artifact that has read `yes` once since the move is done,** also if it goes back to `not yet`. That is normal: packages are uploaded in groups, and a group is read again when a new SBOM adds a package to it.
-- **`AT_REST`, or `Scan incomplete` because results could not be read.** ReARM tried several times to read the results of a group of packages. It keeps the findings it has. Press `Synchronize D-Track Projects` on the Dependency-Track card to have it tried again. If the group comes to rest again, whoever runs the ReARM installation finds the reason in the backend log.
+- **`AT_REST`, or `Scan incomplete` because results could not be read.** ReARM tried several times to read the results of a group of packages. It keeps the findings it has. Click the icon `Synchronize D-Track Projects` on the Dependency-Track card to have it tried again. If the group comes to rest again, whoever runs the ReARM installation finds the reason in the backend log.
 - **The license policy must be `IN_EFFECT` too.** Until it is, the license violations shown can still be those of the old Dependency-Track, whatever the row reads.
 - **If nothing has changed after a working day,** look for a fault of the installation, not of the list.
 
@@ -185,6 +192,7 @@ Compare the license violations of the release with your notes of step 8. These d
 - A component with a license expression (`AND`, `OR`, `WITH`) can be judged differently.
 - A license that is on the list by its name is compared with the name a component declares. The old Dependency-Track may have recognized it in another way.
 - The internal Dependency-Track knows more license ids than Dependency-Track 4.
+- The internal Dependency-Track reads the ids of a GNU license as one, for example `GPL-3.0`, `GPL-3.0-only` and `GPL-3.0-or-later`; Dependency-Track 4 told them apart. With `GPL-3.0-only` denied, a component with `GPL-3.0` or `GPL-3.0-or-later` is now reported too. With `GPL-3.0-only` allowed, it is no longer reported. The list is right then.
 
 For any other difference, look at the rows of step 11 again. If all is read, correct the list in the editor. After each change of the list wait until it is `IN_EFFECT` and every SBOM artifact reads `yes` again, recompute the release, and compare again.
 
@@ -214,12 +222,15 @@ A license list can hold two things: licenses that are denied, and licenses that 
 | `OTHER_SUBJECT`: the same with `ALL` | nothing | The list cannot say "this license and that severity". Add the licenses by hand if they shall be denied in any case; that denies more than before. |
 | `OTHER_SUBJECT`: only such conditions | nothing | It reported nothing by license. As two rows above. |
 | `UNRESOLVED_LICENSE_RULE`: `LICENSE IS unresolved` | nothing for this condition; the others beside it with `ANY` are taken | ReARM reports components without license information only together with all licenses that are not on the list. Decide whether you want that. |
-| `UNRESOLVED_LICENSE_RULE`: `LICENSE IS_NOT unresolved`, or everything but some licenses and without the components that have none | nothing | The list cannot report unlisted licenses and leave out components without license information. Decide for a list of allowed licenses, or for none. |
-| `VALUE_NOT_FOUND`: a condition names a license or license group that is not in the export | the other conditions, with `ANY`; nothing with `ALL` | Export again. If it is still missing, it was deleted, and the condition reported nothing. |
+| `UNRESOLVED_LICENSE_RULE`: `LICENSE IS_NOT unresolved`, or everything but some licenses and without the components that have none | nothing | The list cannot report unlisted licenses and leave out components without license information. Decide for a list of allowed licenses, or for none. For a rule with `unresolved`, version 5 counts a license text it does not know as a license, and version 4 counts it as none. |
+| `LICENSE_EXPRESSION`: a license rule written as an expression (Dependency-Track 5) | nothing for the expression; the license conditions beside it with `ANY` are taken | The report shows the expression. Add the licenses it means by hand. In ReARM Pro, a [package rule](/integrations/dtrackPackageRules) of the type `License` can hold the expression, if it uses only [what package rules allow](/integrations/dtrackPackageRules#what-an-expression-can-use). |
+| `VALUE_NOT_FOUND`: a condition names a license or license group that is not in the export | the other conditions, with `ANY`; nothing with `ALL` | Export again. If a license group is still missing, it was deleted. With `IS` the condition was never met. With `IS_NOT` it was met by every component in version 5, and by none in version 4: decide by hand, with the version you have. |
+| `NOT_UNDERSTOOD`: the policy holds a condition, an operator or a limit that the script does not know | the license conditions beside an unknown condition, with `ANY`; otherwise nothing | The report names what it is. Look at the policy in the old Dependency-Track, and decide by hand. |
 | `OPERATOR_WITHOUT_EFFECT`: a license condition with another operator than `IS` and `IS_NOT` | the other conditions, with `ANY`; nothing with `ALL` | Nothing: Dependency-Track does not evaluate such a condition. With `ALL` the whole policy reported nothing. |
-| `LIMITED_TO_PROJECTS`: a policy for the projects it names | nothing | The report says whether a project of ReARM is among them. If not, nothing changes for ReARM. If so, add the licenses by hand if the rule shall hold for all packages. |
-| `LIMITED_TO_TAGS`: a policy for projects with certain tags | nothing | ReARM creates its projects without tags. If nobody tagged them by hand, nothing changes for ReARM. If somebody did, as in the row above. |
-| `ONLY_LATEST_VERSION`: a policy for the latest version of a project only | nothing | The list has no such limit. Add the licenses by hand if the rule shall hold for all packages. |
+| `LIMITED_TO_PROJECTS`: a policy for the projects it names | nothing | The report says whether a project of ReARM is among them, and whether projects below them were judged too. ReARM puts its projects below no other. If none of its projects was judged, nothing changes for ReARM. If one was, add the licenses by hand if the rule shall hold for all packages. |
+| `LIMITED_TO_TAGS`: a policy for projects with certain tags | nothing | ReARM creates its projects without tags. If nobody tagged them by hand, nothing changes for ReARM. If somebody did, as in the row above. A policy with projects and tags judged the projects that match either. |
+| `EXCEPT_TAGS`: a policy for every project without certain tags (Dependency-Track 5), also with projects beside it | the policy as if it had no such limit | Nothing. ReARM creates its projects without tags, so the policy judged them. If somebody gave one of them such a tag by hand, the list judges more than the policy did. |
+| `ONLY_LATEST_VERSION`: a policy for the latest version of a project only | nothing | The list has no such limit. ReARM does not mark its projects as the latest version. If nobody marked them by hand, nothing changes for ReARM. If somebody did, add the licenses by hand if the rule shall hold for all packages. |
 | `WOULD_REPORT_EVERY_COMPONENT`: `IS_NOT` that leaves no allowed license, for example an empty license group | nothing | ReARM refuses a list that reports everything. Decide which licenses are allowed. |
 | `LICENSE_NOT_EXPRESSIBLE`: a license with an empty name, one over 255 characters, or one with control characters | nothing of this policy | Rename the license in the old Dependency-Track and export again, or add the others by hand. |
 | `NO_CONDITION`, `NEVER_REPORTS`: a policy without a condition, or one whose conditions leave no license | nothing | Nothing: it reported nothing. |

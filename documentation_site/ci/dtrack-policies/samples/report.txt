@@ -1,4 +1,4 @@
-Policies read: 26. Taken into the list: 5. Partly taken: 4. Not taken: 15. Not decided: 2.
+Policies read: 44. Taken into the list: 8. Partly taken: 6. Not taken: 22. Not decided: 8.
 - "limited to a project" [ANY, FAIL] NOT_TAKEN: LIMITED_TO_PROJECTS (1 projects; a ReARM project among them: yes)
     It judged only the projects named. If none of them is a ReARM project, nothing changes for ReARM. If one is, decide whether the rule shall hold for all packages and add the licenses named below by hand.
     The finished list reports the same components, because of other policies. Nothing of it is lost.
@@ -6,8 +6,56 @@ Policies read: 26. Taken into the list: 5. Partly taken: 4. Not taken: 15. Not d
     It judged only projects with these tags. ReARM creates its projects without tags, so it judged them only if somebody tagged them by hand. Decide as for a policy limited to projects.
     The finished list reports the same components, because of other policies. Nothing of it is lost.
 - "latest only" [ANY, FAIL] NOT_TAKEN: ONLY_LATEST_VERSION
-    It judged only the latest version of a project. ReARM has no such limit; add the licenses named below by hand if the rule shall hold for all packages.
+    It judged only the latest version of a project. ReARM does not mark its projects as the latest version, so it judged them only if somebody marked them by hand. Decide as for a policy limited to projects.
     The finished list reports the same components, because of other policies. Nothing of it is lost.
+- "limited to projects or a tag" [ANY, FAIL] NOT_TAKEN: LIMITED_TO_PROJECTS (1 projects and those below them; a ReARM project among them: yes); LIMITED_TO_TAGS
+    It judged only the projects named. If none of them is a ReARM project, nothing changes for ReARM. If one is, decide whether the rule shall hold for all packages and add the licenses named below by hand.
+    It judged only projects with these tags. ReARM creates its projects without tags, so it judged them only if somebody tagged them by hand. Decide as for a policy limited to projects.
+    The finished list reports the same components, because of other policies. Nothing of it is lost.
+- "all but a tag" [ANY, FAIL] TAKEN: denied 1; EXCEPT_TAGS
+    It judged every project without these tags. ReARM creates its projects without tags, so it judged them, and it is read as a policy without this limit. If somebody gave a ReARM project one of these tags by hand, it did not judge that project unless it names it; the list does.
+- "all but a tag, and a project" [ANY, FAIL] TAKEN: denied 1; EXCEPT_TAGS
+    It judged every project without these tags. ReARM creates its projects without tags, so it judged them, and it is read as a policy without this limit. If somebody gave a ReARM project one of these tags by hand, it did not judge that project unless it names it; the list does.
+- "all but a tag, latest only" [ANY, FAIL] NOT_TAKEN: ONLY_LATEST_VERSION; EXCEPT_TAGS
+    It judged only the latest version of a project. ReARM does not mark its projects as the latest version, so it judged them only if somebody marked them by hand. Decide as for a policy limited to projects.
+    It judged every project without these tags. ReARM creates its projects without tags, so it judged them, and it is read as a policy without this limit. If somebody gave a ReARM project one of these tags by hand, it did not judge that project unless it names it; the list does.
+    The finished list reports the same components, because of other policies. Nothing of it is lost.
+- "no tag left out" [ANY, FAIL] TAKEN: denied 1
+- "new limit" [ANY, FAIL] NOT_DECIDED: NOT_UNDERSTOOD
+    NOT DECIDED: this script does not know the field onlySomeProjects.
+    This script does not know a part of the policy, named above. Look at the policy in Dependency-Track and decide by hand.
+- "new subject" [ANY, FAIL] NOT_DECIDED: NOT_UNDERSTOOD
+    NOT DECIDED: this script does not know the subject NEW_SUBJECT.
+    This script does not know a part of the policy, named above. Look at the policy in Dependency-Track and decide by hand.
+- "sspl or new subject" [ANY, FAIL] PARTLY_TAKEN: denied 1; NOT_UNDERSTOOD
+    NOT DECIDED: this script does not know the subject NEW_SUBJECT.
+    This script does not know a part of the policy, named above. Look at the policy in Dependency-Track and decide by hand.
+- "new operator" [ANY, FAIL] NOT_DECIDED: NOT_UNDERSTOOD
+    NOT DECIDED: this script does not know the operator NEW_OPERATOR of a LICENSE condition.
+    This script does not know a part of the policy, named above. Look at the policy in Dependency-Track and decide by hand.
+    NOT ON THE LIST, reported by this policy before: every recognized license, and components without a recognized license; this is the most it can have reported, because a part of it is not decided. Of these the list already reports AGPL-3.0-only, GPL-3.0-only, LicenseRef-example, MIT, SSPL-1.0.
+- "expression" [ANY, FAIL] NOT_TAKEN: LICENSE_EXPRESSION
+    It has a license rule written as an expression. A license list cannot hold it, and this script does not know which licenses it means. Add them by hand. In ReARM Pro a package rule of the type License can hold the expression, if it uses only what package rules allow.
+    NOT ON THE LIST, reported by this policy before: what this expression matches: component.resolved_license.id == "GPL-3.0-only".
+- "sspl or expression" [ANY, FAIL] PARTLY_TAKEN: denied 1; LICENSE_EXPRESSION
+    It has a license rule written as an expression. A license list cannot hold it, and this script does not know which licenses it means. Add them by hand. In ReARM Pro a package rule of the type License can hold the expression, if it uses only what package rules allow.
+    NOT ON THE LIST, reported by this policy before: what this expression matches: component.resolved_license.id == "GPL-3.0-only".
+- "copyleft and expression" [ALL, FAIL] NOT_TAKEN: LICENSE_EXPRESSION
+    It has a license rule written as an expression. A license list cannot hold it, and this script does not know which licenses it means. Add them by hand. In ReARM Pro a package rule of the type License can hold the expression, if it uses only what package rules allow.
+    The finished list reports the same components, because of other policies. Nothing of it is lost.
+- "expression and critical" [ALL, FAIL] NOT_TAKEN: OTHER_SUBJECT (SEVERITY); LICENSE_EXPRESSION
+    It has conditions that are not about licenses. A license list cannot hold them: what they reported is no longer reported. In ReARM Pro a package rule can report packages by name, version or known vulnerabilities.
+    It has a license rule written as an expression. A license list cannot hold it, and this script does not know which licenses it means. Add them by hand. In ReARM Pro a package rule of the type License can hold the expression, if it uses only what package rules allow.
+    NOT ON THE LIST, reported by this policy before: what this expression matches: component.resolved_license.id == "GPL-3.0-only"; only when its other conditions (SEVERITY) are met too.
+- "expression and matches" [ALL, FAIL] NOT_TAKEN: OPERATOR_WITHOUT_EFFECT
+    A license condition uses an operator Dependency-Track does not evaluate for licenses; that condition was never met.
+    By license it reported nothing.
+- "security expression" [ANY, FAIL] NOT_TAKEN: OTHER_SUBJECT (EXPRESSION of the type SECURITY)
+    It has conditions that are not about licenses. A license list cannot hold them: what they reported is no longer reported. In ReARM Pro a package rule can report packages by name, version or known vulnerabilities.
+    By license it reported nothing.
+- "expression without a type" [ANY, FAIL] NOT_DECIDED: NOT_UNDERSTOOD
+    NOT DECIDED: this script does not know the violation type None of an expression.
+    This script does not know a part of the policy, named above. Look at the policy in Dependency-Track and decide by hand.
 - "no condition" [ANY, FAIL] NOT_TAKEN: NO_CONDITION
     It has no condition and reported nothing.
     By license it reported nothing.
@@ -28,23 +76,31 @@ Policies read: 26. Taken into the list: 5. Partly taken: 4. Not taken: 15. Not d
     A license condition uses an operator Dependency-Track does not evaluate for licenses; that condition was never met.
     By license it reported nothing.
 - "unresolved" [ANY, FAIL] NOT_TAKEN: UNRESOLVED_LICENSE_RULE
-    It is about components without a recognized license ("unresolved"). A ReARM list reports those only together with every license that is not on the list ("Report them as violations"), not on their own.
+    It is about components without a recognized license ("unresolved"). A ReARM list reports those only together with every license that is not on the list ("Report them as violations"), not on their own. For a rule with the value "unresolved", Dependency-Track 5 counts a license text it does not know as a license; version 4 counts it as none.
     NOT ON THE LIST, reported by this policy before: components without a recognized license.
 - "unknown or copyleft" [ANY, FAIL] PARTLY_TAKEN: denied 2; UNRESOLVED_LICENSE_RULE
-    It is about components without a recognized license ("unresolved"). A ReARM list reports those only together with every license that is not on the list ("Report them as violations"), not on their own.
+    It is about components without a recognized license ("unresolved"). A ReARM list reports those only together with every license that is not on the list ("Report them as violations"), not on their own. For a rule with the value "unresolved", Dependency-Track 5 counts a license text it does not know as a license; version 4 counts it as none.
     NOT ON THE LIST, reported by this policy before: components without a recognized license.
 - "any recognized license" [ANY, FAIL] NOT_TAKEN: UNRESOLVED_LICENSE_RULE
-    It is about components without a recognized license ("unresolved"). A ReARM list reports those only together with every license that is not on the list ("Report them as violations"), not on their own.
+    It is about components without a recognized license ("unresolved"). A ReARM list reports those only together with every license that is not on the list ("Report them as violations"), not on their own. For a rule with the value "unresolved", Dependency-Track 5 counts a license text it does not know as a license; version 4 counts it as none.
     NOT ON THE LIST, reported by this policy before: every recognized license, but not components without a recognized license. Of these the list already reports AGPL-3.0-only, GPL-3.0-only, LicenseRef-example, MIT, SSPL-1.0.
 - "missing group" [ANY, FAIL] NOT_DECIDED: VALUE_NOT_FOUND
     NOT DECIDED: a condition names a license or license group that is not in the export: 559731fb-c1ad-54b7-b645-83f3467bdf78.
-    Export again. If it is still missing, it was deleted in Dependency-Track, and that condition reported nothing.
+    Export again. If a license group is still missing, it was deleted in Dependency-Track. With IS that condition was never met. With IS_NOT it was met by every component in Dependency-Track 5, and by none in version 4.
 - "sspl or missing group" [ANY, FAIL] PARTLY_TAKEN: denied 1; VALUE_NOT_FOUND
     NOT DECIDED: a condition names a license or license group that is not in the export: 559731fb-c1ad-54b7-b645-83f3467bdf78.
-    Export again. If it is still missing, it was deleted in Dependency-Track, and that condition reported nothing.
+    Export again. If a license group is still missing, it was deleted in Dependency-Track. With IS that condition was never met. With IS_NOT it was met by every component in Dependency-Track 5, and by none in version 4.
 - "sspl and missing group" [ALL, FAIL] NOT_DECIDED: VALUE_NOT_FOUND
     NOT DECIDED: a condition names a license or license group that is not in the export: 559731fb-c1ad-54b7-b645-83f3467bdf78.
-    Export again. If it is still missing, it was deleted in Dependency-Track, and that condition reported nothing.
+    Export again. If a license group is still missing, it was deleted in Dependency-Track. With IS that condition was never met. With IS_NOT it was met by every component in Dependency-Track 5, and by none in version 4.
+- "not in missing group" [ANY, FAIL] NOT_DECIDED: VALUE_NOT_FOUND
+    NOT DECIDED: a condition names a license or license group that is not in the export: 559731fb-c1ad-54b7-b645-83f3467bdf78.
+    Export again. If a license group is still missing, it was deleted in Dependency-Track. With IS that condition was never met. With IS_NOT it was met by every component in Dependency-Track 5, and by none in version 4.
+    NOT ON THE LIST, reported by this policy before: every recognized license, and components without a recognized license; this is the most it can have reported, because a part of it is not decided. Of these the list already reports AGPL-3.0-only, GPL-3.0-only, LicenseRef-example, MIT, SSPL-1.0.
+- "copyleft and not in missing group" [ALL, FAIL] NOT_DECIDED: VALUE_NOT_FOUND
+    NOT DECIDED: a condition names a license or license group that is not in the export: 559731fb-c1ad-54b7-b645-83f3467bdf78.
+    Export again. If a license group is still missing, it was deleted in Dependency-Track. With IS that condition was never met. With IS_NOT it was met by every component in Dependency-Track 5, and by none in version 4.
+    The finished list reports the same components, because of other policies. Nothing of it is lost.
 - "deny copyleft or custom" [ANY, FAIL] TAKEN: denied 3
 - "deny in both" [ALL, FAIL] TAKEN: denied 1
 - "allow in both" [ANY, FAIL] NOT_TAKEN: ALLOW_LISTS_LEAVE_NOTHING
@@ -68,8 +124,10 @@ Policies read: 26. Taken into the list: 5. Partly taken: 4. Not taken: 15. Not d
     One of its licenses has a name ReARM does not accept (empty, longer than 255 characters, or with control characters). Nothing of the policy is taken; rename the license and export again, or add the others by hand.
     NOT ON THE LIST, reported by this policy before: Bad?Name.
 The license group "Empty" has no license in the export. If it has some in Dependency-Track, the export was cut off: export again.
-License rules that are NOT on the list: in 8 policies. Read their lines above.
-NOT DECIDED: 3 policies name something that is not in the export. Export again.
-Conditions that are not about licenses are in 3 policies; none of them is on the list.
+License rules that are NOT on the list: in 13 policies. Read their lines above.
+NOT DECIDED: 5 policies name something that is not in the export. Export again.
+NOT DECIDED: 5 policies hold something that this script does not know. Read their lines above.
+Conditions that are not about licenses are in 5 policies; none of them is on the list.
 The custom license "Example Internal License" is on the list by its name. Components that declare its id "LicenseRef-example" instead are not matched: add the id by hand as a name entry too, with the disposition Denied. License expressions that hold it are not covered.
 List written to rearm-license-list.json: 5 denied, 0 allowed. Licenses that are not on the list: ignore them.
+The list has licenses of the GNU family. The internal Dependency-Track reads an id without an ending, with "-only" and with "-or-later" as the same license, for example GPL-3.0, GPL-3.0-only and GPL-3.0-or-later. Version 4 told them apart, so such components can be judged differently. Ask with --would-report.
