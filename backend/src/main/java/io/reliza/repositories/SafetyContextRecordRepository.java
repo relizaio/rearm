@@ -15,6 +15,7 @@ import org.springframework.data.repository.query.Param;
 import io.reliza.model.SafetyContextRecord;
 import io.reliza.repositories.SafetyContextProposalRepository.SafetyContextLevelDecisionRow;
 import io.reliza.repositories.SafetyContextProposalRepository.SafetyContextRowRef;
+import io.reliza.repositories.SafetyContextProposalRepository.SafetyContextVersionDecisionRow;
 
 /** Accepted safety-context records; queries in {@link VariableQueries} (org first, index expressions verbatim). */
 public interface SafetyContextRecordRepository extends JpaRepository<SafetyContextRecord, UUID> {
@@ -32,6 +33,15 @@ public interface SafetyContextRecordRepository extends JpaRepository<SafetyConte
 	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_RECORD_MANUAL_ACCEPTANCES_FOR_HOLD_KEY, nativeQuery = true)
 	List<SafetyContextLevelDecisionRow> findManualAcceptancesForHoldKey(@Param("org") String org,
 		@Param("componentPurl") String componentPurl, @Param("manual") String manual);
+
+	/**
+	 * See {@link VariableQueries#FIND_SAFETY_CONTEXT_RECORD_MANUAL_ACCEPTANCES_FOR_PACKAGE_BASES}: records of
+	 * {@code org} whose package base is in {@code bases} (a jsonb array of strings) accepted via {@code manual},
+	 * ACTIVE or SUPERSEDED, any version, scheme and scope target.
+	 */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_RECORD_MANUAL_ACCEPTANCES_FOR_PACKAGE_BASES, nativeQuery = true)
+	List<SafetyContextVersionDecisionRow> findManualAcceptancesForPackageBases(@Param("org") String org,
+		@Param("bases") String bases, @Param("manual") String manual);
 
 	/** ACTIVE records for one component and scheme across all assets (coarse key). */
 	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_RECORDS_ACTIVE_AT_COARSE_KEY, nativeQuery = true)

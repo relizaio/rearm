@@ -31,6 +31,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.junit.jupiter.api.BeforeEach;
 
 import io.reliza.common.Utils;
@@ -81,6 +82,8 @@ abstract class TeaSurfaceIntegrationTestBase extends TeaPublicationIntegrationTe
 
 	@Value("${local.server.port}") int port;
 	@Autowired ExternalApiKeyService externalApiKeyService;
+	/** FDAW-373: the JDBC that TeaFrozenEntries rewrites a stored collection version with (the entity is @Immutable). */
+	@Autowired JdbcTemplate frozenEntriesJdbc;
 
 	/** TEA-10: every byte array the OCI push stub received, by its sha256; what the raw download stub answers. */
 	final Map<String, byte[]> retained = new ConcurrentHashMap<>();

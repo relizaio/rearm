@@ -176,7 +176,11 @@ type Query {
 	the component or by an SBOM rule) are left out of the scored document, with their nested components, and it records how many in
 	reliza:export:devClassifiedExcluded. They are out of the SBOM of TEA publications and FDA packages
 	whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list
-	them. If ReARM cannot read the classifications, nothing is left out and the server logs an error.
+	them. If ReARM cannot read or apply the classifications, nothing is left out and the server logs an
+	error: a JSON export that was not asked to include these components then carries the property
+	reliza:export:devClassificationUnavailable (one that was asked to include them carries no such
+	record), a TEA publication is refused, and an FDA package draft built that way cannot be finalized
+	until a rebuild can read and apply them.
 	"""
 	releaseSbomScore(release: ID!, tldOnly: Boolean, ignoreDev: Boolean, structure: BomStructureType,
 		belongsTo: ArtifactBelongsToEnum, excludeCoverageTypes: [ArtifactCoverageType],
@@ -299,6 +303,8 @@ type Query {
 	"""Every assignable TEA host with its assignment (TPF-142). Global administrators only."""
 	teaHostAssignments: [TeaHostAssignment!]!
 	license: LicensePayload
+	"""The over-license banner (FDAW-368): the license query's gate (ADMIN of the default organization, or a global administrator when none is set) answered without a refusal. Null for any other caller, instead of Not authorized; an error only if the seat count itself fails."""
+	licenseBanner: LicenseBanner
 	"""Every seat holder of the instance, one row per email, from a fresh count (TPF-167). The license query's gate: ADMIN of the default organization, or a global administrator when none is set."""
 	licenseSeatUsers: [LicenseSeatUser]
 	
@@ -376,6 +382,12 @@ type Query {
 	getSafetyContextDecisionContext(uuid: ID!): SafetyContextDecisionContext
 	# Pending review counts of a release and whether the caller may read its safety data; never refused.
 	getSafetyContextReleaseSummary(org: ID!, release: ID!): SafetyContextReleaseSummary!
+	# Safety impact report of a release (ReARM Pro): what the release declares and what changed against its
+	# baseline. A record of review; it draws no conclusion.
+	safetyImpactReport(org: ID!, release: ID!): SafetyImpactReport
+	# The same report as JSON text (format rearm-safety-impact-report, version 2), for download. It names the
+	# people who recorded residual risk conclusions; each answer writes a row to the organization's download log.
+	safetyImpactReportJson(org: ID!, release: ID!): String
 	getMitigationAttestations(org: ID!, status: AttestationStatus): [MitigationAttestationWebDto]
 	getMitigationAttestation(uuid: ID!): MitigationAttestationWebDto
 	getMitigationAttestationsByAssignee(assignee: ID!, status: AttestationStatus): [MitigationAttestationWebDto]
@@ -801,12 +813,24 @@ type Query {
 	# single component, when the graph edges matter -- resolving them here
 	# would mean loading the whole BOM, which is the cost this query exists to
 	# avoid.
+	#
+	# findings and safety filter the same population as attestation and search,
+	# all four ANDed, and totalCount is the size of that filtered population.
+	# findings ANY keeps the rows whose findings field is non-empty and NONE
+	# those whose findings field is empty; on this query the findings are
+	# matched over the whole release, so a row's findings equal its findings on
+	# getReleaseSbomComponents. safety DECLARED and UNDECLARED select rows by
+	# safety.state; a NOT_COUNTED row is returned only under ALL. A safety
+	# value other than ALL needs Finding Analysis read on the release and is
+	# refused otherwise.
 	getReleaseSbomComponentsPage(
 		releaseUuid: ID!,
 		attestation: SupportAttestationFilter = ALL,
 		search: String,
 		limit: Int,
 		after: ID,
+		findings: SbomFindingsFilter = ALL,
+		safety: SbomSafetyFilter = ALL,
 		# FDAW-22: the members of one group of releaseSupportGaps, ANDed with attestation and search; the page's
 		# total is then the group's count. Optional and additive: without it the page is unchanged.
 		gap: SupportGapFilterInput): ReleaseSbomComponentsPage!
@@ -853,6 +877,10 @@ type Query {
 	releaseSbomHashlessComponents(releaseSbom: ID!): [ReleaseSbomHashlessComponent!]!
 	# The hash justifications recorded on a head; RELEASE READ on the head's release.
 	releaseSbomJustifications(releaseSbom: ID!): ReleaseSbomJustifications
+	# FDAW-399: the work saved while each draft of a release was open, counted: the open draft's live, each
+	# finalized version's as stored at Finalize (versions finalized before carry none). Signed-in users with
+	# RELEASE READ; an API key reads an empty list.
+	draftActivityOfRelease(release: ID!): [DraftActivity!]!
 	# How many hashless keys of a head's latest version a selector matches; nothing written.
 	releaseSbomHashlessSelectorCount(releaseSbom: ID!, selector: SupportBulkSelectorInput!): Int!
 
@@ -1298,8 +1326,11 @@ type Mutation {
 	About sheet; a CSV has no place for it. true: they are listed; a JSON document records how many in
 	reliza:export:devClassifiedIncluded and an EXCEL workbook on an About sheet. They are out of the SBOM
 	of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part)
-	and the single-artifact download list them. If ReARM cannot read the classifications, nothing is left
-	out and the server logs an error.
+	and the single-artifact download list them. If ReARM cannot read or apply the classifications,
+	nothing is left out and the server logs an error: a JSON export that was not asked to include these
+	components then carries the property reliza:export:devClassificationUnavailable (one that was asked
+	to include them carries no such record), a TEA publication is refused, and an FDA package draft
+	built that way cannot be finalized until a rebuild can read and apply them.
 	"""
 	releaseSbomExport(release: ID!, tldOnly: Boolean, ignoreDev: Boolean, structure: BomStructureType, belongsTo: ArtifactBelongsToEnum, mediaType: BomMediaType, excludeCoverageTypes: [ArtifactCoverageType], includeSupportMetadata: Boolean, includeInternalMetadata: Boolean, excludeFileComponents: Boolean, includeDevClassifiedComponents: Boolean): String
 	releaseVdrExport(release: ID!, includeSuppressed: Boolean, upToDate: DateTime, targetLifecycle: ReleaseLifecycleEnum): String
@@ -2194,9 +2225,9 @@ type AnalysisHistoryWebDto {
 	"The stored concluder of this entry's residual risk conclusion (FDAW-220); null before FDAW-220 or without one."
 	concludedBy: ConcludedBy
 	"The stored instant of this entry's residual risk conclusion, RFC 3339 in UTC (FDAW-220); null before FDAW-220 or without one."
-	concludedAt: String
+	concludedAt: DateTime
 	"The stored awareness date of this entry, RFC 3339 in UTC (FDAW-226); null before FDAW-226 or before the finding was first recorded as exploitable."
-	awarenessAt: String
+	awarenessAt: DateTime
 	awarenessSource: AwarenessSource
 	awarenessReason: String
 	"Who changed the awareness date on this entry (FDAW-226); null on every other entry."
@@ -2222,7 +2253,7 @@ enum AwarenessSource {
 type CorrectionReferenceRecord {
 	reference: String!
 	setByName: String
-	setAt: String!
+	setAt: DateTime
 }
 
 "Who set or cleared a correction/CAPA reference (FDAW-227): the user and a snapshot of the name at that time."
@@ -2239,12 +2270,12 @@ type AwarenessEdit {
 
 "The date the organization became aware of the finding (FDAW-226): computed once when the finding was first recorded as exploitable, or changed by a person with a reason. derived: estimated from the history for a finding recorded as exploitable before ReARM stored the date."
 type AwarenessRecord {
-	at: String!
+	at: DateTime!
 	source: AwarenessSource!
 	reason: String
 	derived: Boolean!
 	"The date ReARM first set, before any change by a person; null only when that is unknown."
-	firstSeenAt: String
+	firstSeenAt: DateTime
 	firstSeenSource: AwarenessSource
 	laterThanFirstSeen: Boolean!
 }
@@ -2268,7 +2299,7 @@ type ConclusionRecord {
 	"Null when no user concluded (an API key or automation; see concludedByKind)."
 	concludedBy: ConcludedBy
 	concludedByKind: ConcluderKind!
-	concludedAt: String!
+	concludedAt: DateTime!
 	derived: Boolean!
 	reconfirmationNeeded: Boolean!
 }
@@ -2775,7 +2806,7 @@ input CreateApiKeyGroupInput {
 "An organization-wide analysis that answers a finding of a release, as Confirm for this release shows it (FDAW-165)."
 type OrgAssessmentToConfirm {
 	orgAnalysis: ID!
-	"The createdDate of the entry shown, ISO-8601; send it back unchanged."
+	"The createdDate of the entry shown, ISO-8601; send it back unchanged. Compared exactly; a String, not DateTime, because DateTime keeps milliseconds only."
 	entryAt: String!
 	vulnId: String!
 	purl: String!
@@ -2783,6 +2814,7 @@ type OrgAssessmentToConfirm {
 	justification: AnalysisJustification
 	details: String
 	analyst: String!
+	"When the assessment was made, as display text yyyy-MM-dd HH:mm UTC (the FDA document form). Not an ISO-8601 instant."
 	assessedAt: String!
 	"False when the assessment has a gap; such an entry cannot be confirmed."
 	complete: Boolean!
@@ -2794,7 +2826,7 @@ type UncontrolledRisk {
 	findingId: String!
 	location: String
 	"The awareness date, RFC 3339 in UTC; null when none can be read."
-	awarenessAt: String
+	awarenessAt: DateTime
 	awarenessSource: AwarenessSource
 	"True when the awareness date is estimated from the analysis history (FDAW-226)."
 	awarenessDerived: Boolean!
@@ -2804,6 +2836,7 @@ type UncontrolledRisk {
 
 input OrgAssessmentConfirmationInput {
 	orgAnalysis: ID!
+	"The entryAt of OrgAssessmentToConfirm, sent back unchanged: an ISO-8601 instant at the stored precision, compared exactly. A String, not DateTime, because DateTime keeps milliseconds only."
 	entryAt: String!
 }
 
@@ -3126,6 +3159,8 @@ enum DownloadType {
 	RECORD_OF_REVIEW_EXPORT
 	"A draft zip: the files of a draft's build, marked DRAFT. Not an export of a package version"
 	DRAFT_ZIP_DOWNLOAD
+	"A Safety impact report JSON of one release"
+	SAFETY_IMPACT_REPORT_EXPORT
 }
 
 type DuplicateComponentRepairSummary {
@@ -3765,6 +3800,13 @@ type LicenseSeatUser {
 	createdDate: DateTime!
 	lastLoginDate: DateTime
 	globalAdmin: Boolean!
+}
+
+"""What the over-license banner needs (FDAW-368): the licensed seat limits and a fresh seat count. No license URI or dates."""
+type LicenseBanner {
+	maxWriteUsers: Int
+	maxReadUsers: Int
+	globalUserCounts: GlobalUserCounts!
 }
 
 type LicensePayload {
@@ -4928,7 +4970,7 @@ type ReleaseSbomComponent {
 	ancestors: [ReleaseSbomComponent]
 	createdDate: DateTime
 	lastUpdatedDate: DateTime
-	"The release's vulnerability findings on this component, in stored order: the rows of the release's metrics whose package URL names it (see FindingSbomMatch). Their score, fix and sbomMatch fields resolve as under Release.metrics. A finding of a component off the current page of getReleaseSbomComponentsPage lands on no row. Empty when there are none, and outside the release component queries"
+	"The release's vulnerability findings on this component, in stored order: the rows of the release's metrics whose package URL names it (see FindingSbomMatch). Their score, fix and sbomMatch fields resolve as under Release.metrics. On getReleaseSbomComponentsPage the findings are matched over the whole release, so a row has the same findings as on getReleaseSbomComponents. Empty when there are none, and outside the release component queries"
 	findings: [Vulnerability!]!
 	"DependencyTrackMetrics.riskSummary over this component's findings; severityWeightedScore weights their own severities. Null outside the release component queries, or when a vulnerability record read failed"
 	riskSummary: RiskSummary
@@ -4936,8 +4978,28 @@ type ReleaseSbomComponent {
 	fixTargets: [ComponentFixTargets!]
 	"The vulnerability ids of this component's findings that its latest version (component.latestVersion) fixes: those whose Vulnerability.latestFix is FIXES. Null when the component has no latest version, outside the release component queries, or when a vulnerability record read failed; empty when it fixes none"
 	latestFixes: [String!]
+	"The package's safety as the release's Safety Context view counts it (state, levels, pending marker). Null when the caller may not read the release's safety data (Finding Analysis read on the release), and outside the release component queries. Levels are declared by their issuer and not verified by ReARM."
+	safety: ReleaseSbomComponentSafety
 	"What the release's own merged SBOM states for this component before ReARM's overlays apply: the values of the nodes that resolve to its row. Resolved from the release's document, read once per request: select it for the one component an editor opens, through getReleaseSbomComponentGraph. Gated as the parent query (RELEASE READ). Null outside the release component queries, or when the document read failed"
 	documentValues: ComponentDocumentValues
+}
+
+type ReleaseSbomComponentSafety {
+	"The package as the release's Safety tab counts it: DECLARED when every counted component release holding it declares it, UNDECLARED when one does not, NOT_COUNTED when the tab does not count it (it sits only in releases the caller may not read, past the view limit, in product releases, or in a release whose level read was cut)"
+	state: SafetyPackageState!
+	"The package's ACTIVE safety levels in the release's Safety Context view that are not carried from another version, from the releases of the view the caller may read; de-duplicated; listed whatever the state, so an UNDECLARED or NOT_COUNTED row can list levels"
+	levels: [ReleaseSbomComponentSafetyLevel!]!
+	"A level for this package uploaded on a release of the view the caller may read waits for review; it does not count as declared"
+	pending: Boolean!
+}
+
+type ReleaseSbomComponentSafetyLevel {
+	schemeKey: String
+	"levelNormalized, else levelRaw"
+	level: String
+	levelRank: Int
+	"The issuer class the trust rules used (issuerClassEffective)"
+	issuerClass: IssuerClass
 }
 
 "The distinct values the nodes of a release's merged SBOM state for one row, in document order; a list is empty when the nodes state none"
@@ -4961,6 +5023,8 @@ type ReleaseSbomComponentsPage {
 	endCursor: ID
 	# Answered by over-fetching one row, not by arithmetic on totalCount.
 	hasMore: Boolean!
+	"Why the rows' safety may leave out levels (as getSafetyContextReleaseView's incompleteReasons); empty when complete; null when the caller may not read the release's safety data"
+	safetyIncompleteReasons: [SafetyViewIncompleteReason!]
 }
 
 type ReleaseSbomDependency {
@@ -5717,6 +5781,15 @@ type SshKey {
 	name: String
 }
 
+# Rows of getReleaseSbomComponentsPage by their findings field: ANY non-empty, NONE empty.
+enum SbomFindingsFilter { ALL ANY NONE }
+
+# Rows of getReleaseSbomComponentsPage by safety.state; NOT_COUNTED rows only under ALL.
+enum SbomSafetyFilter { ALL DECLARED UNDECLARED }
+
+# A package of a release's Safety Context view as its package count judges it.
+enum SafetyPackageState { DECLARED UNDECLARED NOT_COUNTED }
+
 enum SupportAttestationFilter {
 	# Every non-root component in the release.
 	ALL
@@ -5783,8 +5856,11 @@ enum OverlayRuleField {
 # a component a person or a rule declared a development tool (DEV) or shipped code (RUNTIME); DEV ones are left out of
 # a release SBOM export (every media type) or score unless includeDevClassifiedComponents is true, and out of the SBOM
 # of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part) and the
-# single-artifact download list them; if ReARM cannot read the classifications, nothing is left out and the server
-# logs an error
+# single-artifact download list them; if ReARM cannot read or apply the classifications, nothing is left out and the
+# server logs an error: a JSON export that was not asked to include these components then carries the property
+# reliza:export:devClassificationUnavailable (one that was asked to include them carries no such record), a TEA
+# publication is refused, and an FDA package draft built that way cannot be finalized until a rebuild can read and
+# apply them
 enum ComponentClassification {
 	DEV
 	RUNTIME
@@ -5883,7 +5959,7 @@ type SbomComponentOverlay {
 	assertedByName: String
 	assertedAt: String
 	supplierBulkAct: ID
-	# DEV or RUNTIME; DEV components are left out of a release SBOM export or score unless includeDevClassifiedComponents is true, and out of the SBOM of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list them; if ReARM cannot read the classifications, nothing is left out and the server logs an error
+	# DEV or RUNTIME; DEV components are left out of a release SBOM export or score unless includeDevClassifiedComponents is true, and out of the SBOM of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list them; if ReARM cannot read or apply the classifications, nothing is left out and the server logs an error: a JSON export that was not asked to include these components then carries the property reliza:export:devClassificationUnavailable (one that was asked to include them carries no such record), a TEA publication is refused, and an FDA package draft built that way cannot be finalized until a rebuild can read and apply them
 	classification: ComponentClassification
 	# The rules a RULE row's values came from; null on a MANUAL row.
 	rules: [OverlayRuleRef!]
@@ -5976,7 +6052,7 @@ type RegistryHashLookup {
 	state: RegistryHashState!
 	registry: String
 	file: String
-	fetchedAt: String
+	fetchedAt: DateTime
 	detail: String!
 }
 
@@ -5986,6 +6062,36 @@ type RegistryHashSettings {
 	available: Boolean!
 	enabled: Boolean!
 	skipPatterns: [String!]!
+}
+
+# FDAW-399: counts only; names no person and no component.
+type DraftActivity {
+	draft: ID!
+	kind: PackageKind!
+	# The version the draft wrote, or plans to write while open.
+	version: Int!
+	from: DateTime!
+	# Finalize's time; null while the draft is open.
+	to: DateTime
+	supplierSweeps: Int!
+	supplierSweepComponents: Int!
+	componentEdits: Int!
+	supportEntries: Int!
+	hashJustifications: Int!
+	registryHashesFound: Int!
+	assessmentChanges: Int!
+	confirmations: Int!
+	releaseEdits: Int!
+	coverSummaryEdits: Int!
+	displayedVersionEdits: Int!
+	deviceSupportEdits: Int!
+	orgStatementEdits: Int!
+	packageSettingsEdits: Int!
+	sbomProfileEdits: Int!
+	disclosureChanges: Int!
+	registryLookupChanges: Int!
+	# null: not counted (a draft started before FDAW-399).
+	builds: Int
 }
 
 type ReleaseSbomJustifications {
@@ -6035,6 +6141,7 @@ type SupportGapBulkActRef {
 	type: String
 	namespace: String
 	assertedByName: String
+	"When the bulk act was asserted: an ISO-8601 instant in UTC to the second, as SupportBulkAct.assertedDate."
 	assertedDate: String
 }
 
@@ -6922,6 +7029,11 @@ type SafetyContextEntry {
 	# Whether the caller may see the release the level was uploaded on; set when releaseUuid is.
 	# NOT_VISIBLE exactly when sourceRedacted is true.
 	sourceReleaseState: SafetySourceReleaseState
+	# SAFE-72: a reviewer's rejection of this level and scheme on an earlier version of the same package (by the
+	# version order of the package's purl type) that still holds there. Set only on PENDING and ACCEPTED proposals of the three proposal lists, and only from rejections at
+	# a scope target where the caller has Finding Analysis read, uploaded on a release the caller can read; null
+	# otherwise. Advisory: it does not change how this proposal is decided.
+	rejectedOnOtherVersion: SafetyRejectedOnOtherVersion
 	sourceFormat: SafetySourceFormat
 	specCommit: String
 	docSerialNumber: String
@@ -6971,6 +7083,17 @@ type SafetyContextEntry {
 	appliesToReleaseArchived: Boolean
 }
 
+# SAFE-72: see SafetyContextEntry.rejectedOnOtherVersion.
+type SafetyRejectedOnOtherVersion {
+	# The package version (from the rejected proposal's purl, with an rpm or deb epoch qualifier folded in as
+	# <epoch>:<version>, for example 1:7.50.3-1.fc25) of the most recent such rejection.
+	version: String!
+	# That rejection's level, as normalized, else as declared.
+	level: String!
+	# How many other earlier versions have such a rejection; 0 when only one.
+	otherVersionCount: Int!
+}
+
 # The safety levels of a release and, for a product release, of every release it is built from
 # (its dependency tree, nested products included), each resolved as that release's own Safety
 # Context tab resolves it.
@@ -7014,6 +7137,13 @@ type SafetyContextReleaseView {
 	# Of those, the packages without a shown level declared for them (ACTIVE and not carried) in at least one of
 	# those releases that contains them. Null when inventoryComponentCount is null.
 	undeclaredComponentCount: Int
+	# Of inventoryComponentCount, the packages that are the main component (root) of the SBOM of a counted release
+	# itself rather than a package it contains: per BOM of that release, its one root component with no dependency
+	# edge into it from another component of that BOM. Null when inventoryComponentCount is null.
+	selfComponentCount: Int
+	# Of selfComponentCount, the packages also counted in undeclaredComponentCount. Null when
+	# inventoryComponentCount is null.
+	selfUndeclaredComponentCount: Int
 	# When the release viewed was created, a UTC instant (RFC 3339), e.g. 2026-12-01T09:30:00Z.
 	releaseCreatedAt: String
 }
@@ -7031,6 +7161,10 @@ type SafetyLevelSummary {
 	recordCount: Int
 	# True when every row at that rank is carried from another version of its package.
 	fromCarriedOnly: Boolean
+	# True on a release that is not a product release when every row at the most stringent rank (or, with no
+	# ranked level, every row of the scheme) is a level of the release's own SBOM main component, not of a package
+	# it contains. Always false on a product release.
+	fromOwnEntryOnly: Boolean
 	# Levels of the scheme that cannot be ranked (unmapped, custom scheme, decomposition, conflicting),
 	# listed beside the most stringent level, never compared with it.
 	unrankedLevels: [String]
@@ -7042,6 +7176,286 @@ type SafetyLevelSummary {
 # but could not analyse; packages listed only there are not in its inventory, so their levels are not
 # shown. READ_CAP: a visible release has more levels than one read returns.
 enum SafetyViewIncompleteReason { HIDDEN_RELEASES CONSTITUENT_CAP INVENTORY_PENDING INVENTORY_NOT_ANALYSABLE READ_CAP }
+
+# The Safety impact report of a release (ReARM Pro): section 1, the safety levels the release declares
+# (its device view), section 2, what changed since its baseline, section 3, the findings on parts with a
+# declared level, and section 4, the decisions recorded on them. Computed when read, for the caller; a
+# record of review that lists and groups and draws no conclusion. Strings copied from stored data are cut
+# at 512 characters with "..." appended.
+type SafetyImpactReport {
+	release: SafetyImpactReleaseRef
+	# When the report was computed, a UTC instant (RFC 3339).
+	generatedAt: String
+	# The fixed note that the report is a record of review and draws no conclusion.
+	recordNote: String
+	devicePicture: SafetyImpactDevicePicture
+	changes: SafetyImpactChanges
+	findings: SafetyImpactFindings
+	decisions: SafetyImpactDecisions
+}
+
+type SafetyImpactReleaseRef {
+	uuid: ID
+	version: String
+	componentName: String
+	# True for a product release (its component releases are part of the device picture).
+	productView: Boolean
+	# When the release was created, a UTC instant (RFC 3339); null when unknown.
+	createdAt: String
+}
+
+# Section 1: the levels the release declares, as the Safety tab's device view shows them to the caller.
+type SafetyImpactDevicePicture {
+	# False when the caller may not read the release's component; manufacturerClasses is then empty.
+	manufacturerClassVisible: Boolean
+	# The current manufacturer safety class per scheme (scheme, level, date only).
+	manufacturerClasses: [SafetyImpactManufacturerClass]
+	# The same summary as getSafetyContextReleaseView.
+	summary: [SafetyLevelSummary]
+	# One row per shown level, the release first, then its component releases; at most 2000.
+	parts: [SafetyImpactPart]
+	partsTotal: Int
+	partsTruncated: Boolean
+	# Levels uploaded on this release that wait for review; not counted here, listed in decisions.pendingLevels.
+	pendingLevelCount: Int
+	complete: Boolean
+	incompleteReasons: [SafetyViewIncompleteReason]
+	constituentReleaseCount: Int
+	evaluatedReleaseCount: Int
+	hiddenReleaseCount: Int
+	hiddenLevelCount: Int
+	inventoryComponentCount: Int
+	undeclaredComponentCount: Int
+	# Of inventoryComponentCount, the packages that are the main component (root) of the SBOM of a counted release
+	# itself rather than a package it contains: per BOM of that release, its one root component with no dependency
+	# edge into it from another component of that BOM. Null when inventoryComponentCount is null.
+	selfComponentCount: Int
+	# Of selfComponentCount, the packages also counted in undeclaredComponentCount. Null when
+	# inventoryComponentCount is null.
+	selfUndeclaredComponentCount: Int
+}
+
+type SafetyImpactManufacturerClass {
+	scheme: String
+	level: String
+	# A UTC instant (RFC 3339).
+	declaredAt: String
+}
+
+type SafetyImpactPart {
+	# The purl without version, qualifiers and subpath.
+	packageKey: String
+	purl: String
+	schemeKey: String
+	blueprintRefId: String
+	assetRefId: String
+	level: String
+	levelRank: Int
+	# True when the level is carried from another version of the package.
+	carried: Boolean
+	declarer: SafetyImpactDeclarer
+	declarerText: String
+	release: SafetyImpactPartRelease
+}
+
+type SafetyImpactPartRelease {
+	uuid: ID
+	version: String
+	componentName: String
+}
+
+# Section 2. When the baseline is NOT_VISIBLE every other field is null and rows is empty; for NONE every
+# field but baselineKind, baselineVisibility and noBaselineReason is null and rows is empty. The counts are
+# null unless the baseline was compared: nothing compared is not zero changes.
+type SafetyImpactChanges {
+	baselineKind: SafetyImpactBaselineKind
+	baselineVisibility: SafetyImpactBaselineVisibility
+	noBaselineReason: SafetyImpactNoBaselineReason
+	baselineRelease: SafetyImpactBaselineRelease
+	# The FDA package version the baseline is, for FDA_PACKAGE.
+	baselinePackageVersion: Int
+	# The baseline time, a UTC instant (RFC 3339); null when unknown.
+	baselineInstant: String
+	baselineInstantSource: SafetyImpactBaselineInstantSource
+	baselineComplete: Boolean
+	baselineIncompleteReasons: [SafetyViewIncompleteReason]
+	# False when components were left out of the comparison.
+	changesComplete: Boolean
+	comparedComponentCount: Int
+	# Components hidden, not evaluated or not fully read on either side; their levels are not compared.
+	notComparedComponentCount: Int
+	notComparedReasons: [SafetyViewIncompleteReason]
+	# One row per changed level, grouped by change; at most 2000.
+	rows: [SafetyImpactChangeRow]
+	rowsTotal: Int
+	rowsTruncated: Boolean
+	# Compared levels with no change.
+	unchangedCount: Int
+}
+
+type SafetyImpactBaselineRelease {
+	uuid: ID
+	version: String
+	# A UTC instant (RFC 3339); null when unknown.
+	createdAt: String
+}
+
+type SafetyImpactChangeRow {
+	componentName: String
+	packageKey: String
+	schemeKey: String
+	blueprintRefId: String
+	assetRefId: String
+	change: SafetyImpactChange
+	changeText: String
+	# True when a level the baseline release shows for this row was recorded after the baseline time.
+	decidedAfterBaseline: Boolean
+	# The baseline side; null when the row has none.
+	before: SafetyImpactSide
+	# The current side; null when the row has none.
+	after: SafetyImpactSide
+}
+
+# One side of a change row: the entries that differ from the other side first, at most 20; the change is
+# computed over all of them.
+type SafetyImpactSide {
+	entries: [SafetyImpactEntry]
+	entriesTotal: Int
+	entriesTruncated: Boolean
+}
+
+type SafetyImpactEntry {
+	purl: String
+	level: String
+	levelRank: Int
+	declarer: SafetyImpactDeclarer
+	declarerText: String
+}
+
+# Section 3: the finding lines of the release whose package is a part section 1 shows. NOT_READ when the
+# findings could not be read; rows is then empty and the counts are null.
+type SafetyImpactFindings {
+	status: SafetyImpactReadStatus
+	# Grouped and sorted; at most 2000.
+	rows: [SafetyImpactFinding]
+	rowsTotal: Int
+	rowsTruncated: Boolean
+	# Lines on these parts whose analysis is recorded on a release the caller cannot read; not listed.
+	hiddenFindingCount: Int
+}
+
+type SafetyImpactFinding {
+	vulnId: String
+	purl: String
+	severity: VulnerabilitySeverity
+	# True when an assessment set the severity.
+	severityAssessed: Boolean
+	knownExploited: Boolean
+	# The analysis state of the line.
+	analysisState: AnalysisState
+	# The analysis state of the sources this line groups (a finding is split by it); for a finding without
+	# sources, its own stored state.
+	sourceState: AnalysisState
+	justification: AnalysisJustification
+	# A sort of the rows by analysis state and justification; it draws no conclusion.
+	group: SafetyImpactFindingGroup
+	groupText: String
+	# The distinct levels of the shown parts this line is on; at most 20.
+	levels: [SafetyImpactFindingLevel]
+	levelsTotal: Int
+	levelsTruncated: Boolean
+	# True when every level of those parts is supplier-declared.
+	supplierDeclaredOnly: Boolean
+}
+
+type SafetyImpactFindingLevel {
+	schemeKey: String
+	level: String
+	levelRank: Int
+	declarer: SafetyImpactDeclarer
+	declarerText: String
+}
+
+# Section 4: one row per finding row, those without a residual risk conclusion that need a safety impact
+# review first, then those to be confirmed again; and the levels uploaded on this release that wait for
+# review (listed also when NOT_READ).
+type SafetyImpactDecisions {
+	status: SafetyImpactReadStatus
+	# At most 2000.
+	rows: [SafetyImpactDecision]
+	rowsTotal: Int
+	rowsTruncated: Boolean
+	# The newest 2000, sorted by purl, scheme, blueprint and asset.
+	pendingLevels: [SafetyImpactPendingLevel]
+	pendingLevelsTotal: Int
+	pendingLevelsTruncated: Boolean
+}
+
+# The decision recorded on one finding line. vulnId, purl and sourceState match it to its finding row.
+type SafetyImpactDecision {
+	vulnId: String
+	purl: String
+	analysisState: AnalysisState
+	sourceState: AnalysisState
+	group: SafetyImpactFindingGroup
+	status: SafetyImpactDecisionStatus
+	statusText: String
+	conclusion: ResidualRiskAcceptability
+	conclusionText: String
+	# The update plan the conclusion reads as.
+	updatePlan: PatchDisposition
+	updatePlanText: String
+	concludedByKind: ConcluderKind
+	# The name stored with the conclusion when a user recorded it; never looked up.
+	concludedByName: String
+	# The name, else who concluded as a kind.
+	concludedByText: String
+	# A UTC instant (RFC 3339).
+	concludedAt: String
+	# True when the conclusion was recorded before ReARM stored who concluded, and is read from the history.
+	conclusionDerived: Boolean
+	reconfirmationNeeded: Boolean
+	# The awareness date, a UTC instant (RFC 3339).
+	awarenessAt: String
+	awarenessSource: AwarenessSource
+	# The scope level of the analysis record that answers for the line.
+	recordScope: AnalysisScope
+}
+
+# A level uploaded on this release that waits for review.
+type SafetyImpactPendingLevel {
+	purl: String
+	schemeKey: String
+	blueprintRefId: String
+	assetRefId: String
+	level: String
+	levelRank: Int
+	declarer: SafetyImpactDeclarer
+	declarerText: String
+	levelChange: SafetyLevelChange
+}
+
+# FDA_PACKAGE: the latest earlier release with a finalized FDA premarket package. PREVIOUS_RELEASE: the
+# previous release on the same branch. NONE: no baseline.
+enum SafetyImpactBaselineKind { FDA_PACKAGE PREVIOUS_RELEASE NONE }
+enum SafetyImpactBaselineVisibility { VISIBLE NOT_VISIBLE NONE }
+enum SafetyImpactNoBaselineReason { NO_EARLIER_RELEASE RELEASE_CANCELLED }
+# PACKAGE_FINALIZED: when the package version was finalized. RELEASE_CREATED: when the baseline release was created.
+enum SafetyImpactBaselineInstantSource { PACKAGE_FINALIZED RELEASE_CREATED }
+enum SafetyImpactChange {
+	REMOVED LOWERED LEVEL_CHANGED DECIDED_AFTER_BASELINE RAISED ADDED DECLARER_CHANGED PACKAGE_VERSION_CHANGED
+}
+# A sort of finding rows, never a conclusion. NEEDS_SAFETY_IMPACT_REVIEW: exploitable, or not affected because
+# of a protection. INVESTIGATE_FIRST: in triage or not analysed. CONTEXT: every other state.
+enum SafetyImpactFindingGroup { NEEDS_SAFETY_IMPACT_REVIEW INVESTIGATE_FIRST CONTEXT }
+# READ: the findings were read. NOT_READ: they could not be read, so none are listed.
+enum SafetyImpactReadStatus { READ NOT_READ }
+# NO_CONCLUSION: no residual risk conclusion recorded. RECONFIRMATION_NEEDED: recorded before the finding last
+# became exploitable. CONCLUDED: a conclusion is recorded.
+enum SafetyImpactDecisionStatus { NO_CONCLUSION RECONFIRMATION_NEEDED CONCLUDED }
+# SELF_DECLARED: imported from the organization's own document. SUPPLIER_DECLARED: imported from a supplier's
+# or another party's document. ReARM verifies neither.
+enum SafetyImpactDeclarer { SELF_DECLARED SUPPLIER_DECLARED }
 
 enum SafetyContextKind { PROPOSAL RECORD }
 # Whether the release a record was uploaded on still lists its purl after the release's last SBOM processing:

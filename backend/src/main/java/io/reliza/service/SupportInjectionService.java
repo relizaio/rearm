@@ -9,6 +9,7 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -55,6 +56,7 @@ import io.reliza.service.registryhash.RegistryHashKey;
 import io.reliza.service.registryhash.RegistryHashService;
 import io.reliza.service.registryhash.RegistryHosts;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Weaves stored per-component support facts into a served CycloneDX BOM at read time
@@ -120,12 +122,13 @@ public class SupportInjectionService {
 	 * overlays by the fact precedence of FDAW-266 D-2 (a MANUAL licence, supplier or description replaces the
 	 * document's, a RULE supplier fills an empty one; {@link OverlayBomInjector}) and keys its described keyless
 	 * nodes (FDAW-15 3.4), in place, from ONE overlay read. Runs before
-	 * the sweep and the injection; the seam catches what this throws, so on a read failure the document is served
-	 * with every node and without overlays and the sweep and injection run as today. Each key's MANUAL and RULE rows
+	 * the sweep and the injection; the seam catches what this throws, so on a failure the document is served
+	 * with every node and without overlays and the sweep and injection run as today: a failed removal or fill puts back
+	 * the document as it was before the step (FDAW-385). Each key's MANUAL and RULE rows
 	 * are resolved by provenance, manual outranking rule field by field (FDAW-20 3.6), never by the order the read
 	 * returns them in. {@code classifiedOut} receives the row keys of the nodes to remove after the read-only plan
-	 * and before the document is edited (FDAW-59 3.4, F-1), so a throw in the removal or the fill still leaves them
-	 * recorded; it is not called when there is nothing to read or the read fails.
+	 * and before the document is edited (FDAW-59 3.4, F-1), and an empty list last when the removal or the
+	 * fill throws, since nothing is then left out; it is not called when there is nothing to read or the read fails.
 	 */
 	public OverlayClassificationExclusion.Excluded applyOverlays(JsonNode bom, UUID org,
 			Consumer<List<String>> classifiedOut) {
@@ -136,13 +139,27 @@ public class SupportInjectionService {
 	 * {@link #applyOverlays(JsonNode, UUID, Consumer)} in a mode (FDAW-280 3.3). LEAVE_OUT is that method. INCLUDE
 	 * keeps every node: {@code classifiedOut} receives an empty list (nothing removed, nothing to record), the
 	 * document records how many nodes are DEV-classified in {@code reliza:export:devClassifiedIncluded}, and the
-	 * overlays fill every node, the DEV ones included. Either mode reads the overlays exactly once.
+	 * overlays fill every node, the DEV ones included; a fill that fails stays as far as it got, and the seam writes no
+	 * mark in this mode. Either mode reads the overlays exactly once.
 	 *
 	 * @return the removed keys and nodes in LEAVE_OUT; {@link OverlayClassificationExclusion.Excluded#NONE}-equal in
 	 *         INCLUDE (the included count is in the document)
 	 */
 	public OverlayClassificationExclusion.Excluded applyOverlays(JsonNode bom, UUID org,
 			Consumer<List<String>> classifiedOut, DevClassifiedMode mode) {
+		return applyOverlays(bom, org, classifiedOut, mode, n -> {});
+	}
+
+	/**
+	 * {@link #applyOverlays(JsonNode, UUID, Consumer, DevClassifiedMode)}, with {@code classifiedNamesOut} receiving,
+	 * in LEAVE_OUT, the names of every node of the planned subtrees ({@link OverlayClassificationExclusion#namesOf})
+	 * right after {@code classifiedOut} and before the removal (FDAW-369 3.2), and an empty list last when the removal or
+	 * the fill throws, since nothing is then left out (FDAW-385). Not called in INCLUDE, nor when there is nothing to read
+	 * or the read fails.
+	 */
+	public OverlayClassificationExclusion.Excluded applyOverlays(JsonNode bom, UUID org,
+			Consumer<List<String>> classifiedOut, DevClassifiedMode mode,
+			Consumer<ExclusionNames.NameList> classifiedNamesOut) {
 		Classification c = classify(bom, org);
 		if (null == c) return OverlayClassificationExclusion.Excluded.NONE;
 		OverlayClassificationExclusion.Excluded excluded;
@@ -152,7 +169,19 @@ public class SupportInjectionService {
 			excluded = new OverlayClassificationExclusion.Excluded(List.of(), 0);
 		} else {
 			classifiedOut.accept(c.plan().keys());
-			excluded = excludeClassified(bom, c.plan());
+			classifiedNamesOut.accept(OverlayClassificationExclusion.namesOf(c.plan()));
+			// FDAW-385: a half-finished step is never served; the copy is taken only when there is something to edit
+			ObjectNode before = c.plan().nodes().isEmpty() && c.effective().isEmpty() ? null : (ObjectNode) bom.deepCopy();
+			try {
+				excluded = excludeClassified(bom, c.plan());
+				fillOverlays(bom, org, c.rowKeyOf(), c.effective(), OverlayResolution.manualSupplierKeys(c.rows()));
+				return excluded;
+			} catch (RuntimeException e) {
+				if (null != before) ((ObjectNode) bom).removeAll().setAll(before);
+				classifiedOut.accept(List.of());
+				classifiedNamesOut.accept(ExclusionNames.NameList.of(List.of()));
+				throw e;
+			}
 		}
 		fillOverlays(bom, org, c.rowKeyOf(), c.effective(), OverlayResolution.manualSupplierKeys(c.rows()));
 		return excluded;
@@ -562,8 +591,8 @@ public class SupportInjectionService {
 		}
 		List<String> patterns = registryHashService.orgSettings(orgUuid).patternsOrEmpty();
 		RegistryHosts hosts = registryHashService.hosts();
-		Set<String> keys = new java.util.LinkedHashSet<>();
-		for (tools.jackson.databind.node.ObjectNode n : RegistryHashKey.nodes(bom)) {
+		Set<String> keys = new LinkedHashSet<>();
+		for (ObjectNode n : RegistryHashKey.nodes(bom)) {
 			JsonNode purl = n.get("purl");
 			if (null != purl && purl.isString()) {
 				RegistryHashKey.ofPurl(purl.asString(), patterns, hosts).ifPresent(k -> keys.add(k.lookupKey()));

@@ -50,6 +50,8 @@ public final class SafetyContextRedaction {
 		"appliesToRelease", "appliesToReleaseVersion", "appliesToComponent", "appliesToComponentName",
 		"appliesToReleaseArchived",
 		"sourceReleaseState",
+		// gated on its own (SAFE-72 d5)
+		"rejectedOnOtherVersion",
 		"sourceRedacted");
 
 	private SafetyContextRedaction() {

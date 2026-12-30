@@ -132,7 +132,7 @@ The canonical demo:
 
 Every step is in the audit trail: session row, commits with their attribution, releases with `updateEvents[].message` carrying the rejection reason, approval events with comments. The orientation artifact at step 1 and the final report at step 6 bracket the session's audit story.
 
-## Letting an agent deploy (ReARM Pro)
+## Letting an agent deploy {#letting-an-agent-deploy-rearm-pro}
 
 ::: warning ReARM Pro only
 Relies on the DevOps surface, which is not present in ReARM Community Edition.

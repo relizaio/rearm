@@ -122,12 +122,12 @@ public class OrganizationServiceApplySidPurlPatchTest {
 		OrganizationData.Settings settings = new OrganizationData.Settings();
 		OrganizationData.Settings patch = new OrganizationData.Settings();
 		patch.setSidPurlMode(SidPurlMode.ENABLED_STRICT);
-		patch.setSidAuthoritySegments(List.of("reliza.io"));
+		patch.setSidAuthoritySegments(List.of("example.org"));
 
 		applyPatch.invoke(service, settings, patch);
 
 		assertEquals(SidPurlMode.ENABLED_STRICT, settings.getSidPurlMode());
-		assertEquals(List.of("reliza.io"), settings.getSidAuthoritySegments());
+		assertEquals(List.of("example.org"), settings.getSidAuthoritySegments());
 	}
 
 	@Test

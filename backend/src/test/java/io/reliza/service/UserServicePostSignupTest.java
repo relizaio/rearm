@@ -5,7 +5,9 @@ package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -25,6 +27,7 @@ import java.sql.ResultSet;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -48,6 +51,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.reliza.common.CommonVariables;
 import io.reliza.common.CommonVariables.OauthType;
 import io.reliza.common.CommonVariables.UserStatus;
+import io.reliza.common.EmailAddresses;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.User;
@@ -167,6 +171,46 @@ public class UserServicePostSignupTest {
 		assertNothingWritten(uuid, before);
 	}
 
+	private static final String PAD_255 = "o\u202E" + "o".repeat(62) + "@" + "d".repeat(63) + "." + "d".repeat(63) + "." + "d".repeat(58) + ".com";
+	private static final String PAD_318 = "o\u202E" + "o".repeat(62) + "@" + "d".repeat(63) + "." + "d".repeat(63) + "." + "d".repeat(63) + "." + "d".repeat(57) + ".com";
+
+	// FDAW-360 4.3 case 19: an entered address with a hidden code point is refused by the new rule, nothing written, no mail
+	@Test
+	void fdaw360anEnteredAddressWithAHiddenCodePointIsRefusedByName() throws Exception {
+		UUID uuid = user(null, false);
+		Snap before = snap(uuid);
+		String entered = "signup-" + suffix() + "\u202E@example.com";
+		RelizaException re = refused(uuid, true, entered);
+		assertEquals(EmailAddresses.hiddenCharacterTextAnyLength(entered), re.getMessage());
+		assertTrue(re.getMessage().contains("(U+202E at code point "), re.getMessage());
+		assertFalse(re.getMessage().contains(entered), "the address is not echoed");
+		assertNothingWritten(uuid, before);
+		verify(emailService, never()).sendEmail(any(), any(), any(), any());
+	}
+
+	// FDAW-360 4.3 case 20: a stored address is not re-judged by the new rule (3.4): policies accepted, mail sent
+	@Test
+	void fdaw360aStoredAddressWithAHiddenCodePointIsStillMailed() throws Exception {
+		String stored = "signup-" + suffix() + "\u200B@example.com";
+		UUID uuid = user(stored, false);
+		User ret = userService.parsePostSignupData(uuid, true, false, null);
+		assertTrue(policiesAccepted(ret));
+		assertTrue(policiesAccepted(row(uuid)));
+		verify(emailService, times(1)).sendEmail(eq(List.of(stored)), anyString(), anyString(), anyString());
+	}
+
+	// FDAW-360 4.3 case 47: a padded, library-valid entered address is still answered by the 254 cap first
+	@Test
+	void fdaw360aPaddedEnteredAddressIsAnsweredByTheCap() throws Exception {
+		for (String pad : List.of(PAD_255, PAD_318)) {
+			UUID uuid = user(null, false);
+			Snap before = snap(uuid);
+			assertEquals(UserService.SIGNUP_EMAIL_INVALID, refused(uuid, true, pad).getMessage());
+			assertNothingWritten(uuid, before);
+		}
+		verify(emailService, never()).sendEmail(any(), any(), any(), any());
+	}
+
 	// FDAW-262 (REQ-390): an entered address over 254 characters is refused before the lock, the lookup and the
 	// validator; the address that gets a mail is judged by EmailAddresses.isAcceptable
 
@@ -208,9 +252,8 @@ public class UserServicePostSignupTest {
 	}
 
 	// FDAW-262 4.1 case 3. Departure: the account holds the 254-character address, unverified, and the same value is
-	// entered (the cap and EmailAddresses.isAcceptable both judge it). An account with no stored address cannot save
-	// any entered address today: UserData.setEmail meets the null-address entry createUser(.., null, ..) stores and
-	// throws a NullPointerException (pre-existing, not this task's; named in the implementation note).
+	// entered (the cap and EmailAddresses.isAcceptable both judge it). An account with no stored address is refused
+	// with SIGNUP_EMAIL_NOT_ADDABLE (FDAW-363 case 7).
 	@Test
 	void fdaw262theLongestAcceptedEnteredAddressIsSavedAndMailed() throws Exception {
 		String longest = longAddress(suffix(), 57);
@@ -234,6 +277,72 @@ public class UserServicePostSignupTest {
 		assertEquals(UserService.SIGNUP_EMAIL_INVALID, re.getMessage());
 		assertNothingWritten(uuid, before);
 		verify(emailService, never()).sendEmail(any(), any(), any(), any());
+	}
+
+	// FDAW-363 4.2 case 7: before, UserData.setEmail threw a NullPointerException on the null-address entry
+	@Test
+	void fdaw363anAccountWithoutAnAddressIsRefusedNotErrored() throws Exception {
+		UUID uuid = user(null, false);
+		assertNotAddable(uuid, snap(uuid));
+	}
+
+	// FDAW-363 4.2 case 8: the entry shape createUser(.., null, ..) wrote before FDAW-363
+	@Test
+	void fdaw363aStoredNullAddressEntryIsRefusedNotErrored() throws Exception {
+		UUID uuid = user(null, false);
+		Map<String, Object> legacy = new HashMap<>();
+		legacy.put(CommonVariables.EMAIL_FIELD, null);
+		legacy.put(CommonVariables.IS_PRIMARY_FIELD, true);
+		legacy.put(CommonVariables.IS_VERIFIED_FIELD, true);
+		jdbcTemplate.update("update rearm.users set record_data = jsonb_set(record_data, '{"
+				+ CommonVariables.ALL_EMAILS_FIELD + "}', ?::jsonb) where uuid = ?",
+				Utils.OM.writeValueAsString(List.of(legacy)), uuid);
+		Snap before = snap(uuid);
+		assertEquals(1, UserData.toWebDto(UserData.dataFromRecord(row(uuid))).getAllEmails().size());
+		assertNotAddable(uuid, before);
+	}
+
+	private void assertNotAddable(UUID uuid, Snap before) {
+		String entered = "signup-" + suffix() + "@example.com";
+		RelizaException re = refused(uuid, true, entered);
+		assertEquals(UserService.SIGNUP_EMAIL_NOT_ADDABLE, re.getMessage());
+		assertFalse(re.getMessage().contains(entered));
+		assertNothingWritten(uuid, before);
+		assertNull(UserData.dataFromRecord(row(uuid)).getEmail());
+		verify(emailService, never()).sendEmail(any(), any(), any(), any());
+	}
+
+	// FDAW-363 4.2 case 9: before, the second blank account failed its insert on the users_email index
+	@Test
+	void fdaw363blankAndMissingAddressesDoNotCollide() throws Exception {
+		List<UUID> uuids = List.of(user("", false), user("", false), user(null, false), user(null, false));
+		for (UUID uuid : uuids) {
+			assertNull(jdbcTemplate.queryForObject("select record_data->>'email' from rearm.users where uuid = ?",
+					String.class, uuid), uuid.toString());
+		}
+	}
+
+	// FDAW-363 4.2 case 16 (F-4): a case variant of a colleague's address does not become this account's address,
+	// so the seat census keeps two people apart
+	@Test
+	void fdaw363aCaseVariantOfAnotherAddressIsNotTakenAndSeatsStayApart() throws Exception {
+		String a = "seat-" + suffix() + "@example.com";
+		UUID ua = user(a, true);
+		UUID ub = user(null, false);
+		Snap before = snap(ub);
+		String variant = "SEAT-" + a.substring(5);
+		assertFalse(variant.equals(a));
+		assertTrue(variant.equalsIgnoreCase(a));
+		assertEquals(UserService.SIGNUP_EMAIL_NOT_ADDABLE, refused(ub, true, variant).getMessage());
+		assertNothingWritten(ub, before);
+		verify(emailService, never()).sendEmail(any(), any(), any(), any());
+		String keyB = UserRoleRules.personKey(UserData.dataFromRecord(row(ub)));
+		String keyA = UserRoleRules.personKey(UserData.dataFromRecord(row(ua)));
+		assertEquals("user:" + ub, keyB);
+		assertEquals(a.toLowerCase(Locale.ROOT), keyA);
+		assertNotEquals(keyA, keyB);
+		assertEquals("Email already registered", refused(ub, true, a).getMessage());
+		assertNothingWritten(ub, before);
 	}
 
 	// FDAW-262 4.1 case 5: an unverified stored address of 255 characters is refused by name, not mailed

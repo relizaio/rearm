@@ -1,0 +1,187 @@
+row,codebase,kind,algorithm,file,line,place,cdxgen 13.12.0,cdxgen 13.11.0,dep-scan 7.0.0,CBOMkit 3.0.0-beta.3,CryptoScan 1.5.0,oqs-scanner 2.2.1,pqaudit 0.6.0,qrp-mcp 0.62.0
+backend:2,backend,config,X509-CERT,Dockerfile,44,Dockerfile|44,missed,missed,missed,missed,missed,missed,missed,missed
+backend:3,backend,library,MD5,application.yaml,67,application.yaml|67,missed,missed,missed,missed,missed,missed,missed,missed
+backend:4,backend,library,SCRAM-SHA-256,application.yaml,67,application.yaml|67,missed,missed,missed,missed,missed,missed,missed,missed
+backend:5,backend,protocol,TLS,application.yaml,67,application.yaml|67,missed,missed,missed,missed,missed,missed,missed,missed
+backend:6,backend,direct,CSPRNG,src/main/java/io/reliza/common/CliSessionCodes.java,43,src/main/java/io/reliza/common/CliSessionCodes.java|43,missed,missed,missed,exact,missed,missed,missed,exact
+backend:7,backend,direct,CSPRNG,src/main/java/io/reliza/common/CliSessionCodes.java,59,src/main/java/io/reliza/common/CliSessionCodes.java|59,missed,missed,missed,exact,missed,missed,missed,exact
+backend:8,backend,direct,SHA-256,src/main/java/io/reliza/common/LogSafe.java,239,src/main/java/io/reliza/common/LogSafe.java|239,exact,missed,exact,exact,family,exact,exact,missed
+backend:9,backend,direct,SHA-256,src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java,42,src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java|42,exact,missed,exact,exact,family,exact,exact,missed
+backend:10,backend,library,MD5,src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java,56,src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java|56,missed,missed,missed,missed,missed,missed,missed,missed
+backend:11,backend,library,PGP,src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java,56,src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java|56,missed,missed,missed,missed,missed,missed,missed,missed
+backend:12,backend,library,SHA-1,src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java,56,src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java|56,missed,missed,missed,missed,missed,missed,missed,missed
+backend:13,backend,library,SHA-256,src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java,56,src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java|56,missed,missed,missed,missed,missed,missed,missed,missed
+backend:14,backend,direct,SHA-256,src/main/java/io/reliza/common/Utils.java,534,src/main/java/io/reliza/common/Utils.java|534,exact,missed,exact,exact,family,exact,exact,missed
+backend:15,backend,direct,SHA-256,src/main/java/io/reliza/common/Utils.java,556,src/main/java/io/reliza/common/Utils.java|556,exact,missed,exact,exact,family,exact,exact,missed
+backend:16,backend,library,Argon2id,src/main/java/io/reliza/model/OrganizationData.java,864,src/main/java/io/reliza/model/OrganizationData.java|864,missed,missed,missed,missed,missed,missed,missed,missed
+backend:17,backend,library,Argon2id,src/main/java/io/reliza/model/UserData.java,481,src/main/java/io/reliza/model/UserData.java|481,missed,missed,missed,missed,missed,missed,missed,missed
+backend:18,backend,library,TLS,src/main/java/io/reliza/service/AbstractHttpChannelDispatcher.java,92,src/main/java/io/reliza/service/AbstractHttpChannelDispatcher.java|92,missed,missed,missed,missed,missed,missed,missed,missed
+backend:19,backend,direct,SHA-256,src/main/java/io/reliza/service/AgentBoardNotifier.java,155,src/main/java/io/reliza/service/AgentBoardNotifier.java|155,exact,missed,exact,exact,family,exact,exact,missed
+backend:20,backend,direct,SHA-256,src/main/java/io/reliza/service/AgentBoardService.java,2113,src/main/java/io/reliza/service/AgentBoardService.java|2113,exact,missed,exact,exact,family,exact,exact,missed
+backend:21,backend,direct,SHA-256,src/main/java/io/reliza/service/AgentBoardService.java,2129,src/main/java/io/reliza/service/AgentBoardService.java|2129,exact,missed,exact,exact,family,exact,exact,missed
+backend:22,backend,direct,SHA-256,src/main/java/io/reliza/service/AgentDocumentService.java,777,src/main/java/io/reliza/service/AgentDocumentService.java|777,exact,missed,exact,exact,family,exact,exact,missed
+backend:23,backend,direct,SHA-256,src/main/java/io/reliza/service/AgentDocumentService.java,2518,src/main/java/io/reliza/service/AgentDocumentService.java|2518,exact,missed,exact,exact,family,exact,exact,missed
+backend:24,backend,direct,SHA-256,src/main/java/io/reliza/service/ApiKeyService.java,225,src/main/java/io/reliza/service/ApiKeyService.java|225,exact,missed,exact,exact,family,exact,exact,missed
+backend:25,backend,library,Argon2id,src/main/java/io/reliza/service/ApiKeyService.java,645,src/main/java/io/reliza/service/ApiKeyService.java|645,missed,missed,missed,missed,missed,missed,missed,missed
+backend:26,backend,library,CSPRNG,src/main/java/io/reliza/service/ApiKeyService.java,890,src/main/java/io/reliza/service/ApiKeyService.java|890,missed,missed,missed,missed,missed,missed,missed,missed
+backend:27,backend,library,Argon2id,src/main/java/io/reliza/service/ApiKeyService.java,895,src/main/java/io/reliza/service/ApiKeyService.java|895,missed,missed,missed,missed,missed,missed,missed,missed
+backend:28,backend,direct,SHA-256,src/main/java/io/reliza/service/ApiTokenService.java,164,src/main/java/io/reliza/service/ApiTokenService.java|164,exact,missed,exact,exact,family,exact,exact,missed
+backend:29,backend,library,JWT-HS256,src/main/java/io/reliza/service/ApiTokenService.java,224,src/main/java/io/reliza/service/ApiTokenService.java|224,missed,missed,missed,missed,missed,exact,missed,missed
+backend:30,backend,library,JWT-HS256,src/main/java/io/reliza/service/ApiTokenService.java,262,src/main/java/io/reliza/service/ApiTokenService.java|262,missed,missed,missed,missed,missed,exact,missed,missed
+backend:31,backend,library,JWT-HS256,src/main/java/io/reliza/service/ApiTokenService.java,289,src/main/java/io/reliza/service/ApiTokenService.java|289,exact,exact,missed,missed,missed,exact,missed,missed
+backend:32,backend,library,JWT-HS256,src/main/java/io/reliza/service/ApiTokenService.java,306,src/main/java/io/reliza/service/ApiTokenService.java|306,missed,missed,missed,missed,missed,exact,missed,missed
+backend:33,backend,direct,HKDF-SHA256,src/main/java/io/reliza/service/ApiTokenService.java,359,src/main/java/io/reliza/service/ApiTokenService.java|359,exact,missed,exact,missed,family,family,missed,missed
+backend:34,backend,direct,SHA-256,src/main/java/io/reliza/service/ApiTokenService.java,370,src/main/java/io/reliza/service/ApiTokenService.java|370,exact,exact,exact,exact,family,exact,exact,missed
+backend:35,backend,direct,SHA-256,src/main/java/io/reliza/service/BrandingService.java,286,src/main/java/io/reliza/service/BrandingService.java|286,exact,missed,exact,exact,family,exact,exact,missed
+backend:36,backend,direct,MD5,src/main/java/io/reliza/service/CanonicalContentPolicy.java,99,src/main/java/io/reliza/service/CanonicalContentPolicy.java|99,missed,missed,missed,missed,missed,missed,missed,missed
+backend:37,backend,direct,SHA-256,src/main/java/io/reliza/service/DeclarativeConfigService.java,663,src/main/java/io/reliza/service/DeclarativeConfigService.java|663,exact,missed,exact,exact,family,exact,exact,missed
+backend:38,backend,direct,SHA-256,src/main/java/io/reliza/service/ElementCheckCatalogueService.java,370,src/main/java/io/reliza/service/ElementCheckCatalogueService.java|370,exact,missed,exact,exact,family,exact,exact,missed
+backend:39,backend,library,CSPRNG,src/main/java/io/reliza/service/EmailService.java,82,src/main/java/io/reliza/service/EmailService.java|82,missed,missed,missed,missed,missed,missed,missed,missed
+backend:40,backend,protocol,DES,src/main/java/io/reliza/service/EmailService.java,82,src/main/java/io/reliza/service/EmailService.java|82,missed,missed,missed,missed,missed,missed,missed,missed
+backend:41,backend,protocol,HMAC-MD5,src/main/java/io/reliza/service/EmailService.java,82,src/main/java/io/reliza/service/EmailService.java|82,missed,missed,missed,missed,missed,missed,missed,missed
+backend:42,backend,protocol,MD4,src/main/java/io/reliza/service/EmailService.java,82,src/main/java/io/reliza/service/EmailService.java|82,missed,missed,missed,missed,missed,missed,missed,missed
+backend:43,backend,library,MD5,src/main/java/io/reliza/service/EmailService.java,82,src/main/java/io/reliza/service/EmailService.java|82,missed,missed,missed,missed,missed,missed,missed,missed
+backend:44,backend,protocol,TLS,src/main/java/io/reliza/service/EmailService.java,83,src/main/java/io/reliza/service/EmailService.java|83,missed,missed,missed,missed,missed,missed,missed,missed
+backend:45,backend,protocol,TLS,src/main/java/io/reliza/service/EmailService.java,84,src/main/java/io/reliza/service/EmailService.java|84,missed,missed,missed,missed,missed,missed,missed,missed
+backend:46,backend,library,TLS,src/main/java/io/reliza/service/EmailService.java,109,src/main/java/io/reliza/service/EmailService.java|109,missed,missed,missed,missed,missed,missed,missed,missed
+backend:47,backend,library,CSPRNG,src/main/java/io/reliza/service/EmailService.java,162,src/main/java/io/reliza/service/EmailService.java|162,missed,missed,missed,missed,missed,missed,missed,missed
+backend:48,backend,protocol,DES,src/main/java/io/reliza/service/EmailService.java,162,src/main/java/io/reliza/service/EmailService.java|162,missed,missed,missed,missed,missed,missed,missed,missed
+backend:49,backend,protocol,HMAC-MD5,src/main/java/io/reliza/service/EmailService.java,162,src/main/java/io/reliza/service/EmailService.java|162,missed,missed,missed,missed,missed,missed,missed,missed
+backend:50,backend,protocol,MD4,src/main/java/io/reliza/service/EmailService.java,162,src/main/java/io/reliza/service/EmailService.java|162,missed,missed,missed,missed,missed,missed,missed,missed
+backend:51,backend,library,MD5,src/main/java/io/reliza/service/EmailService.java,162,src/main/java/io/reliza/service/EmailService.java|162,missed,missed,missed,missed,missed,missed,missed,missed
+backend:52,backend,protocol,TLS,src/main/java/io/reliza/service/EmailService.java,163,src/main/java/io/reliza/service/EmailService.java|163,missed,missed,missed,missed,missed,missed,missed,missed
+backend:53,backend,protocol,TLS,src/main/java/io/reliza/service/EmailService.java,164,src/main/java/io/reliza/service/EmailService.java|164,missed,missed,missed,missed,missed,missed,missed,missed
+backend:54,backend,library,AES-256-GCM,src/main/java/io/reliza/service/EncryptionService.java,26,src/main/java/io/reliza/service/EncryptionService.java|26,missed,missed,missed,missed,missed,missed,missed,missed
+backend:55,backend,library,PBKDF2-HMAC-SHA1,src/main/java/io/reliza/service/EncryptionService.java,26,src/main/java/io/reliza/service/EncryptionService.java|26,missed,missed,missed,missed,missed,missed,missed,missed
+backend:56,backend,library,AES-256-GCM,src/main/java/io/reliza/service/EncryptionService.java,28,src/main/java/io/reliza/service/EncryptionService.java|28,missed,missed,missed,missed,missed,missed,missed,missed
+backend:57,backend,library,PBKDF2-HMAC-SHA1,src/main/java/io/reliza/service/EncryptionService.java,28,src/main/java/io/reliza/service/EncryptionService.java|28,missed,missed,missed,missed,missed,missed,missed,missed
+backend:58,backend,library,JWT-ES256,src/main/java/io/reliza/service/FederatedAssertionService.java,280,src/main/java/io/reliza/service/FederatedAssertionService.java|280,missed,missed,missed,missed,missed,missed,missed,missed
+backend:59,backend,library,JWT-ES384,src/main/java/io/reliza/service/FederatedAssertionService.java,280,src/main/java/io/reliza/service/FederatedAssertionService.java|280,missed,missed,missed,missed,missed,missed,missed,missed
+backend:60,backend,library,JWT-ES512,src/main/java/io/reliza/service/FederatedAssertionService.java,280,src/main/java/io/reliza/service/FederatedAssertionService.java|280,missed,missed,missed,missed,missed,missed,missed,missed
+backend:61,backend,library,JWT-PS256,src/main/java/io/reliza/service/FederatedAssertionService.java,280,src/main/java/io/reliza/service/FederatedAssertionService.java|280,missed,missed,missed,missed,missed,missed,missed,missed
+backend:62,backend,library,JWT-PS384,src/main/java/io/reliza/service/FederatedAssertionService.java,280,src/main/java/io/reliza/service/FederatedAssertionService.java|280,missed,missed,missed,missed,missed,missed,missed,missed
+backend:63,backend,library,JWT-PS512,src/main/java/io/reliza/service/FederatedAssertionService.java,280,src/main/java/io/reliza/service/FederatedAssertionService.java|280,missed,missed,missed,missed,missed,missed,missed,missed
+backend:64,backend,library,JWT-RS256,src/main/java/io/reliza/service/FederatedAssertionService.java,280,src/main/java/io/reliza/service/FederatedAssertionService.java|280,missed,missed,missed,missed,missed,missed,missed,missed
+backend:65,backend,library,JWT-RS384,src/main/java/io/reliza/service/FederatedAssertionService.java,280,src/main/java/io/reliza/service/FederatedAssertionService.java|280,missed,missed,missed,missed,missed,missed,missed,missed
+backend:66,backend,library,JWT-RS512,src/main/java/io/reliza/service/FederatedAssertionService.java,280,src/main/java/io/reliza/service/FederatedAssertionService.java|280,missed,missed,missed,missed,missed,missed,missed,missed
+backend:67,backend,library,TLS,src/main/java/io/reliza/service/FederatedAssertionService.java,288,src/main/java/io/reliza/service/FederatedAssertionService.java|288,missed,missed,missed,missed,missed,missed,missed,missed
+backend:68,backend,direct,SHA-256,src/main/java/io/reliza/service/FindingDimKey.java,83,src/main/java/io/reliza/service/FindingDimKey.java|83,exact,missed,exact,exact,family,exact,exact,missed
+backend:69,backend,direct,Ed25519,src/main/java/io/reliza/service/LocalKeySigner.java,51,src/main/java/io/reliza/service/LocalKeySigner.java|51,missed,missed,missed,missed,family,exact,exact,exact
+backend:70,backend,direct,Ed25519,src/main/java/io/reliza/service/LocalKeySigner.java,78,src/main/java/io/reliza/service/LocalKeySigner.java|78,missed,missed,missed,missed,family,exact,exact,exact
+backend:71,backend,direct,MD5,src/main/java/io/reliza/service/OpenVexService.java,402,src/main/java/io/reliza/service/OpenVexService.java|402,missed,missed,missed,missed,missed,missed,missed,missed
+backend:72,backend,library,CSPRNG,src/main/java/io/reliza/service/OrganizationService.java,700,src/main/java/io/reliza/service/OrganizationService.java|700,missed,missed,missed,missed,missed,missed,missed,missed
+backend:73,backend,library,Argon2id,src/main/java/io/reliza/service/OrganizationService.java,708,src/main/java/io/reliza/service/OrganizationService.java|708,missed,missed,missed,missed,missed,missed,missed,missed
+backend:74,backend,direct,MD5,src/main/java/io/reliza/service/ReleaseService.java,6004,src/main/java/io/reliza/service/ReleaseService.java|6004,missed,missed,missed,missed,missed,missed,missed,missed
+backend:75,backend,direct,MD5,src/main/java/io/reliza/service/ReleaseService.java,6030,src/main/java/io/reliza/service/ReleaseService.java|6030,missed,missed,missed,missed,missed,missed,missed,missed
+backend:76,backend,direct,MD5,src/main/java/io/reliza/service/SbomComponentService.java,3321,src/main/java/io/reliza/service/SbomComponentService.java|3321,missed,missed,missed,missed,missed,missed,missed,missed
+backend:77,backend,direct,Ed25519,src/main/java/io/reliza/service/SbomSigningKeyService.java,158,src/main/java/io/reliza/service/SbomSigningKeyService.java|158,missed,missed,missed,missed,family,exact,exact,exact
+backend:78,backend,direct,X509-SPKI,src/main/java/io/reliza/service/SbomSigningKeyService.java,162,src/main/java/io/reliza/service/SbomSigningKeyService.java|162,missed,missed,missed,missed,missed,missed,missed,missed
+backend:79,backend,direct,Ed25519,src/main/java/io/reliza/service/SbomSigningKeyService.java,178,src/main/java/io/reliza/service/SbomSigningKeyService.java|178,exact,exact,exact,missed,family,exact,exact,exact
+backend:80,backend,library,Ed25519,src/main/java/io/reliza/service/SbomSigningKeyService.java,180,src/main/java/io/reliza/service/SbomSigningKeyService.java|180,exact,exact,exact,missed,family,exact,exact,exact
+backend:81,backend,library,X509-SPKI,src/main/java/io/reliza/service/SbomSigningKeyService.java,181,src/main/java/io/reliza/service/SbomSigningKeyService.java|181,missed,missed,missed,missed,missed,missed,missed,missed
+backend:82,backend,direct,Ed25519,src/main/java/io/reliza/service/SbomSigningKeyService.java,184,src/main/java/io/reliza/service/SbomSigningKeyService.java|184,missed,missed,missed,missed,family,exact,exact,exact
+backend:83,backend,direct,Ed25519,src/main/java/io/reliza/service/SbomSigningKeyService.java,254,src/main/java/io/reliza/service/SbomSigningKeyService.java|254,exact,exact,exact,missed,family,exact,exact,exact
+backend:84,backend,direct,SHA-256,src/main/java/io/reliza/service/SupportBulkActService.java,78,src/main/java/io/reliza/service/SupportBulkActService.java|78,exact,missed,exact,exact,family,exact,exact,missed
+backend:85,backend,direct,SHA-256,src/main/java/io/reliza/service/SyntheticSbomService.java,754,src/main/java/io/reliza/service/SyntheticSbomService.java|754,exact,missed,exact,exact,family,exact,exact,missed
+backend:86,backend,direct,CSPRNG,src/main/java/io/reliza/service/SystemInfoService.java,391,src/main/java/io/reliza/service/SystemInfoService.java|391,missed,missed,missed,exact,missed,missed,missed,exact
+backend:87,backend,library,CSPRNG,src/main/java/io/reliza/service/UserService.java,969,src/main/java/io/reliza/service/UserService.java|969,missed,missed,missed,missed,missed,missed,missed,missed
+backend:88,backend,library,Argon2id,src/main/java/io/reliza/service/UserService.java,975,src/main/java/io/reliza/service/UserService.java|975,missed,missed,missed,missed,missed,missed,missed,missed
+backend:89,backend,direct,SHA-256,src/main/java/io/reliza/service/VexImportService.java,1682,src/main/java/io/reliza/service/VexImportService.java|1682,exact,missed,exact,exact,family,exact,exact,missed
+backend:90,backend,direct,HMAC-SHA256,src/main/java/io/reliza/service/WebhookChannelDispatcher.java,234,src/main/java/io/reliza/service/WebhookChannelDispatcher.java|234,exact,exact,exact,exact,family,exact,missed,missed
+backend:91,backend,direct,SHA-1,src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java,50,src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java|50,missed,missed,missed,missed,missed,missed,missed,missed
+backend:92,backend,direct,SHA-256,src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java,50,src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java|50,missed,missed,missed,missed,missed,missed,missed,missed
+backend:93,backend,direct,SHA-384,src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java,50,src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java|50,missed,missed,missed,missed,missed,missed,missed,missed
+backend:94,backend,direct,SHA-512,src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java,50,src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java|50,missed,missed,missed,missed,missed,missed,missed,missed
+backend:95,backend,library,TLS,src/main/java/io/reliza/service/registryhash/RegistryHttp.java,47,src/main/java/io/reliza/service/registryhash/RegistryHttp.java|47,missed,missed,missed,missed,missed,missed,missed,missed
+backend:96,backend,direct,MD5,src/main/java/io/reliza/service/tea/TeaTransformerService.java,255,src/main/java/io/reliza/service/tea/TeaTransformerService.java|255,missed,missed,missed,missed,missed,missed,missed,missed
+backend:97,backend,library,JWT-RS256,src/main/java/io/reliza/ws/App.java,163,src/main/java/io/reliza/ws/App.java|163,missed,missed,missed,missed,missed,missed,missed,missed
+backend:98,backend,library,CONSTANT-TIME-COMPARE,src/main/java/io/reliza/ws/App.java,424,src/main/java/io/reliza/ws/App.java|424,missed,missed,missed,missed,missed,missed,missed,missed
+backend:99,backend,library,CSPRNG,src/main/java/io/reliza/ws/App.java,424,src/main/java/io/reliza/ws/App.java|424,missed,missed,missed,missed,missed,missed,missed,missed
+backend:100,backend,direct,SHA-256,src/main/resources/db/migration/V107__fda_workflow.sql,292,src/main/resources/db/migration/V107__fda_workflow.sql|292,missed,missed,missed,missed,family,exact,missed,missed
+backend:101,backend,direct,SHA-256,src/main/resources/db/migration/V107__fda_workflow.sql,302,src/main/resources/db/migration/V107__fda_workflow.sql|302,missed,missed,missed,missed,family,exact,missed,missed
+backend:102,backend,config,CSPRNG,start-core.sh,68,start-core.sh|68,missed,missed,missed,missed,missed,missed,missed,missed
+rebom-backend:2,rebom-backend,config,X509-CERT,Dockerfile,196,Dockerfile|196,missed,missed,missed,not supported,family,missed,missed,missed
+rebom-backend:3,rebom-backend,direct,CSPRNG,src/bomResolver.ts,58,src/bomResolver.ts|58,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:4,rebom-backend,library,MD5,src/db/pool.ts,3,src/db/pool.ts|3,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:5,rebom-backend,library,SCRAM-SHA-256,src/db/pool.ts,3,src/db/pool.ts|3,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:6,rebom-backend,protocol,TLS,src/db/pool.ts,9,src/db/pool.ts|9,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:7,rebom-backend,library,CSPRNG,src/graphqlServer.ts,106,src/graphqlServer.ts|106,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:8,rebom-backend,library,SHA-256,src/graphqlServer.ts,106,src/graphqlServer.ts|106,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:9,rebom-backend,direct,SHA-256,src/services/bom/bomAddService.ts,354,src/services/bom/bomAddService.ts|354,exact,exact,exact,not supported,family,exact,exact,missed
+rebom-backend:10,rebom-backend,direct,SHA-256,src/services/bom/bomProcessingService.ts,3950,src/services/bom/bomProcessingService.ts|3950,exact,exact,exact,not supported,family,exact,exact,missed
+rebom-backend:11,rebom-backend,direct,PBKDF2-HMAC-SHA256,src/services/encryptionService.ts,25,src/services/encryptionService.ts|25,family,family,family,not supported,missed,missed,missed,missed
+rebom-backend:12,rebom-backend,direct,CSPRNG,src/services/encryptionService.ts,93,src/services/encryptionService.ts|93,missed,missed,missed,not supported,missed,missed,missed,exact
+rebom-backend:13,rebom-backend,direct,AES-256-GCM,src/services/encryptionService.ts,94,src/services/encryptionService.ts|94,exact,exact,exact,not supported,missed,missed,missed,missed
+rebom-backend:14,rebom-backend,direct,AES-256-GCM,src/services/encryptionService.ts,154,src/services/encryptionService.ts|154,exact,exact,exact,not supported,missed,missed,missed,missed
+rebom-backend:15,rebom-backend,library,TLS,src/services/health/healthService.ts,30,src/services/health/healthService.ts|30,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:16,rebom-backend,direct,SHA-256,src/services/oci/ociService.ts,141,src/services/oci/ociService.ts|141,exact,exact,exact,not supported,family,exact,exact,missed
+rebom-backend:17,rebom-backend,subprocess,SSH-SIG,src/services/signatureVerifier.ts,130,src/services/signatureVerifier.ts|130,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:18,rebom-backend,subprocess,SHA-256,src/services/signatureVerifier.ts,201,src/services/signatureVerifier.ts|201,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:19,rebom-backend,subprocess,PGP,src/services/signatureVerifier.ts,234,src/services/signatureVerifier.ts|234,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:20,rebom-backend,subprocess,PGP,src/services/signatureVerifier.ts,237,src/services/signatureVerifier.ts|237,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:21,rebom-backend,subprocess,SHA-1,src/services/signatureVerifier.ts,237,src/services/signatureVerifier.ts|237,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:22,rebom-backend,direct,SHA-256,src/services/spdx/spdxService.ts,32,src/services/spdx/spdxService.ts|32,exact,exact,exact,not supported,family,exact,exact,missed
+rebom-backend:23,rebom-backend,direct,SHA-256,src/services/spdx/spdxService.ts,287,src/services/spdx/spdxService.ts|287,exact,exact,exact,not supported,family,exact,exact,missed
+rebom-backend:24,rebom-backend,direct,SHA-256,src/services/spdx/spdxService.ts,297,src/services/spdx/spdxService.ts|297,exact,exact,exact,not supported,family,exact,exact,missed
+rebom-backend:25,rebom-backend,direct,SHA-256,src/services/tea/teaCallerGate.ts,32,src/services/tea/teaCallerGate.ts|32,exact,exact,exact,not supported,family,exact,exact,missed
+rebom-backend:26,rebom-backend,direct,CONSTANT-TIME-COMPARE,src/services/tea/teaCallerGate.ts,37,src/services/tea/teaCallerGate.ts|37,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:27,rebom-backend,direct,CSPRNG,src/services/tea/teaFetchStore.ts,68,src/services/tea/teaFetchStore.ts|68,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:28,rebom-backend,direct,SHA-256,src/services/tea/teaSbomStore.ts,76,src/services/tea/teaSbomStore.ts|76,exact,exact,exact,not supported,family,exact,exact,missed
+rebom-backend:29,rebom-backend,direct,CSPRNG,src/services/tea/teaSbomStore.ts,136,src/services/tea/teaSbomStore.ts|136,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:30,rebom-backend,direct,CSPRNG,src/services/tea/teaSbomStore.ts,214,src/services/tea/teaSbomStore.ts|214,missed,missed,missed,not supported,missed,missed,missed,missed
+rebom-backend:31,rebom-backend,direct,SHA-256,src/services/tea/teaService.ts,433,src/services/tea/teaService.ts|433,exact,exact,exact,not supported,family,exact,exact,missed
+rearm-cli:2,rearm-cli,config,X509-CERT,Dockerfile,90,Dockerfile|90,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:3,rearm-cli,direct,SHA-256,cmd/agentCurrentSession.go,153,cmd/agentCurrentSession.go|153,exact,exact,exact,not tested (licence),family,exact,exact,missed
+rearm-cli:4,rearm-cli,direct,SHA-256,cmd/agentDoc.go,91,cmd/agentDoc.go|91,exact,exact,exact,not tested (licence),family,exact,exact,missed
+rearm-cli:5,rearm-cli,subprocess,UNKNOWN-git-transport,cmd/agentDocRepo.go,77,cmd/agentDocRepo.go|77,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:6,rearm-cli,subprocess,SHA-256,cmd/agentEnrollkey.go,108,cmd/agentEnrollkey.go|108,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:7,rearm-cli,subprocess,PGP,cmd/agentEnrollkey.go,120,cmd/agentEnrollkey.go|120,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:8,rearm-cli,subprocess,SHA-1,cmd/agentEnrollkey.go,120,cmd/agentEnrollkey.go|120,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:9,rearm-cli,config,SSH-SIG,cmd/agentGit.go,200,cmd/agentGit.go|200,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:10,rearm-cli,subprocess,PGP,cmd/agentGit.go,374,cmd/agentGit.go|374,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:11,rearm-cli,subprocess,SSH-SIG,cmd/agentGit.go,374,cmd/agentGit.go|374,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:12,rearm-cli,library,TLS,cmd/agentOrientation.go,72,cmd/agentOrientation.go|72,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:13,rearm-cli,subprocess,UNKNOWN-git-transport,cmd/agentTaskPush.go,46,cmd/agentTaskPush.go|46,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:14,rearm-cli,direct,SHA-256,cmd/agentTaskPush.go,269,cmd/agentTaskPush.go|269,exact,exact,exact,not tested (licence),family,exact,exact,missed
+rearm-cli:15,rearm-cli,subprocess,UNKNOWN-git-transport,cmd/agentTaskVerify.go,591,cmd/agentTaskVerify.go|591,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:16,rearm-cli,direct,SHA-256,cmd/checkimages.go,210,cmd/checkimages.go|210,exact,exact,exact,not tested (licence),family,exact,exact,missed
+rearm-cli:17,rearm-cli,direct,CSPRNG,cmd/importSummary.go,354,cmd/importSummary.go|354,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:18,rearm-cli,direct,SHA-256,cmd/instevent.go,130,cmd/instevent.go|130,exact,exact,exact,not tested (licence),family,exact,exact,missed
+rearm-cli:19,rearm-cli,direct,CSPRNG,cmd/merge_boms.go,284,cmd/merge_boms.go|284,missed,missed,missed,not tested (licence),missed,missed,missed,exact
+rearm-cli:20,rearm-cli,subprocess,TLS,cmd/plainsecret.go,28,cmd/plainsecret.go|28,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:21,rearm-cli,direct,CSPRNG,cmd/spdx_helpers.go,458,cmd/spdx_helpers.go|458,missed,missed,missed,not tested (licence),missed,missed,missed,exact
+rearm-cli:22,rearm-cli,library,TLS,cmd/tea.go,344,cmd/tea.go|344,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:23,rearm-cli,library,BLAKE2b-256,cmd/teaMachineDownload.go,363,cmd/teaMachineDownload.go|363,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:24,rearm-cli,library,BLAKE2b-384,cmd/teaMachineDownload.go,363,cmd/teaMachineDownload.go|363,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:25,rearm-cli,library,BLAKE2b-512,cmd/teaMachineDownload.go,363,cmd/teaMachineDownload.go|363,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:26,rearm-cli,library,SHA-1,cmd/teaMachineDownload.go,363,cmd/teaMachineDownload.go|363,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:27,rearm-cli,library,SHA-256,cmd/teaMachineDownload.go,363,cmd/teaMachineDownload.go|363,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:28,rearm-cli,library,SHA-384,cmd/teaMachineDownload.go,363,cmd/teaMachineDownload.go|363,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:29,rearm-cli,library,SHA-512,cmd/teaMachineDownload.go,363,cmd/teaMachineDownload.go|363,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:30,rearm-cli,library,SHA3-256,cmd/teaMachineDownload.go,363,cmd/teaMachineDownload.go|363,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:31,rearm-cli,library,SHA3-384,cmd/teaMachineDownload.go,363,cmd/teaMachineDownload.go|363,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:32,rearm-cli,library,SHA3-512,cmd/teaMachineDownload.go,363,cmd/teaMachineDownload.go|363,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:33,rearm-cli,protocol,ECDH-P256,cmd/teaMachineGuard.go,384,cmd/teaMachineGuard.go|384,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:34,rearm-cli,protocol,ECDH-P384,cmd/teaMachineGuard.go,384,cmd/teaMachineGuard.go|384,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:35,rearm-cli,protocol,ECDH-P521,cmd/teaMachineGuard.go,384,cmd/teaMachineGuard.go|384,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:36,rearm-cli,protocol,SecP256r1MLKEM768,cmd/teaMachineGuard.go,384,cmd/teaMachineGuard.go|384,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:37,rearm-cli,protocol,SecP384r1MLKEM1024,cmd/teaMachineGuard.go,384,cmd/teaMachineGuard.go|384,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:38,rearm-cli,protocol,TLS,cmd/teaMachineGuard.go,384,cmd/teaMachineGuard.go|384,exact,exact,exact,not tested (licence),missed,missed,missed,missed
+rearm-cli:39,rearm-cli,protocol,X25519,cmd/teaMachineGuard.go,384,cmd/teaMachineGuard.go|384,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:40,rearm-cli,protocol,X25519MLKEM768,cmd/teaMachineGuard.go,384,cmd/teaMachineGuard.go|384,missed,missed,missed,not tested (licence),missed,missed,missed,missed
+rearm-cli:41,rearm-cli,direct,HMAC-SHA256,cmd/tokenCache.go,127,cmd/tokenCache.go|127,exact,exact,exact,not tested (licence),family,exact,missed,missed
+rearm-cli:42,rearm-cli,direct,SHA-256,internal/bomscore/report.go,133,internal/bomscore/report.go|133,exact,exact,exact,not tested (licence),family,exact,exact,missed
+rearm-cli:43,rearm-cli,direct,SHA-256,internal/bomscore/signature.go,466,internal/bomscore/signature.go|466,exact,exact,exact,not tested (licence),family,exact,exact,missed
+rearm-cli:44,rearm-cli,direct,SHA-384,internal/bomscore/signature.go,467,internal/bomscore/signature.go|467,missed,missed,missed,not tested (licence),family,missed,family,missed
+rearm-cli:45,rearm-cli,direct,SHA-512,internal/bomscore/signature.go,468,internal/bomscore/signature.go|468,exact,exact,exact,not tested (licence),family,exact,family,missed
+rearm-cli:46,rearm-cli,direct,Ed25519,internal/bomscore/signature.go,492,internal/bomscore/signature.go|492,missed,missed,missed,not tested (licence),family,exact,exact,exact
+rearm-cli:47,rearm-cli,direct,ECDSA-P256,internal/bomscore/signature.go,497,internal/bomscore/signature.go|497,missed,missed,missed,not tested (licence),family,family,family,family
+rearm-cli:48,rearm-cli,direct,ECDSA-P384,internal/bomscore/signature.go,497,internal/bomscore/signature.go|497,missed,missed,missed,not tested (licence),family,family,family,family
+rearm-cli:49,rearm-cli,direct,ECDSA-P521,internal/bomscore/signature.go,497,internal/bomscore/signature.go|497,missed,missed,missed,not tested (licence),family,family,family,family
+rearm-cli:50,rearm-cli,direct,X509-SPKI,internal/bomscore/signature_key.go,164,internal/bomscore/signature_key.go|164,family,family,family,not tested (licence),family,missed,missed,missed
+rearm-cli:51,rearm-cli,direct,ECDSA-P256,internal/bomscore/signature_key.go,251,internal/bomscore/signature_key.go|251,missed,missed,missed,not tested (licence),family,family,family,family
+rearm-cli:52,rearm-cli,direct,ECDSA-P384,internal/bomscore/signature_key.go,251,internal/bomscore/signature_key.go|251,missed,missed,missed,not tested (licence),family,family,family,family
+rearm-cli:53,rearm-cli,direct,ECDSA-P521,internal/bomscore/signature_key.go,251,internal/bomscore/signature_key.go|251,missed,missed,missed,not tested (licence),family,family,family,family
+rearm-cli:54,rearm-cli,direct,SHA-256,internal/elements/elements.go,363,internal/elements/elements.go|363,exact,exact,exact,not tested (licence),family,exact,exact,missed
+rearm-cli:55,rearm-cli,direct,SHA-256,internal/elements/elements.go,541,internal/elements/elements.go|541,exact,exact,exact,not tested (licence),family,exact,exact,missed
+rearm-cli:56,rearm-cli,direct,SHA-256,internal/elements/elements.go,596,internal/elements/elements.go|596,exact,exact,exact,not tested (licence),family,exact,exact,missed

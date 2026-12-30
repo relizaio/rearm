@@ -51,6 +51,8 @@ import io.reliza.model.DeliverableData;
 import io.reliza.model.ExportMetadataChoice;
 import io.reliza.model.LevelOfSupport;
 import io.reliza.model.OrganizationData;
+import io.reliza.model.RearmIdentifier;
+import io.reliza.model.RearmIdentifierType;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseRebomData.ReleaseBom;
 import io.reliza.model.SbomComponent;
@@ -148,6 +150,8 @@ class ReleaseServicePublicationMergeTest {
 			}""";
 
 	private record MergeCall(List<UUID> ids, RebomOptions options, UUID mergedId) {}
+	/** FDAW-369 T-5: one names read of the merge record, as RebomService.removedComponentsOf was asked. */
+	private record NamesRead(UUID bomId, UUID org) {}
 	private record SetRebomsCall(UUID release, List<ReleaseBom> reboms) {}
 
 	private ReleaseService svc;
@@ -161,6 +165,8 @@ class ReleaseServicePublicationMergeTest {
 
 	private final List<MergeCall> merges = new ArrayList<>();
 	private final List<UUID> documentReads = new ArrayList<>();
+	private final List<NamesRead> namesReads = new ArrayList<>();
+	private final List<UUID> mergeOrgs = new ArrayList<>();
 	private final List<SetRebomsCall> setReboms = new ArrayList<>();
 	private final Map<UUID, List<ReleaseBom>> caches = new HashMap<>();
 	private final Map<UUID, ComponentData> components = new HashMap<>();
@@ -216,7 +222,15 @@ class ReleaseServicePublicationMergeTest {
 			public UUID mergeAndStoreBoms(List<UUID> bomIds, RebomOptions rebomOptions, UUID org) {
 				UUID merged = UUID.randomUUID();
 				merges.add(new MergeCall(List.copyOf(bomIds), rebomOptions, merged));
+				mergeOrgs.add(org);
 				return merged;
+			}
+
+			@Override
+			public Map<String, ExclusionNames.NameList> removedComponentsOf(UUID bomId, UUID org) {
+				namesReads.add(new NamesRead(bomId, org));
+				return Map.of(SupportBomInjector.DEV_COMPONENTS_EXCLUDED_PROPERTY, ExclusionNames.NameList.of(
+						List.of(new ExclusionNames.RemovedComponent(null, "eslint", "8.57.0", null))));
 			}
 
 			@Override
@@ -407,6 +421,23 @@ class ReleaseServicePublicationMergeTest {
 		assertEquals(List.of(new ReleaseBom(cached, stored(rd, FLAT_ANY)),
 				new ReleaseBom(merged, stored(rd, FLAT_ANY).withMissingSbomMode(OMIT))), calls.get(0).reboms(),
 				"the publication's row is written beside the placeholder row of the same knobs, never over it");
+	}
+
+	/**
+	 * FDAW-465 architecture-2 4.1 case 8 (REQ-465-1): the package and TEA path sends rebom the release's preferred purl
+	 * with the S10 credential removed as the merged root's purl.
+	 */
+	@Test
+	void thePublicationMergeSendsTheReleasesPurlWithTheS10CredentialRemoved() throws Exception {
+		ReleaseData rd = release(component("firmware", ComponentType.COMPONENT), "1.0.0");
+		rd.setIdentifiers(new ArrayList<>(List.of(new RearmIdentifier(RearmIdentifierType.PURL,
+				ReleaseServiceMergedRootPurlTest.C1))));
+		releaseSbom(rd);
+
+		publish(rd, request(Set.of()));
+
+		assertEquals(1, merges.size(), merges.toString());
+		assertEquals(ReleaseServiceMergedRootPurlTest.S1, merges.get(0).options().purl());
 	}
 
 	/** FDAW-19 row 10: the publication request with only the knob at {@code i} (0..2) keeping its pass. */
@@ -856,6 +887,96 @@ class ReleaseServicePublicationMergeTest {
 		assertForgedSwept(served);
 		assertFalse(served.contains("reliza:support:disclosure"), "a failed seam serves the document unmarked: " + served);
 		assertFalse(carriesInternalMarkers(served), "the internal choice was lost on the failure path: " + served);
+	}
+
+	// ---- FDAW-369 T-5 (F-13): the names are read once, for the row resolved for the release, in its organisation ----
+
+	private final List<ExclusionNames> namesOut = new ArrayList<>();
+
+	private JsonNode publishWithNames(ReleaseData rd) throws RelizaException {
+		return svc.generateMergedBomForPublication(rd, request(Set.of()), WU, keys -> {}, namesOut::add);
+	}
+
+	@Test
+	void aComponentReleaseReadsTheNamesOfItsOwnMergeRowInItsOrganisation() throws Exception {
+		ReleaseData rd = release(component("firmware", ComponentType.COMPONENT), "1.0.0");
+		releaseSbom(rd);
+
+		publishWithNames(rd);
+
+		assertEquals(1, merges.size(), merges.toString());
+		UUID row = merges.get(0).mergedId();
+		assertEquals(List.of(new NamesRead(row, rd.getOrg())), namesReads,
+				"one read, with the id findBomByIdJson read and the release's organisation");
+		assertEquals(List.of(row), documentReads);
+		assertEquals(List.of(ORG), mergeOrgs);
+		assertEquals(1, namesOut.size(), "namesOut is called once");
+		ExclusionNames names = namesOut.get(0);
+		assertEquals(List.of("eslint 8.57.0"), names.byProperty().get(SupportBomInjector.DEV_COMPONENTS_EXCLUDED_PROPERTY)
+				.components().stream().map(ExclusionNames.RemovedComponent::text).toList());
+		assertFalse(names.byProperty().containsKey(SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY),
+				"no overlay read, so the seam named no DEV-classified component");
+	}
+
+	@Test
+	void aProductReadsTheNamesOfItsOwnMergeRowNeverAChildsRow() throws Exception {
+		ReleaseData product = release(component("device", ComponentType.PRODUCT), "9000.1.0");
+		releaseSbom(product);
+		ReleaseData one = release(component("firmware", ComponentType.COMPONENT), "1.0.0");
+		releaseSbom(one);
+		ReleaseData two = release(component("ui", ComponentType.COMPONENT), "2.0.0");
+		releaseSbom(two);
+		children(product, one, two);
+
+		publishWithNames(product);
+
+		assertEquals(3, merges.size(), "each child, then the product: " + merges);
+		UUID productRow = merges.get(2).mergedId();
+		assertEquals(List.of(new NamesRead(productRow, product.getOrg())), namesReads,
+				"the product's own merge, the last one, never a child's row");
+		assertEquals(List.of(productRow), documentReads);
+		assertEquals(List.of(ORG, ORG, ORG), mergeOrgs, "every merge in the release's organisation");
+		assertEquals(1, namesOut.size());
+	}
+
+	@Test
+	void theFourParameterPublicationNeverAsksForNames() throws Exception {
+		ReleaseData rd = release(component("firmware", ComponentType.COMPONENT), "1.0.0");
+		releaseSbom(rd);
+
+		svc.generateMergedBomForPublication(rd, request(Set.of()), WU, keys -> {});
+		publish(rd, request(Set.of()));
+
+		assertTrue(namesReads.isEmpty(), namesReads.toString());
+		assertTrue(namesOut.isEmpty());
+	}
+
+	@Test
+	void aFailedNamesReadIsRefusedWithoutNames() {
+		ReleaseData rd = release(component("firmware", ComponentType.COMPONENT), "1.0.0");
+		releaseSbom(rd);
+		RebomService failing = new RebomService("http://rebom.invalid") {
+			@Override
+			public UUID mergeAndStoreBoms(List<UUID> bomIds, RebomOptions rebomOptions, UUID org) {
+				return UUID.randomUUID();
+			}
+
+			@Override
+			public JsonNode findBomByIdJson(UUID bomSerialNumber, UUID org) {
+				return Utils.OM.readTree(MERGED_BOM.formatted(bomSerialNumber));
+			}
+
+			@Override
+			public Map<String, ExclusionNames.NameList> removedComponentsOf(UUID bomId, UUID org) {
+				throw new RuntimeException("rebom down");
+			}
+		};
+		ReflectionTestUtils.setField(svc, "rebomService", failing);
+
+		RelizaException e = assertThrows(RelizaException.class, () -> publishWithNames(rd));
+
+		assertTrue(e.getMessage().startsWith("Reading the merge record of "), e.getMessage());
+		assertTrue(namesOut.isEmpty());
 	}
 
 	// ---- FDAW-74 row 3: the displayed version on the publication builder ----

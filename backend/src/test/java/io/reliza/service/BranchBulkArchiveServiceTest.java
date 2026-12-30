@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -19,7 +20,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -66,6 +69,8 @@ public class BranchBulkArchiveServiceTest {
 	@Autowired private AuditRepository auditRepository;
 	@Autowired private TestInitializer testInitializer;
 	@Autowired private LicenseStatus licenseStatus;
+	/** FDAW-380: the pool of the after-commit auto-integrate hop; classes sharing this context queue hops on it. */
+	@Autowired @Qualifier("autoIntegrateExecutor") TaskExecutor autoIntegratePool;
 
 	private static final WhoUpdated WU = WhoUpdated.getTestWhoUpdated();
 	private boolean wasSealed;
@@ -216,6 +221,8 @@ public class BranchBulkArchiveServiceTest {
 	@Test
 	void oneFailedWriteUndoesNothingElse() throws Exception {
 		World w = world();
+		// FDAW-380: a class sharing this context may leave a hop in the branchService spy
+		AutoIntegrateQuiescence.await(autoIntegratePool, Duration.ofSeconds(60), "the previous class in this context");
 		doThrow(new RuntimeException("boom")).when(branchService).archiveBranchIsolated(eq(w.b2()), any());
 		int b1Audits = audits(w.b1());
 		int b2Audits = audits(w.b2());

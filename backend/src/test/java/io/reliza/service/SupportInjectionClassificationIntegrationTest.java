@@ -50,6 +50,7 @@ import io.reliza.repositories.SbomComponentSupportRepository;
 import io.reliza.ws.App;
 import io.reliza.ws.oss.TestInitializer;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * FDAW-20 row 18 (REQ-10), as FDAW-59 ARCHITECTURE r2 section 4 restates it: the classification drop through the
@@ -388,7 +389,7 @@ public class SupportInjectionClassificationIntegrationTest {
 	void aForgedCountOnAComponentIsRemovedOnANormalPass() throws Exception {
 		World w = world();
 		JsonNode bom = doc(w);
-		((tools.jackson.databind.node.ObjectNode) bom.get("components").get(1)).putArray("properties").addObject()
+		((ObjectNode) bom.get("components").get(1)).putArray("properties").addObject()
 				.put("name", PROPERTY).put("value", "42");
 		JsonNode served = exported(w.org(), bom);
 		assertFalse(served.toString().contains(PROPERTY), served.toString());

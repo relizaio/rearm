@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.reliza.common.CommonVariables.TableName;
+import io.reliza.common.EmailAddresses;
 import io.reliza.common.Utils;
 import io.reliza.common.oss.LicensingConstants;
 import io.reliza.exceptions.RelizaException;
@@ -552,7 +553,8 @@ public class NotificationChannelService {
 
     /**
      * Validate email-channel config: recipient list non-empty on create,
-     * every address syntactically valid; digest interval (when supplied)
+     * every address syntactically valid, with no invisible, space or text-direction character, at any length
+     * (EmailAddresses.isHidden, FDAW-360); digest interval (when supplied)
      * a parseable ISO-8601 duration within bounds. Like Slack/Webhook
      * validate methods, null = "preserve existing" on update. A config
      * carrying only digest fields (null recipients) is a digest-only
@@ -570,9 +572,15 @@ public class NotificationChannelService {
                         "Email channel requires at least one recipient address");
             }
             EmailValidator ev = EmailValidator.getInstance();
-            for (String r : config.recipients()) {
+            for (int i = 0; i < config.recipients().size(); i++) {
+                String r = config.recipients().get(i);
                 if (StringUtils.isBlank(r)) {
                     throw new RelizaException("Recipient list contains a blank entry");
+                }
+                // FDAW-360: any length; this path has no cap and the library accepts up to 318 characters (F-5)
+                String hidden = EmailAddresses.hiddenCharacterTextAnyLength(r);
+                if (null != hidden) {
+                    throw new RelizaException("Recipient " + (i + 1) + ": " + hidden);
                 }
                 if (!ev.isValid(r.trim())) {
                     throw new RelizaException(

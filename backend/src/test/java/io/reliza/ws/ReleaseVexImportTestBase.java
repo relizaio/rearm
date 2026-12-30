@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import io.reliza.common.Utils;
 import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -216,12 +218,12 @@ abstract class ReleaseVexImportTestBase extends VexImportAuthorityTestBase {
 
 	protected VulnAnalysisData storedAnalysis(World w, String purl, String id, AnalysisScope scope) {
 		return vulnAnalysisService.findByOrgAndLocationAndFindingIdAndScopeAndType(w.orgUuid(),
-				io.reliza.common.Utils.minimizePurl(purl), id, scope, targetOf(w, scope), FindingType.VULNERABILITY)
+				Utils.minimizePurl(purl), id, scope, targetOf(w, scope), FindingType.VULNERABILITY)
 				.orElse(null);
 	}
 
 	protected VulnAnalysisData createAnalysis(World w, AnalysisScope scope, String purl, String id,
-			java.util.function.Consumer<CreateVulnAnalysisDto> fill) throws RelizaException {
+			Consumer<CreateVulnAnalysisDto> fill) throws RelizaException {
 		CreateVulnAnalysisDto dto = new CreateVulnAnalysisDto();
 		dto.setOrg(w.orgUuid());
 		dto.setLocation(purl);
@@ -240,7 +242,7 @@ abstract class ReleaseVexImportTestBase extends VexImportAuthorityTestBase {
 	 * service refuses since FDAW-222, is seeded as stored before it ({@link LegacyOrgConclusion}).
 	 */
 	protected VulnAnalysisData createLegacyAnalysis(World w, AnalysisScope scope, String purl, String id,
-			java.util.function.Consumer<CreateVulnAnalysisDto> fill) throws RelizaException {
+			Consumer<CreateVulnAnalysisDto> fill) throws RelizaException {
 		CreateVulnAnalysisDto dto = new CreateVulnAnalysisDto();
 		dto.setOrg(w.orgUuid());
 		dto.setLocation(purl);

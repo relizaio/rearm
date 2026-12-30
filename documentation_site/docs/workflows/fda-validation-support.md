@@ -1,4 +1,7 @@
-# Validating ReARM for FDA premarket packages (ReARM Pro)
+# Validating ReARM for FDA premarket packages
+
+::: warning ReARM Pro only
+:::
 
 This page gathers, by link, what ReARM gives a person who validates it as software used to prepare FDA premarket packages. Each statement below is established by the page or section it links; this page adds no fact of its own. It is the manufacturer's validation, not ReARM's.
 

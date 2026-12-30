@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -109,6 +110,12 @@ class VulnAnalysisAwarenessGraphqlIntegrationTest extends AssessmentIntegrationT
 		return userService.getUserData(u.getUuid()).orElseThrow();
 	}
 
+	/** The wire text of a stored instant: UTC, milliseconds, truncated (FDAW-356 3.3). */
+	private static String wireMs(String stored) {
+		return DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSX").withZone(ZoneOffset.UTC)
+				.format(Instant.parse(stored));
+	}
+
 	@SuppressWarnings("unchecked")
 	@Test
 	void aWriterChangesTheDateAndReadsItBack() throws Exception {
@@ -120,15 +127,15 @@ class VulnAnalysisAwarenessGraphqlIntegrationTest extends AssessmentIntegrationT
 		Map<String, Object> r = data(edit(writer, v.getUuid(), "2026-08-01", " " + REASON + " "),
 				"updateVulnAnalysisAwareness");
 		Map<String, Object> a = (Map<String, Object>) r.get("awareness");
-		assertEquals("2026-08-01T00:00:00.000000Z", a.get("at"));
+		assertEquals("2026-08-01T00:00:00.000Z", a.get("at"));
 		assertEquals("MANUAL", a.get("source"));
 		assertEquals(REASON, a.get("reason"));
 		assertEquals(false, a.get("derived"));
-		assertEquals(computed, a.get("firstSeenAt"));
+		assertEquals(wireMs(computed), a.get("firstSeenAt"));
 		assertEquals("FIRST_RECORDED", a.get("firstSeenSource"));
 		assertEquals(false, a.get("laterThanFirstSeen"));
 		Map<String, Object> e = lastEntry(r);
-		assertEquals("2026-08-01T00:00:00.000000Z", e.get("awarenessAt"));
+		assertEquals("2026-08-01T00:00:00.000Z", e.get("awarenessAt"));
 		assertEquals("MANUAL", e.get("awarenessSource"));
 		assertEquals(REASON, e.get("awarenessReason"));
 		assertEquals(Map.of("editedBy", writer.getUuid().toString(), "editedByName", writer.getName()),
@@ -136,10 +143,10 @@ class VulnAnalysisAwarenessGraphqlIntegrationTest extends AssessmentIntegrationT
 		// read back through the query
 		List<Map<String, Object>> found = data(asUser(writer, READ, vars("o", org.getUuid().toString(), "l", P1,
 				"f", CVE_A)), "getVulnAnalysisByLocationAndFinding");
-		assertEquals("2026-08-01T00:00:00.000000Z", ((Map<String, Object>) found.get(0).get("awareness")).get("at"));
+		assertEquals("2026-08-01T00:00:00.000Z", ((Map<String, Object>) found.get(0).get("awareness")).get("at"));
 		List<Map<String, Object>> h = (List<Map<String, Object>>) found.get(0).get("analysisHistory");
 		assertNull(h.get(0).get("awarenessEdit"));
-		assertEquals(computed, h.get(0).get("awarenessAt"));
+		assertEquals(wireMs(computed), h.get(0).get("awarenessAt"));
 	}
 
 	@Test

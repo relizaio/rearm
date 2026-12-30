@@ -259,9 +259,26 @@ public class UserData extends RelizaDataParent implements AuthPrincipal {
 		return allEmails.stream().filter(eo -> eo.getOrganizations().contains(orgUuid)).findAny();
 	}
 	
+	/**
+	 * Whether the entry holds this address, ignoring case. A null entry, an entry whose address is null or blank,
+	 * and a null or blank address match nothing (FDAW-363: blank is no address).
+	 */
+	private static boolean holds(EmailObject eo, String address) {
+		return null != eo && StringUtils.isNotBlank(eo.getEmail()) && StringUtils.isNotBlank(address)
+				&& eo.getEmail().equalsIgnoreCase(address);
+	}
+	
 	private void setEmail(String email, boolean primary, boolean verified, UUID emailOrgUuid, boolean acceptMarketing) {
+		// FDAW-363: no address is stored as null and never as an allEmails entry without an address; blank counts as
+		// none (the users_email unique index admits many nulls but one '')
+		if (StringUtils.isBlank(email)) {
+			this.email = null;
+			return;
+		}
 		this.email = email;
-		Optional<EmailObject> existingEo = this.allEmails.stream().filter(eo -> eo.getEmail().equalsIgnoreCase(email)).findAny();
+		// an entry without an address (written by accounts created before FDAW-363) is replaced by this one
+		this.allEmails.removeIf(eo -> null == eo || StringUtils.isBlank(eo.getEmail()));
+		Optional<EmailObject> existingEo = this.allEmails.stream().filter(eo -> holds(eo, email)).findAny();
 		if (existingEo.isEmpty()) {
 			EmailObject eo = new EmailObject();
 			eo.email = email;
@@ -386,7 +403,7 @@ public class UserData extends RelizaDataParent implements AuthPrincipal {
 	}
 	
 	public void setAcceptMarketingOnEmail (String email, boolean acceptMarketing) {
-		Optional<EmailObject> oeo = this.allEmails.stream().filter(eo -> eo.getEmail().equalsIgnoreCase(email)).findAny();
+		Optional<EmailObject> oeo = this.allEmails.stream().filter(eo -> holds(eo, email)).findAny();
 		if (oeo.isPresent()) {
 			EmailObject eo = oeo.get();
 			eo.isAcceptMarketing = acceptMarketing;
@@ -394,7 +411,7 @@ public class UserData extends RelizaDataParent implements AuthPrincipal {
 	}
 	
 	public boolean hasEmail (String email) {
-		Optional<EmailObject> oeo = this.allEmails.stream().filter(eo -> eo.getEmail().equalsIgnoreCase(email)).findAny();
+		Optional<EmailObject> oeo = this.allEmails.stream().filter(eo -> holds(eo, email)).findAny();
 		return oeo.isPresent();
 	}
 	
@@ -412,7 +429,7 @@ public class UserData extends RelizaDataParent implements AuthPrincipal {
     	}
     	final String email = oldEmail;
     	boolean foundEmail = false;
-    	Optional<EmailObject> oeo = this.allEmails.stream().filter(eo -> eo.getEmail().equalsIgnoreCase(email)).findAny();
+    	Optional<EmailObject> oeo = this.allEmails.stream().filter(eo -> holds(eo, email)).findAny();
     	if (oeo.isPresent()) {
     		foundEmail = true;
 			if (StringUtils.isNotEmpty(verificationSecret)) {
@@ -433,7 +450,7 @@ public class UserData extends RelizaDataParent implements AuthPrincipal {
 	@JsonIgnore
 	public boolean isPrimaryEmailVerified () {
 	    boolean isVerified = false;
-	    Optional<EmailObject> oeo = this.allEmails.stream().filter(eo -> eo.getEmail().equalsIgnoreCase(email)).findAny();
+	    Optional<EmailObject> oeo = this.allEmails.stream().filter(eo -> holds(eo, email)).findAny();
 	    if (oeo.isPresent()) {
 	    	isVerified = oeo.get().isVerified;
 	    }
@@ -446,7 +463,7 @@ public class UserData extends RelizaDataParent implements AuthPrincipal {
 	    
 		if (StringUtils.isEmpty(email)) email = this.email;
 		final String emailToFind = email;
-		Optional<EmailObject> oeo = this.allEmails.stream().filter(eo -> eo.getEmail().equalsIgnoreCase(emailToFind)).findAny();
+		Optional<EmailObject> oeo = this.allEmails.stream().filter(eo -> holds(eo, emailToFind)).findAny();
 		
 		if (StringUtils.isEmpty(oeo.get().verificationChallenge) || (StringUtils.isNotEmpty(oeo.get().verificationChallenge) 
 				&& oeo.get().verificationTriggered.isBefore(ZonedDateTime.now().minusMinutes(3)))) {
@@ -505,7 +522,7 @@ public class UserData extends RelizaDataParent implements AuthPrincipal {
 			updatedUserData.setName(ud.getName());
 		}
 		
-		if (null != email) {
+		if (StringUtils.isNotBlank(email)) {
 			updatedUserData.setAllEmails(ud.getAllEmails());
 			updatedUserData.setEmail(email, true, isEmailVerified, emailOrg, acceptEmailMarketing);
 		} else {

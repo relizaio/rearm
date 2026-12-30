@@ -1,0 +1,917 @@
+codebase	tool	file	line	algorithm_as_named	algorithm	name_class	asset_type	tool_confidence
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/IntegrationService.java	2593	Private Key Header	NO-ALGORITHM	none	key/other	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomSigningKeyService.java	72	Private Key Header	NO-ALGORITHM	none	key/other	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	197	MD5	MD5	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	586	MD5	MD5	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	587	MD5	MD5	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	21	MD5	MD5	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	407	MD5	MD5	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/LocalKeySigner.java	32	ED25519	Ed25519	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/LocalKeySigner.java	88	ED25519	Ed25519	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomSigningKeyService.java	66	ED25519	Ed25519	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomSigningKeyService.java	71	ED25519	Ed25519	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5508	MD5	MD5	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	197	SHA1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	588	SHA1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	589	SHA-1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	22	SHA-1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/SbomSigningKeyData.java	43	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksum.java	25	SHA-1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksumType.java	26	SHA-1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	408	SHA1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/IntegrationService.java	2593	RSA	RSA	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/LocalKeySigner.java	43	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/LocalKeySigner.java	51	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/LocalKeySigner.java	64	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/LocalKeySigner.java	67	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/LocalKeySigner.java	78	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomSigningKeyService.java	158	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomSigningKeyService.java	160	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomSigningKeyService.java	178	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomSigningKeyService.java	179	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomSigningKeyService.java	184	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomSigningKeyService.java	218	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomSigningKeyService.java	223	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomSigningKeyService.java	254	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java	28	SHA-1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/MavenLookup.java	25	SHA1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/MavenLookup.java	44	SHA1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/NpmLookup.java	28	SHA1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/NpmLookup.java	91	SHA-1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V94__sbom_signing_keys.sql	1	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5509	SHA-1	SHA-1	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	9125	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	9134	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	1715	ED25519	Ed25519	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/IntegrationService.java	2583	Private Key Header	NO-ALGORITHM	none	key/other	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomExportSigningService.java	53	Certificate Signature Algorithm	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomExportSigningService.java	153	Certificate Signature Algorithm	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	9125	JSON Web Key (JWK)	NO-ALGORITHM	none	key/other	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/IntegrationService.java	2582	Private Key Header	NO-ALGORITHM	none	key/other	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/OAuthQueryGuard.java	111	Mutual TLS (mTLS)	TLS	exact	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DraftPart.java	14	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/OrganizationData.java	20	ARGON2	Argon2	family	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseSbomRef.java	16	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseVexRef.java	15	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/UserData.java	21	ARGON2	Argon2	family	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	32	ARGON2	Argon2	family	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	937	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	957	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FindingDimKey.java	81	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/OrganizationService.java	42	ARGON2	Argon2	family	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaCollectionAssembler.java	223	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	34	ARGON2	Argon2	family	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/LookupOutcome.java	18	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/NpmLookup.java	27	SHA512	SHA-512	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/tea/TeaArtifactSurfaceService.java	76	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ArtifactApiController.java	180	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaArtifactResponses.java	241	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaArtifactResponses.java	247	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaArtifactResponses.java	259	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaArtifactResponses.java	265	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaResponses.java	32	SHA256	SHA-256	exact	algorithm	high
+backend	cryptoscan150-matched	Dockerfile	9	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	Dockerfile	60	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	Dockerfile	71	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	Dockerfile	108	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/LogSafe.java	239	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/LogSafe.java	242	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java	42	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java	43	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	197	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	198	SHA384	SHA-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	534	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	536	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	556	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	559	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	590	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	591	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	592	SHA384	SHA-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	593	SHA-384	SHA-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	594	SHA512	SHA-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	595	SHA-512	SHA-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	596	SHA3-256	SHA3-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	597	SHA3-256	SHA3-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	598	SHA3-256	SHA3-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	599	SHA3-384	SHA3-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	600	SHA3-384	SHA3-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	601	SHA3-384	SHA3-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	602	SHA3-512	SHA3-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	603	SHA3-512	SHA3-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	604	SHA3-512	SHA3-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	605	BLAKE2	BLAKE2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	606	BLAKE2B-256	BLAKE2b-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	607	BLAKE2B-256	BLAKE2b-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	608	BLAKE2	BLAKE2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	609	BLAKE2B-384	BLAKE2b-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	610	BLAKE2B-384	BLAKE2b-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	611	BLAKE2	BLAKE2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	612	BLAKE2B-512	BLAKE2b-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	613	BLAKE2B-512	BLAKE2b-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	614	BLAKE3	BLAKE3	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	615	BLAKE3	BLAKE3	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	1171	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	1193	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	1208	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	1227	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DeliverableData.java	238	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DeliverableData.java	240	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	23	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	24	SHA-384	SHA-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	25	SHA-512	SHA-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	26	SHA3-256	SHA3-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	27	SHA3-384	SHA3-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	28	SHA3-512	SHA3-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	29	BLAKE2B-256	BLAKE2b-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	30	BLAKE2B-384	BLAKE2b-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	31	BLAKE2B-512	BLAKE2b-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DigestAlgorithm.java	32	BLAKE3	BLAKE3	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/PackageVexVersion.java	66	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/PackageVexVersion.java	82	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/PackageVexVersion.java	92	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/PackageVexVersion.java	150	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseSbomVersion.java	60	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseSbomVersion.java	92	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseSbomVersion.java	144	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseSbomVersionData.java	34	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseSbomVersionData.java	44	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseVexVersion.java	60	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseVexVersion.java	98	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseVexVersion.java	152	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseVexVersionData.java	31	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ReleaseVexVersionData.java	41	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/SubmissionPartRecord.java	19	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/SubmissionPartRecord.java	24	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/SubmissionPartRecord.java	26	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/WebhookAuthScheme.java	26	HMAC-SHA256	HMAC-SHA256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/dto/DeliverableDto.java	92	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/dto/DeliverableDto.java	93	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksum.java	25	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksumType.java	28	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksumType.java	30	SHA-384	SHA-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksumType.java	32	SHA-512	SHA-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksumType.java	34	SHA3-256	SHA3-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksumType.java	36	SHA3-384	SHA3-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksumType.java	38	SHA3-512	SHA3-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksumType.java	40	BLAKE2B-256	BLAKE2b-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksumType.java	42	BLAKE2B-384	BLAKE2b-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksumType.java	44	BLAKE2B-512	BLAKE2b-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaChecksumType.java	46	BLAKE3	BLAKE3	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentBoardNotifier.java	155	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentBoardNotifier.java	158	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentBoardService.java	2113	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentBoardService.java	2116	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentBoardService.java	2129	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentBoardService.java	2132	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentDocumentService.java	760	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentDocumentService.java	777	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentDocumentService.java	782	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentDocumentService.java	2518	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	225	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	230	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	164	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	359	HKDF	HKDF	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	359	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	364	HKDF	HKDF	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	364	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	370	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	898	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	960	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	970	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	993	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	996	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	1001	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	1045	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	1046	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	1269	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	1284	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	1474	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	1521	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	1530	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	1578	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ArtifactService.java	1579	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/BrandingService.java	286	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/BrandingService.java	289	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	409	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	410	SHA-384	SHA-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	411	SHA-512	SHA-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	412	SHA3-256	SHA3-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	413	SHA3-384	SHA3-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	414	SHA3-512	SHA3-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	415	BLAKE2B-256	BLAKE2b-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	416	BLAKE2B-384	BLAKE2b-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	417	BLAKE2B-512	BLAKE2b-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CdxImportService.java	418	BLAKE3	BLAKE3	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/DeclarativeConfigService.java	663	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ElementCheckCatalogueService.java	370	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FindingDimKey.java	78	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FindingDimKey.java	83	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FindingDimKey.java	86	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ReleaseSbomChecks.java	84	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ReleaseSbomChecks.java	127	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ReleaseService.java	3164	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ReleaseService.java	3165	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ReleaseService.java	3167	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ReleaseService.java	3168	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ReleaseVexService.java	205	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ReleaseVexService.java	218	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ReleaseVexService.java	232	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SafetyContextPublicationCheck.java	136	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SafetyContextPublicationCheck.java	138	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SafetyContextPublicationCheck.java	140	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SharedArtifactService.java	433	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SharedArtifactService.java	542	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SupportBulkActService.java	78	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SupportBulkActService.java	81	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SyntheticSbomService.java	754	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SyntheticSbomService.java	763	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaPublicationService.java	1226	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaPublicationService.java	1308	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaPublicationService.java	1434	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaPublicationService.java	1441	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaPublicationService.java	1446	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaPublicationService.java	1647	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaPublicationService.java	1688	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaPublicationService.java	1890	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/VexImportService.java	1682	SHA-2	SHA-2	family	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/WebhookChannelDispatcher.java	215	HMAC-SHA256	HMAC-SHA256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/WebhookChannelDispatcher.java	228	HMAC-SHA256	HMAC-SHA256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/WebhookChannelDispatcher.java	228	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/WebhookChannelDispatcher.java	234	HMAC-SHA256	HMAC-SHA256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/WebhookChannelDispatcher.java	235	HMAC-SHA256	HMAC-SHA256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/WebhookChannelDispatcher.java	245	HMAC-SHA256	HMAC-SHA256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/WebhookChannelDispatcher.java	245	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/readiness/CheckReportReader.java	140	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/CappedDigestingSubscriber.java	28	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/LookupOutcome.java	20	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/MavenLookup.java	26	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/MavenLookup.java	27	SHA512	SHA-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/NpmLookup.java	28	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/PypiLookup.java	49	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/PypiLookup.java	50	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/PypiLookup.java	51	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/PypiLookup.java	52	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/PypiLookup.java	67	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/PypiLookup.java	68	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/registryhash/RegistryLookup.java	53	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/tea/TeaArtifactSurfaceService.java	185	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/tea/TeaArtifactSurfaceService.java	332	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/tea/TeaArtifactSurfaceService.java	346	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/ProgrammaticTokenController.java	88	Mutual TLS (mTLS)	TLS	exact	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ArtifactApiController.java	155	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ArtifactApiController.java	156	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ArtifactApiController.java	157	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ArtifactApiController.java	182	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaArtifactResponses.java	243	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaArtifactResponses.java	250	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaArtifactResponses.java	251	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaArtifactResponses.java	261	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaArtifactResponses.java	267	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaArtifactResponses.java	336	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaArtifactResponses.java	337	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaTokenController.java	127	Mutual TLS (mTLS)	TLS	exact	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/CliSessionCodes.java	69	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/CliSessionCodes.java	74	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/CliSessionCodes.java	113	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/CliSessionCodes.java	119	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/FederatedMatcher.java	46	Certificate Subject/Issuer	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/OrganizationData.java	638	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/SupportTextBounds.java	44	Hardcoded Key Size	NO-ALGORITHM	none	key/other	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	124	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	136	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	141	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentDocumentService.java	2632	Certificate Chain	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	650	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	709	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	908	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	924	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	935	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	950	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	989	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	174	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	176	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	179	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	61	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ExternalApiKeyService.java	85	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedAssertionService.java	135	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomComponentService.java	109	Certificate Chain	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomComponentService.java	3071	Certificate Chain	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaAuthorizationService.java	67	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/tea/TeaSurfaceService.java	268	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	391	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	431	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	438	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	544	Certificate Expiration Check	X509	family	certificate	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/SigningKeyFingerprintUtil.java	45	SHA-256	SHA-256	exact	algorithm	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	43	SHA256	SHA-256	exact	algorithm	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaResponses.java	33	SHA256	SHA-256	exact	algorithm	low
+backend	cryptoscan150-matched	Dockerfile	113	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	Dockerfile.sarif	1	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	Dockerfile.sbom	1	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/CliSessionCodes.java	70	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/CliSessionCodes.java	115	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/CliSessionCodes.java	120	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/CommonVariables.java	208	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	1271	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/common/Utils.java	1274	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ApiKeyData.java	98	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ApiKeyData.java	105	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/ApiKeyData.java	169	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/CliSession.java	86	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/CliSession.java	87	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/CliSession.java	96	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/CliSession.java	97	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/DownloadLogData.java	125	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/FederatedTrustRule.java	76	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/FederatedTrustRule.java	77	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/FederatedTrustRule.java	113	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/OrganizationData.java	624	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/OrganizationData.java	639	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/OrganizationData.java	834	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/OrganizationData.java	845	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/OrganizationData.java	930	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/SbomSigningKeyData.java	70	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/SbomSigningKeyData.java	71	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/UserData.java	54	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/UserData.java	437	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/UserData.java	482	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/cdx/v20/Cdx20Document.java	41	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/dto/ApiKeyDto.java	53	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/dto/ApiKeyDto.java	90	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/dto/ApiKeyDto.java	96	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/dto/SafetyContextEntryWebDto.java	227	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/dto/SafetyContextEntryWebDto.java	228	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/dto/SafetyContextEntryWebDto.java	230	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/dto/VexStatementProposalWebDto.java	90	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/dto/VexStatementProposalWebDto.java	116	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	66	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	125	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	134	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	135	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	137	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	140	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	142	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	177	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	183	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/model/tea/TeaTokenResponse.java	192	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/repositories/ArtifactSbomComponentRepository.java	29	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/repositories/ArtifactSbomComponentRepository.java	53	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/repositories/CliSessionRepository.java	40	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/repositories/CliSessionRepository.java	79	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/repositories/CliSessionRepository.java	81	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/repositories/FederatedAssertionIdRepository.java	22	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/repositories/FederatedAssertionIdRepository.java	23	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/repositories/FederatedAssertionIdRepository.java	26	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentDocumentService.java	305	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AgentDocumentService.java	792	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	83	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	155	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	321	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	322	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	338	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	342	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	350	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	359	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	370	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	371	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	615	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	655	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	679	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	685	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	741	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	745	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	748	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	749	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyDeclarativeService.java	752	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	916	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	932	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	938	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	961	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	995	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	1152	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	1176	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	1273	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiKeyService.java	1292	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	177	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	181	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	213	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	245	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	251	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	273	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	279	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	308	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	310	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	311	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ApiTokenService.java	327	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/AttestationService.java	62	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	115	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	154	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	234	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	235	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	272	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	287	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	299	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	329	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	330	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	363	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/CliSessionService.java	379	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/DownloadLogService.java	129	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/DownloadLogService.java	130	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/DownloadLogService.java	131	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/DownloadLogService.java	133	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/DownloadLogService.java	134	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/DownloadLogService.java	135	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/DownloadLogService.java	137	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedAssertionService.java	93	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedAssertionService.java	181	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedAssertionService.java	194	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedAssertionService.java	228	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedAssertionService.java	233	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedAssertionService.java	234	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedMatching.java	83	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedTrustRuleService.java	82	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedTrustRuleService.java	87	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedTrustRuleService.java	90	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedTrustRuleService.java	98	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedTrustRuleService.java	100	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedTrustRuleService.java	106	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedTrustRuleService.java	117	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedTrustRuleService.java	137	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedTrustRuleService.java	292	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/FederatedTrustRuleService.java	308	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/OrganizationService.java	632	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/OrganizationService.java	747	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ReleaseMetricsComputeService.java	962	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ReleasePurlSafetyLevels.java	76	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SafetyContextImportWriter.java	161	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SafetyContextImportWriter.java	194	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SafetyContextRecheckPolicy.java	211	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SafetyContextRecheckPolicy.java	245	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SafetyContextReleaseViewService.java	230	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomComponentService.java	1142	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomComponentService.java	3073	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomComponentService.java	3081	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomComponentService.java	3082	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomComponentService.java	3083	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SbomComponentService.java	3087	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SignatureVerificationService.java	75	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SignatureVerificationService.java	83	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/SignatureVerificationService.java	84	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaAuthorizationService.java	49	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaAuthorizationService.java	59	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaAuthorizationService.java	71	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaAuthorizationService.java	127	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaAuthorizationService.java	188	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaAuthorizationService.java	189	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/TeaPublicationService.java	2310	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	416	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	482	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	489	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	500	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	588	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	673	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	713	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	814	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	833	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	866	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	1058	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	1070	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/UserService.java	1084	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/VexImportService.java	319	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/tea/TeaSurfaceService.java	186	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/tea/TeaSurfaceService.java	256	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/tea/TeaSurfaceService.java	264	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/tea/TeaSurfaceService.java	269	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/DeviceAuthorizationController.java	60	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/FederatedTrustRuleDataFetcher.java	83	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/FederatedTrustRuleDataFetcher.java	87	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/FederatedTrustRuleDataFetcher.java	94	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/FederatedTrustRuleDataFetcher.java	98	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	395	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	432	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	433	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	437	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	439	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	441	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	442	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	443	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	547	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	554	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/OrganizationDataFetcher.java	557	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/ProgrammaticTokenController.java	143	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/ProgrammaticTokenController.java	179	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/ProgrammaticTokenController.java	239	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/ProgrammaticTokenController.java	241	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/ProgrammaticTokenController.java	242	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/RateLimitingFilter.java	249	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/RateLimitingFilter.java	251	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentApiController.java	64	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentReleasesApiController.java	51	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentsApiController.java	57	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductApiController.java	71	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductReleasesApiController.java	51	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductsApiController.java	57	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaAuthenticationFilter.java	85	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaRendering.java	52	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaRendering.java	53	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaTokenController.java	153	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaTokenController.java	173	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaTokenController.java	175	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TeaTokenController.java	176	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V106__upstream_ingestion.sql	324	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V107__fda_workflow.sql	53	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V107__fda_workflow.sql	75	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V107__fda_workflow.sql	155	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V107__fda_workflow.sql	260	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V107__fda_workflow.sql	263	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V107__fda_workflow.sql	266	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V107__fda_workflow.sql	292	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V107__fda_workflow.sql	302	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V115__registry_hashes.sql	50	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V115__registry_hashes.sql	75	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V32__webhooks.sql	4	HMAC-SHA256	HMAC-SHA256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V32__webhooks.sql	4	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V38__agentic.sql	291	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V38__agentic.sql	292	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V41__synthetic_dtrack_identity.sql	14	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V57__finding_dim_normalization.sql	24	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V97__tea_profiles_publications_submissions.sql	44	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/programmatic.graphqls	1079	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/programmatic.graphqls	1250	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/programmatic.graphqls	1879	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/programmatic.graphqls	1892	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	2537	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	2541	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	2555	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	2563	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	2567	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	2866	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5176	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5177	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5510	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5511	SHA-384	SHA-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5512	SHA-512	SHA-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5513	SHA3-256	SHA3-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5514	SHA3-384	SHA3-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5515	SHA3-512	SHA3-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5516	BLAKE2B-256	BLAKE2b-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5517	BLAKE2B-384	BLAKE2b-384	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5518	BLAKE2B-512	BLAKE2b-512	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5519	BLAKE3	BLAKE3	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	5655	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	7596	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	7685	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	7724	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	8180	SHA-256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	9159	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	4227	HMAC-SHA256	HMAC-SHA256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	4227	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	5609	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	5660	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	6218	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	7713	HMAC-SHA256	HMAC-SHA256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	7713	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	7717	HMAC-SHA256	HMAC-SHA256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	7737	HMAC-SHA256	HMAC-SHA256	exact	algorithm	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	7737	SHA256	SHA-256	exact	algorithm	medium
+backend	cryptoscan150-matched	pom.xml	1	RSA, ECC, AES, ML-KEM, ML-DSA	NO-ALGORITHM	none	dependency	high
+backend	cryptoscan150-matched	src/main/java/io/reliza/service/ExternalApiKeyService.java	82	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/ProgrammaticAuthenticationFilter.java	82	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/ProgrammaticAuthenticationFilter.java	83	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ArtifactApi.java	93	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ArtifactApi.java	217	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ArtifactApi.java	340	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ArtifactApi.java	462	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ArtifactApi.java	576	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ArtifactApi.java	681	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentApi.java	84	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentApi.java	188	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentApi.java	296	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentReleaseApi.java	85	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentReleaseApi.java	189	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentReleaseApi.java	294	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentReleaseApi.java	399	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentReleaseApi.java	507	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentReleasesApi.java	86	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ComponentsApi.java	86	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/DiscoveryApi.java	82	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductApi.java	84	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductApi.java	188	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductApi.java	296	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductReleaseApi.java	85	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductReleaseApi.java	189	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductReleaseApi.java	293	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductReleaseApi.java	398	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductReleaseApi.java	507	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductReleasesApi.java	86	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/ProductsApi.java	86	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	src/main/java/io/reliza/ws/tea/TokenApi.java	112	Certificate Expiration Check	X509	family	certificate	low
+backend	cryptoscan150-matched	Dockerfile.sarif	2	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	Dockerfile.sarif	3	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	Dockerfile.sbom	2	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	Dockerfile.sbom	3	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V106__upstream_ingestion.sql	148	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V106__upstream_ingestion.sql	366	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V106__upstream_ingestion.sql	382	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V115__registry_hashes.sql	86	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V38__agentic.sql	221	Certificate Chain	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V85__cli_sessions.sql	17	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V86__federated_trust_rules.sql	16	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V87__federated_assertion_ids.sql	6	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V87__federated_assertion_ids.sql	10	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V88__cli_session_refresh_rotation.sql	8	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V93__agent_task_boards.sql	4	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V93__agent_task_boards.sql	14	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V93__agent_task_boards.sql	213	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/db/migration/V93__agent_task_boards.sql	215	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/programmatic.graphqls	359	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/programmatic.graphqls	360	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	193	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	716	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	757	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	792	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	807	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	820	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	859	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	867	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	868	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	4241	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	4257	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	4837	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	8269	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	8965	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	8984	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/schema.graphqls	9708	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	934	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	1216	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	1218	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	1423	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	1425	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	1426	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	1427	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	2556	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	2576	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	2577	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	2579	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	2728	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	3132	Certificate Subject/Issuer	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	3160	Subject Alternative Name	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	3305	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	3621	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	3814	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	3815	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	4305	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	4332	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	5504	Certificate Expiration Check	X509	family	certificate	medium
+backend	cryptoscan150-matched	src/main/resources/schema/user.graphqls	5533	Certificate Expiration Check	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/bom/bomProcessingService.ts	1077	MD5	MD5	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/schema.graphql.ts	676	SHA-1	SHA-1	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/bom/bomProcessingService.ts	1077	SHA-1	SHA-1	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/bom/bomProcessingService.ts	1158	SHA1	SHA-1	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/cyclonedx/cdxSpecDowngrade.ts	204	Certificate Signature Algorithm	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/cyclonedx/cdxSpecDowngrade.ts	240	Certificate Signature Algorithm	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	Dockerfile	4	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	Dockerfile	71	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	Dockerfile	167	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/schema.graphql.ts	313	SHA-256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/schema.graphql.ts	314	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/schema.graphql.ts	676	SHA-256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/schema.graphql.ts	750	SHA-256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/bom/bomAddService.ts	354	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/bom/bomProcessingService.ts	1077	SHA-256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/bom/bomProcessingService.ts	1078	SHA3-512	SHA3-512	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/bom/bomProcessingService.ts	1159	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/bom/bomProcessingService.ts	1160	SHA512	SHA-512	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/bom/bomProcessingService.ts	3950	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/encryptionService.ts	4	AES-256-GCM	AES-256-GCM	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/encryptionService.ts	9	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/oci/ociService.ts	14	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/oci/ociService.ts	141	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/spdx/spdxService.ts	32	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/spdx/spdxService.ts	287	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/spdx/spdxService.ts	297	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaCallerGate.ts	32	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaFetchStore.ts	17	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaSbomStore.ts	76	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaService.ts	212	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaService.ts	433	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaService.ts	496	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaService.ts	499	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaService.ts	500	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaService.ts	503	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaFetchStore.ts	56	Certificate Expiration Check	X509	family	certificate	high
+rebom-backend	cryptoscan150-matched	Dockerfile	47	Certificate Chain	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	Dockerfile	199	Certificate Chain	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	migrations/V5__add_spdx_boms_table.sql	9	SHA256	SHA-256	exact	algorithm	medium
+rebom-backend	cryptoscan150-matched	src/schema.graphql.ts	329	Certificate Expiration Check	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/bom/bomProcessingService.ts	2599	Subject Alternative Name	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/bom/bomProcessingService.ts	2694	Subject Alternative Name	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaFetchStore.ts	25	Certificate Expiration Check	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaFetchStore.ts	35	Certificate Expiration Check	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaFetchStore.ts	57	Certificate Expiration Check	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaFetchStore.ts	73	Certificate Expiration Check	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaFetchStore.ts	81	Certificate Expiration Check	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaService.ts	220	Certificate Expiration Check	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaService.ts	305	Certificate Expiration Check	X509	family	certificate	medium
+rebom-backend	cryptoscan150-matched	src/services/tea/teaService.ts	516	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	33	MD5	MD5	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/spdx_helpers.go	261	MD5	MD5	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	34	SHA-1	SHA-1	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	49	SHA1	SHA-1	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	981	SHA-1	SHA-1	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1014	SHA1	SHA-1	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1015	SHA-1	SHA-1	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/spdx_helpers.go	255	SHA1	SHA-1	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/spdx_licenses.go	584	RSA	RSA	family	algorithm	high
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	309	RSA	RSA	family	algorithm	high
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	177	RSA	RSA	family	algorithm	high
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	179	ECDH	ECDH	family	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/bom_verify_signature.go	53	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/teaMachineOutput.go	922	SHA-1	SHA-1	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	450	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	458	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	459	ECC-P256	ECC-P256	family	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	460	ECC-P384	ECC-P384	family	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	461	ECC-P521	ECC-P521	family	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	465	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	474	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	476	ECDSA	ECDSA	family	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	491	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	492	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	493	ECDSA	ECDSA	family	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	497	ECDSA	ECDSA	family	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	34	RSA	RSA	family	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	49	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	50	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	169	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	171	ECDSA	ECDSA	family	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	176	RSA	RSA	family	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	178	ECDH	ECDH	family	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	234	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	238	ED25519	Ed25519	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	251	ECDSA	ECDSA	family	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	6	ECDSA	ECDSA	family	algorithm	low
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	7	ED25519	Ed25519	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	6	ECDH	ECDH	family	algorithm	low
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	7	ECDSA	ECDSA	family	algorithm	low
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	8	ED25519	Ed25519	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	10	RSA	RSA	family	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/addReleases.go	73	SHA256	SHA-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	35	SHA-256	SHA-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	36	SHA-384	SHA-384	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	37	SHA-512	SHA-512	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	38	SHA3-256	SHA3-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	39	SHA3-384	SHA3-384	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	40	SHA3-512	SHA3-512	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	41	BLAKE2B-256	BLAKE2b-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	42	BLAKE2B-384	BLAKE2b-384	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	43	BLAKE2B-512	BLAKE2b-512	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	44	BLAKE3	BLAKE3	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	50	SHA256	SHA-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	51	SHA384	SHA-384	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/digestFlag.go	52	SHA512	SHA-512	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/instdata.go	37	SHA256	SHA-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	981	SHA-256	SHA-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	982	SHA3-256	SHA3-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	983	BLAKE2B-256	BLAKE2b-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1016	SHA256	SHA-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1017	SHA-256	SHA-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1018	SHA384	SHA-384	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1019	SHA-384	SHA-384	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1020	SHA512	SHA-512	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1021	SHA-512	SHA-512	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1022	SHA3-256	SHA3-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1023	SHA3-256	SHA3-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1024	SHA3-384	SHA3-384	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1025	SHA3-384	SHA3-384	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1026	SHA3-512	SHA3-512	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1027	SHA3-512	SHA3-512	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1028	BLAKE2B-256	BLAKE2b-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1029	BLAKE2B-256	BLAKE2b-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1030	BLAKE2B-384	BLAKE2b-384	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1031	BLAKE2B-384	BLAKE2b-384	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1032	BLAKE2B-512	BLAKE2b-512	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1033	BLAKE2B-512	BLAKE2b-512	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1034	BLAKE3	BLAKE3	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	1035	BLAKE3	BLAKE3	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/spdx_helpers.go	257	SHA256	SHA-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/spdx_helpers.go	259	SHA512	SHA-512	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	cmd/spdx_licenses.go	60	BCRYPT	bcrypt	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	internal/bomscore/report.go	45	SHA256	SHA-256	exact	algorithm	high
+rearm-cli	cryptoscan150-matched	Dockerfile	1	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/agent.go	430	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/agentCurrentSession.go	153	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/agentDoc.go	91	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/agentTaskPush.go	269	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/checkimages.go	210	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/checkimagesList.go	29	SHA-256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/checkimagesList.go	30	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/checkimagesList.go	35	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/instevent.go	130	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/teaMachineOutput.go	922	SHA-256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/templating.go	306	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/templating.go	374	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/templating.go	388	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/templating.go	1163	SHA-256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/templating.go	1169	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/tokenCache.go	127	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/report.go	133	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/report.go	143	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	466	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	467	SHA512	SHA-512	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	468	SHA512	SHA-512	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/elements/elements.go	363	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/elements/elements.go	541	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	internal/elements/elements.go	596	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	226	Certificate Expiration Check	X509	family	certificate	high
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	227	Certificate Expiration Check	X509	family	certificate	high
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	228	Certificate Expiration Check	X509	family	certificate	high
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	241	Certificate Expiration Check	X509	family	certificate	high
+rearm-cli	cryptoscan150-matched	cmd/root.go	1063	Certificate Expiration Check	X509	family	certificate	high
+rearm-cli	cryptoscan150-matched	cmd/root.go	1065	Certificate Expiration Check	X509	family	certificate	high
+rearm-cli	cryptoscan150-matched	cmd/spdx_helpers.go	290	Certificate Expiration Check	X509	family	certificate	high
+rearm-cli	cryptoscan150-matched	cmd/tokenCache.go	47	Certificate Expiration Check	X509	family	certificate	high
+rearm-cli	cryptoscan150-matched	internal/bomscore/profile_fda.go	51	Certificate Expiration Check	X509	family	certificate	high
+rearm-cli	cryptoscan150-matched	cmd/agent.go	515	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/agentCurrentSession.go	20	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/agentDoc.go	20	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/agentTaskPush.go	5	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/checkimages.go	16	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/instevent.go	21	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	901	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/oolong.go	931	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/tokenCache.go	11	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/tokenCache.go	34	HMAC-SHA256	HMAC-SHA256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/tokenCache.go	34	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/tokenCache.go	125	HMAC-SHA256	HMAC-SHA256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	cmd/tokenCache.go	125	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	internal/bomscore/report.go	5	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	8	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	9	SHA512	SHA-512	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	internal/elements/elements.go	20	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	internal/imports/imports_linux.go	9	SHA256	SHA-256	exact	algorithm	low
+rearm-cli	cryptoscan150-matched	Dockerfile	55	Certificate Chain	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	Dockerfile	56	Certificate Chain	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	Dockerfile.exec	1	SHA256	SHA-256	exact	algorithm	medium
+rearm-cli	cryptoscan150-matched	cmd/apiKeys.go	93	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/apiKeys.go	119	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	51	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	52	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	77	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	91	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	97	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	98	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	99	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	118	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	119	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	121	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	122	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	204	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	205	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	206	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	208	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	209	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	242	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	244	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	247	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	314	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	315	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	316	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	322	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	344	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	363	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	364	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	365	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	427	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	428	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	430	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/browserlogin.go	431	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/client.go	72	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/client.go	73	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/client.go	74	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/credentialsStore.go	89	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/credentialsStore.go	90	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/credentialsStore.go	97	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/credentialsStore.go	98	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/credentialsStore.go	99	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/teaMachineGuard.go	188	Certificate Chain	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/teaMachineGuard.go	385	Certificate Chain	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/teaMachineGuard.go	386	Certificate Chain	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/tokenCache.go	195	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/tokenCache.go	198	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/tokenCache.go	222	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	cmd/tokenCache.go	226	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/doc.go	93	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/doc.go	125	Certificate Subject/Issuer	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/fields.go	280	Certificate Subject/Issuer	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/fields.go	391	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/load_cdx.go	114	Certificate Subject/Issuer	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/load_spdx.go	137	Certificate Subject/Issuer	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/load_spdx.go	152	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	586	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature.go	587	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	43	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	74	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	164	X.509 Certificate Parsing	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	internal/bomscore/signature_key.go	218	Certificate Expiration Check	X509	family	certificate	medium
+rearm-cli	cryptoscan150-matched	schema/schema.graphqls	237	Certificate Expiration Check	X509	family	certificate	medium

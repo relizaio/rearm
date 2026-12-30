@@ -271,7 +271,7 @@ public class TeaPublicationSafetyContextContentIntegrationTest extends TeaPublic
 		byte[] d = level(pump, "B");
 		UUID a = upload(capped, d, ImportMode.AUTO_ACCEPT);
 		assertEquals(1, summaryOf(a).getProposalsAutoAccepted());
-		doReturn(new SafetyContextService.ReleaseLevels(List.of(), true, false, 0, Set.of())).when(safetyContextSpy)
+		doReturn(new SafetyContextService.ReleaseLevels(List.of(), true, false, 0, Set.of(), null, Set.of())).when(safetyContextSpy)
 				.appliedFor(eq(org.getUuid()), argThat((ReleaseData rd) -> null != rd
 						&& capped.release().equals(rd.getUuid())), anyBoolean());
 		assertSkipped(publish(capped), capped, a, READ_CAP);

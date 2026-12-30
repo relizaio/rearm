@@ -9,6 +9,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -1189,43 +1190,43 @@ public class VulnAnalysisData extends RelizaDataParent implements RelizaObject {
 		if (o == null || getClass() != o.getClass()) return false;
 		if (!super.equals(o)) return false;
 		VulnAnalysisData that = (VulnAnalysisData) o;
-		return java.util.Objects.equals(uuid, that.uuid) &&
-				java.util.Objects.equals(org, that.org) &&
-				java.util.Objects.equals(location, that.location) &&
-				java.util.Objects.equals(rawLocation, that.rawLocation) &&
+		return Objects.equals(uuid, that.uuid) &&
+				Objects.equals(org, that.org) &&
+				Objects.equals(location, that.location) &&
+				Objects.equals(rawLocation, that.rawLocation) &&
 				locationType == that.locationType &&
-				java.util.Objects.equals(findingId, that.findingId) &&
-				java.util.Objects.equals(findingAliases, that.findingAliases) &&
+				Objects.equals(findingId, that.findingId) &&
+				Objects.equals(findingAliases, that.findingAliases) &&
 				findingType == that.findingType &&
 				scope == that.scope &&
-				java.util.Objects.equals(scopeUuid, that.scopeUuid) &&
-				java.util.Objects.equals(release, that.release) &&
-				java.util.Objects.equals(branch, that.branch) &&
-				java.util.Objects.equals(component, that.component) &&
+				Objects.equals(scopeUuid, that.scopeUuid) &&
+				Objects.equals(release, that.release) &&
+				Objects.equals(branch, that.branch) &&
+				Objects.equals(component, that.component) &&
 				analysisState == that.analysisState &&
 				analysisJustification == that.analysisJustification &&
-				java.util.Objects.equals(severity, that.severity) &&
-				java.util.Objects.equals(responses, that.responses) &&
-				java.util.Objects.equals(recommendation, that.recommendation) &&
-				java.util.Objects.equals(workaround, that.workaround) &&
+				Objects.equals(severity, that.severity) &&
+				Objects.equals(responses, that.responses) &&
+				Objects.equals(recommendation, that.recommendation) &&
+				Objects.equals(workaround, that.workaround) &&
 				discoveryMethod == that.discoveryMethod &&
 				riskLevel == that.riskLevel &&
-				java.util.Objects.equals(controls, that.controls) &&
+				Objects.equals(controls, that.controls) &&
 				residualRiskAcceptability == that.residualRiskAcceptability &&
-				java.util.Objects.equals(residualRiskRationale, that.residualRiskRationale) &&
-				java.util.Objects.equals(riskFileReference, that.riskFileReference) &&
+				Objects.equals(residualRiskRationale, that.residualRiskRationale) &&
+				Objects.equals(riskFileReference, that.riskFileReference) &&
 				patchDisposition == that.patchDisposition &&
-				java.util.Objects.equals(concludedBy, that.concludedBy) &&
-				java.util.Objects.equals(concludedAt, that.concludedAt) &&
-				java.util.Objects.equals(awarenessAt, that.awarenessAt) &&
+				Objects.equals(concludedBy, that.concludedBy) &&
+				Objects.equals(concludedAt, that.concludedAt) &&
+				Objects.equals(awarenessAt, that.awarenessAt) &&
 				awarenessSource == that.awarenessSource &&
-				java.util.Objects.equals(awarenessReason, that.awarenessReason) &&
-				java.util.Objects.equals(correctionReference, that.correctionReference);
+				Objects.equals(awarenessReason, that.awarenessReason) &&
+				Objects.equals(correctionReference, that.correctionReference);
 	}
 	
 	@Override
 	public int hashCode() {
-		return java.util.Objects.hash(super.hashCode(), uuid, org, location, rawLocation, 
+		return Objects.hash(super.hashCode(), uuid, org, location, rawLocation, 
 				locationType, findingId, findingAliases, findingType, scope, scopeUuid,
 				release, branch, component, analysisState, analysisJustification, severity,
 				responses, recommendation, workaround, discoveryMethod, riskLevel, controls,

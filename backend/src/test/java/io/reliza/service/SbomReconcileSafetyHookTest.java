@@ -52,6 +52,7 @@ class SbomReconcileSafetyHookTest {
 	private SafetyContextRecheckService recheck;
 	private SharedReleaseService sharedReleaseService;
 	private GetComponentService getComponentService;
+	private ReleaseReconcileLock releaseReconcileLock;
 
 	@BeforeEach
 	void setUp() {
@@ -71,6 +72,11 @@ class SbomReconcileSafetyHookTest {
 		ReflectionTestUtils.setField(service, "safetyContextRecheckService", recheck);
 		ReflectionTestUtils.setField(service, "sharedReleaseService", sharedReleaseService);
 		ReflectionTestUtils.setField(service, "getComponentService", getComponentService);
+		// FDAW-448: the drain takes each release's reconcile lock; granted here
+		releaseReconcileLock = mock(ReleaseReconcileLock.class);
+		when(releaseReconcileLock.tryAcquire(any(UUID.class)))
+				.thenAnswer(inv -> ReleaseReconcileLock.Lease.none(inv.getArgument(0)));
+		ReflectionTestUtils.setField(service, "releaseReconcileLock", releaseReconcileLock);
 		when(componentKindPolicy.isScannableRelease(any(UUID.class))).thenReturn(true);
 		doNothing().when(service).postReconcileBomDiff(any());
 	}
@@ -238,5 +244,24 @@ class SbomReconcileSafetyHookTest {
 		service.forceReconcileWithDeps(r);
 
 		verify(recheck).afterReconcile(r);
+	}
+
+	/** FDAW-448 4.1 item 3: a release whose pass runs elsewhere is left for the next tick; the next one is processed. */
+	@Test
+	void aReleaseLockedElsewhereIsLeftForTheNextTick() {
+		UUID locked = UUID.randomUUID();
+		UUID free = UUID.randomUUID();
+		queue(locked, free);
+		when(releaseReconcileLock.tryAcquire(locked)).thenReturn(null);
+		when(releaseRepository.clearSbomReconcileRequested(free)).thenReturn(1);
+
+		service.processPendingReconciles(10);
+
+		verify(releaseRepository, never()).stampSbomReconcilePassStarted(locked);
+		verify(self, never()).reconcileReleaseSbomComponents(locked);
+		verify(releaseRepository, never()).recordSbomReconcileFailure(any(), anyInt());
+		verify(releaseRepository).stampSbomReconcilePassStarted(free);
+		verify(self).reconcileReleaseSbomComponents(free);
+		verify(recheck).afterReconcile(free);
 	}
 }

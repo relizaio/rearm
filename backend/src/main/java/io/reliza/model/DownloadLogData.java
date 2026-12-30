@@ -34,7 +34,9 @@ public class DownloadLogData extends RelizaDataParent implements RelizaObject {
 		/** A record of review of one package version, exported alone (FDAW-119); A6 does not read it. */
 		RECORD_OF_REVIEW_EXPORT,
 		/** A draft zip of a draft's build (FDAW-120): no package version; A6 does not read it. */
-		DRAFT_ZIP_DOWNLOAD
+		DRAFT_ZIP_DOWNLOAD,
+		/** A Safety impact report JSON of one release (SAFE-78): it names the people who recorded conclusions. */
+		SAFETY_IMPACT_REPORT_EXPORT
 	}
 
 	public enum DownloadSubjectType {
@@ -55,7 +57,8 @@ public class DownloadLogData extends RelizaDataParent implements RelizaObject {
 		private Integer artifactVersion;
 
 		// SBOM_EXPORT / VDR_EXPORT / OBOM_EXPORT / VEX_EXPORT / CLE_EXPORT (release-scoped) /
-		// PACKAGE_ZIP_DOWNLOAD / RECORD_OF_REVIEW_EXPORT / DRAFT_ZIP_DOWNLOAD (the draft's release)
+		// PACKAGE_ZIP_DOWNLOAD / RECORD_OF_REVIEW_EXPORT / DRAFT_ZIP_DOWNLOAD (the draft's release) /
+		// SAFETY_IMPACT_REPORT_EXPORT
 		private UUID releaseUuid;
 
 		// CLE_EXPORT (component-scoped) / PACKAGE_ZIP_DOWNLOAD / RECORD_OF_REVIEW_EXPORT (the head's component) /

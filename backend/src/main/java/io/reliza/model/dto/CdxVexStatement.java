@@ -18,7 +18,7 @@ import io.reliza.model.RiskLevel;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 
 /**
- * Normalized CDX-VEX statement after bom-ref resolution and CDX → ReARM enum mapping.
+ * Normalized CDX-VEX statement after bom-ref resolution and CDX -> ReARM enum mapping.
  *
  * <p>The trailing components (FDAW-211 / FDAW-175 3.2a, 3.3) are read by the release VEX import and, for the stated
  * values and {@code detailsWithoutSuffix}, by the upload paths; none is part of {@code rawJson}, so the statement JSON
@@ -56,11 +56,5 @@ public record CdxVexStatement(
             String workaround, List<AnalysisResponse> responses, VulnerabilitySeverity severity, String rawJson) {
         this(vulnerabilityId, aliasIds, productPurls, state, justification, details, recommendation, workaround,
             responses, severity, rawJson, 0, List.of(), null, null, null, null, null);
-    }
-
-    /** True when the statement states a discovery method, a risk level or controls. */
-    @JsonIgnore
-    public boolean statesAssessment() {
-        return statedDiscoveryMethod != null || statedRiskLevel != null || statedControls != null;
     }
 }

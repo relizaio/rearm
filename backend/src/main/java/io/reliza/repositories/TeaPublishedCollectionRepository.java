@@ -8,17 +8,22 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.CrudRepository;
+import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
 
 import io.reliza.model.TeaPublishedCollection;
 import io.reliza.model.TeaPublishedCollectionId;
 
 /**
- * Immutable TEA collection versions (task TEA-5). The service only inserts and reads: there is no
- * update path, and {@link TeaPublishedCollection#isNew()} makes a save of an existing key fail.
+ * Immutable TEA collection versions (task TEA-5). A plain {@link Repository}, so it offers an insert and reads only:
+ * no removal and no bulk update exist on it ({@code InsertOnlyRecordsTest} holds this and the entity's
+ * {@code @Immutable}). {@link TeaPublishedCollection#isNew()} makes a save an INSERT, so a second save of an existing
+ * key fails on the primary key.
  */
-public interface TeaPublishedCollectionRepository extends CrudRepository<TeaPublishedCollection, TeaPublishedCollectionId> {
+public interface TeaPublishedCollectionRepository extends Repository<TeaPublishedCollection, TeaPublishedCollectionId> {
+
+	/** Always an INSERT ({@code isNew()} is always true); a second write of one key fails on the primary key. */
+	TeaPublishedCollection save(TeaPublishedCollection c);
 
 	@Query("select c from TeaPublishedCollection c where c.uuid = :uuid order by c.version")
 	List<TeaPublishedCollection> listByPublication(@Param("uuid") UUID uuid);

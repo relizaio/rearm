@@ -3,7 +3,7 @@
 */
 package io.reliza.ws;
 
-import java.util.Collections;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,13 +15,11 @@ import com.netflix.graphql.dgs.DgsComponent;
 import com.netflix.graphql.dgs.DgsData;
 import com.netflix.graphql.dgs.InputArgument;
 
-import io.reliza.common.CommonVariables.CallType;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseFdaCheck;
 import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionFunction;
-import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.service.AuthorizationService;
 import io.reliza.service.ReleaseFdaCheckService;
 import io.reliza.service.SharedReleaseService;
@@ -60,13 +58,9 @@ public class ReleaseFdaCheckDataFetcher {
 		}
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		UserData ud = userService.getUserDataByAuth(auth).orElseThrow();
-		ReleaseData rd = null == releaseUuid ? null : sharedReleaseService.getReleaseData(releaseUuid).orElse(null);
-		authorizationService.isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.ARTIFACT_DOWNLOAD,
-				PermissionScope.RELEASE, releaseUuid, Collections.singletonList(rd), CallType.READ);
-		if (null == rd) {
-			// Only a global administrator gets here for a release that does not exist.
-			throw new RelizaException("Release not found");
-		}
+		ReleaseData rd = UnknownObjectRefusal.requireReadableRelease(null == releaseUuid ? Optional.<ReleaseData>empty()
+				: sharedReleaseService.getReleaseData(releaseUuid), ud, authorizationService,
+				PermissionFunction.ARTIFACT_DOWNLOAD);
 		return releaseFdaCheckService.check(rd, profileName);
 	}
 }

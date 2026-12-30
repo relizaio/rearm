@@ -8,8 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.reliza.common.Utils;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import org.cyclonedx.model.vulnerability.Vulnerability;
+import org.cyclonedx.parsers.JsonParser;
 import org.junit.jupiter.api.Test;
 
 import io.reliza.model.AnalysisResponse;
@@ -105,13 +109,13 @@ class CdxVexParserUnreadableEntryTest {
 
     /** The document's UTF-8 bytes with EF BB BF in front, decoded as every caller does, so the text starts with U+FEFF. */
     static String withByteOrderMark(String d) {
-        byte[] body = d.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] body = d.getBytes(StandardCharsets.UTF_8);
         byte[] bytes = new byte[body.length + 3];
         bytes[0] = (byte) 0xEF;
         bytes[1] = (byte) 0xBB;
         bytes[2] = (byte) 0xBF;
         System.arraycopy(body, 0, bytes, 3, body.length);
-        return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     @Test
@@ -287,8 +291,8 @@ class CdxVexParserUnreadableEntryTest {
         String fixture = CdxVexParserReleaseImportTest.fixture("rearm-full.cdx.json");
         CdxVexParseResult r = p.parseRaw(fixture);
         assertNull(r.docError());
-        List<org.cyclonedx.model.vulnerability.Vulnerability> lib = new org.cyclonedx.parsers.JsonParser()
-            .parse(fixture.getBytes(java.nio.charset.StandardCharsets.UTF_8)).getVulnerabilities();
+        List<Vulnerability> lib = new JsonParser()
+            .parse(fixture.getBytes(StandardCharsets.UTF_8)).getVulnerabilities();
         assertEquals(lib.size(), r.statements().size() + r.skipped().size());
         assertTrue(r.skipped().stream().noneMatch(SkippedEntry::unreadable));
         int s = 0;
@@ -296,7 +300,7 @@ class CdxVexParserUnreadableEntryTest {
             if (lib.get(i).getAnalysis() == null) continue;
             CdxVexStatement st = r.statements().get(s++);
             assertEquals(i, st.statementIndex());
-            assertEquals(io.reliza.common.Utils.CDX_OM.writeValueAsString(lib.get(i)), st.rawJson());
+            assertEquals(Utils.CDX_OM.writeValueAsString(lib.get(i)), st.rawJson());
         }
     }
 

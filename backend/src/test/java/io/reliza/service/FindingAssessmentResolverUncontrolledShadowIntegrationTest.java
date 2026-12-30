@@ -39,6 +39,8 @@ import io.reliza.model.VulnAnalysisData;
  * FDAW-227 T-23 (3.8 6b, round 4): {@link FindingAssessmentResolver#wouldHideUncontrolledRisk} over stored data, for
  * an {@code in_triage} statement: the ORG path and the source path, the gate, fail closed and the bound, and an
  * unrelated release.
+ * FDAW-380: every release is built through {@link #quietRelease}, so no auto-integrate hop
+ * is inside the spy while a case stubs or verifies it.
  */
 class FindingAssessmentResolverUncontrolledShadowIntegrationTest extends AssessmentIntegrationTestBase {
 
@@ -50,6 +52,17 @@ class FindingAssessmentResolverUncontrolledShadowIntegrationTest extends Assessm
 	private List<VulnAnalysisData> keyRows() {
 		return vulnAnalysisService.findByOrgAndLocationAndFindingIdAndType(org.getUuid(), LOCATION, CVE_A,
 				FindingType.VULNERABILITY);
+	}
+
+	/**
+	 * FDAW-380: a component release, once its after-commit auto-integrate hop has returned. The hop calls
+	 * {@code releaseSpy.getReleaseData} on its own thread (OssReleaseService.processQueuedRelease), and Mockito files a
+	 * stub against whatever call last reached the spy, so no case stubs, clears or verifies the spy before this.
+	 */
+	private World quietRelease() throws Exception {
+		World w = componentRelease(null);
+		awaitAutoIntegrateQuiet();
+		return w;
 	}
 
 	private boolean hides(AnalysisScope scope, UUID scopeUuid, AnalysisState state) {
@@ -73,7 +86,7 @@ class FindingAssessmentResolverUncontrolledShadowIntegrationTest extends Assessm
 	@Test
 	void theOrgPath() throws Exception {
 		uncontrolled(AnalysisScope.ORG, null);
-		World r = componentRelease(null);
+		World r = quietRelease();
 		seedFindings(r.release(), finding(P1, CVE_A));
 		assertTrue(hides(AnalysisScope.RELEASE, r.release(), AnalysisState.IN_TRIAGE));
 		assertTrue(hides(AnalysisScope.COMPONENT, r.component(), AnalysisState.IN_TRIAGE));
@@ -86,7 +99,7 @@ class FindingAssessmentResolverUncontrolledShadowIntegrationTest extends Assessm
 	@Test
 	void anExploitableWriteOverASlotThatKeepsNotAcceptableIsNotWalked() throws Exception {
 		uncontrolled(AnalysisScope.ORG, null);
-		World r = componentRelease(null);
+		World r = quietRelease();
 		seedFindings(r.release(), finding(P1, CVE_A));
 		VulnAnalysisData own = uncontrolled(AnalysisScope.RELEASE, r.release());
 		vulnAnalysisService.updateAnalysisState(own.getUuid(), AnalysisState.IN_TRIAGE, null, null, null, null, WU);
@@ -103,9 +116,9 @@ class FindingAssessmentResolverUncontrolledShadowIntegrationTest extends Assessm
 
 	@Test
 	void theSourcePath() throws Exception {
-		World x = componentRelease(null);
+		World x = quietRelease();
 		uncontrolled(AnalysisScope.RELEASE, x.release());
-		World p = componentRelease(null);
+		World p = quietRelease();
 		seedFindings(p.release(), finding(P1, CVE_A, source(x.release(), null)));
 		assertTrue(hides(AnalysisScope.RELEASE, p.release(), AnalysisState.IN_TRIAGE));
 		assertTrue(hides(AnalysisScope.COMPONENT, p.component(), AnalysisState.IN_TRIAGE));
@@ -115,7 +128,7 @@ class FindingAssessmentResolverUncontrolledShadowIntegrationTest extends Assessm
 	void withNoUncontrolledRecordNothingIsWalked() throws Exception {
 		record(org, AnalysisScope.ORG, null, P1, CVE_A, AnalysisState.EXPLOITABLE, null, REACHABLE, null,
 				DiscoveryMethod.SBOM_ANALYSIS, null, null, ResidualRiskAcceptability.ACCEPTABLE, RESIDUAL, null);
-		World r = componentRelease(null);
+		World r = quietRelease();
 		seedFindings(r.release(), finding(P1, CVE_A));
 		clearInvocations(releaseSpy);
 		assertFalse(hides(AnalysisScope.RELEASE, r.release(), AnalysisState.IN_TRIAGE));
@@ -126,7 +139,7 @@ class FindingAssessmentResolverUncontrolledShadowIntegrationTest extends Assessm
 	@Test
 	void anOrgScopeStatementIsNotWalked() throws Exception {
 		uncontrolled(AnalysisScope.ORG, null);
-		World r = componentRelease(null);
+		World r = quietRelease();
 		seedFindings(r.release(), finding(P1, CVE_A));
 		clearInvocations(releaseSpy);
 		assertFalse(hides(AnalysisScope.ORG, org.getUuid(), AnalysisState.IN_TRIAGE));
@@ -136,7 +149,7 @@ class FindingAssessmentResolverUncontrolledShadowIntegrationTest extends Assessm
 	@Test
 	void aListThatFailsStagesTheStatement() throws Exception {
 		uncontrolled(AnalysisScope.ORG, null);
-		World r = componentRelease(null);
+		World r = quietRelease();
 		seedFindings(r.release(), finding(P1, CVE_A));
 		doThrow(new RuntimeException("the list failed")).when(releaseSpy).listReleaseDatasOfComponent(eq(r.component()),
 				anyInt(), anyInt());
@@ -146,7 +159,7 @@ class FindingAssessmentResolverUncontrolledShadowIntegrationTest extends Assessm
 	@Test
 	void tooManyReleasesStagesWithoutAProductWalk() throws Exception {
 		uncontrolled(AnalysisScope.ORG, null);
-		World r = componentRelease(null);
+		World r = quietRelease();
 		ReleaseData one = rd(r.release());
 		List<ReleaseData> many = new ArrayList<>();
 		for (int i = 0; i <= FindingAssessmentResolver.MAX_SHADOW_COVERED; i++) many.add(one);
@@ -159,9 +172,9 @@ class FindingAssessmentResolverUncontrolledShadowIntegrationTest extends Assessm
 	@Test
 	void anUnrelatedReleaseIsNotHidden() throws Exception {
 		uncontrolled(AnalysisScope.ORG, null);
-		World r = componentRelease(null);
+		World r = quietRelease();
 		seedFindings(r.release(), finding(P1, CVE_A));
-		World u = componentRelease(null);
+		World u = quietRelease();
 		seedFindings(u.release(), finding(P2, CVE_B));
 		assertFalse(hides(AnalysisScope.RELEASE, u.release(), AnalysisState.IN_TRIAGE));
 	}
@@ -176,7 +189,7 @@ class FindingAssessmentResolverUncontrolledShadowIntegrationTest extends Assessm
 		String msg = "read failed\r\nFORGED \u202E" + "y".repeat(300);
 		record(org, AnalysisScope.ORG, null, P1, id, AnalysisState.EXPLOITABLE, null, REACHABLE, null,
 				DiscoveryMethod.SBOM_ANALYSIS, null, null, ResidualRiskAcceptability.NOT_ACCEPTABLE, RESIDUAL, "RMF-227");
-		World r = componentRelease(null);
+		World r = quietRelease();
 		seedFindings(r.release(), finding(P1, id));
 		List<VulnAnalysisData> rows = vulnAnalysisService.findByOrgAndLocationAndFindingIdAndType(org.getUuid(),
 				LOCATION, id, FindingType.VULNERABILITY);

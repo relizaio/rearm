@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.reliza.model.dto.VexParseResult;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import io.reliza.model.AnalysisJustification;
@@ -126,15 +128,15 @@ class CdxVexParserTest {
     /** FDAW-232 T-14 (b): a bare invalid token holding U+202E reaches neither parser's error raw. */
     @Test
     void aParseErrorQuotingTheDocumentIsShown() {
-        io.reliza.model.dto.VexParseResult cdx = p.parse(
+        VexParseResult cdx = p.parse(
             "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.5\",\"vulnerabilities\":[tru\u202Exyz]}");
-        io.reliza.model.dto.VexParseResult open = new OpenVexParser(new OpenVexStatementValidator())
+        VexParseResult open = new OpenVexParser(new OpenVexStatementValidator())
             .parse("{\"statements\": tru\u202Exyz}");
-        for (io.reliza.model.dto.VexParseResult r : java.util.List.of(cdx, open)) {
+        for (VexParseResult r : List.of(cdx, open)) {
             assertTrue(r.docError().startsWith("doc parse failed: "), r.docError());
             assertTrue(r.docError().codePoints().noneMatch(cp -> Character.isISOControl(cp)
                 || Character.getType(cp) == Character.FORMAT), r.docError());
-            assertEquals(java.util.List.of(r.docError()), r.errorMessages());
+            assertEquals(List.of(r.docError()), r.errorMessages());
         }
     }
 

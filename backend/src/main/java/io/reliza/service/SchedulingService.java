@@ -7,6 +7,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -531,7 +532,7 @@ public class SchedulingService {
             if (lock) {
                 try {
                     taken[0] = registryHashFetcher.drain(
-                            java.time.Instant.now().plus(registryHashService.config().getTickBudget()));
+                            Instant.now().plus(registryHashService.config().getTickBudget()));
                 } finally {
                     releaseLock(AdvisoryLockKey.REGISTRY_HASH_FETCH);
                 }

@@ -92,6 +92,10 @@ class OverlayRuleMatcherTest {
 		}
 		assertNull(type("npm").decodedNamespace());
 		assertNull(name("pypi", null, "pytest").decodedNamespace());
+		// FDAW-418 test 2: a type holding + decodes too (the namespace alone is escaped, never the whole purl)
+		OverlayRuleMatcher plusType = namespace("c++", "@acme");
+		assertEquals("@acme", plusType.decodedNamespace());
+		assertEquals(plusType, namespace("c++", plusType.decodedNamespace()));
 	}
 
 	@Test

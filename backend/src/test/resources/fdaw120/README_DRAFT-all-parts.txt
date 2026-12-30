@@ -8,8 +8,9 @@ at Finalize. Until then the draft can change, so the files of the version can di
 
 How a file of this zip is marked. Every file name in this zip contains _DRAFT. A file listed
 below with "Copy: DRAFT marks added" is an HTML document that ReARM generated. Its copy here
-differs from the document of the build in two places, added when this zip was made: its title
-starts with "DRAFT - ", and its page starts with a DRAFT header. The header holds a pale word
+differs from the document of the build in three places, added when this zip was made: its title
+starts with "DRAFT - ", its page starts with a DRAFT header, and its footer says "Draft, not
+written" where the document of the build says "Final". The header holds a pale word
 DRAFT that a browser is asked to repeat on every printed page. A browser may not do so: look
 at each page of a print or PDF of the copy before you pass it on. A file listed with
 "Copy: as built" is the file of the build, unchanged: only its name says that it is a draft, so do
@@ -62,9 +63,9 @@ not rename it.
   internal/zip-index_DRAFT.json
       What:   List of every file of this zip: name, sha256 (its own excepted) and origin.
               origin is "built" for a file of the build, unchanged; "marked" for a copy with the
-              DRAFT marks (title and header), where sha256 is of the copy in this zip and
-              buildSha256 is of the document of the build; "rendered" for a file written when
-              this zip was made.
+              DRAFT marks (title, header, footer state line), where sha256 is of the copy in
+              this zip and buildSha256 is of the document of the build; "rendered" for a file
+              written when this zip was made.
 
 4. Not in a draft zip
 ---------------------
