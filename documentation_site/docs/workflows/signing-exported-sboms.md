@@ -59,11 +59,12 @@ has a current key, every merged JSON export is signed; without one, every export
 `reliza:export:unsignedReason` `NO_KEY`.
 
 The private key is stored encrypted at rest with this installation's encryption settings (the
-`relizaprops.encryption` password and salt, which every stored ReARM secret uses). An installation
-that still runs on the default values of those settings protects the key with values anyone can
-look up, so anyone who can read the database could recover it. Change them before you generate
-or import a key (with the Helm chart: `useDefaultSecrets: false` and the `reliza-props` secret's
-`encryption-pass` and `encryption-salt`).
+`relizaprops.encryption` password and salt, which every stored ReARM secret uses). A new Helm
+installation has a password of its own. An installation that was made before the chart did this may
+still run on the default password of earlier releases, which anyone can look up, so anyone who can
+read the database could recover the key. Change it before you generate or import a key: see "Set a
+password of your own" in the README of the Helm chart. A key that is stored already stays encrypted
+with the earlier password.
 
 SBOM export signing works the same on ReARM Community Edition and ReARM Pro. On a server from
 before SBOM export signing (an older version) the section says "This server does not offer SBOM
