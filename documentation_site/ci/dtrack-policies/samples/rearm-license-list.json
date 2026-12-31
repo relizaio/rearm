@@ -1,0 +1,30 @@
+{
+ "entries": [
+  {
+   "disposition": "DENIED",
+   "kind": "NAME",
+   "value": "Example Internal License"
+  },
+  {
+   "disposition": "DENIED",
+   "kind": "SPDX",
+   "value": "AGPL-3.0-only"
+  },
+  {
+   "disposition": "DENIED",
+   "kind": "SPDX",
+   "value": "GPL-3.0-only"
+  },
+  {
+   "disposition": "DENIED",
+   "kind": "SPDX",
+   "value": "MIT"
+  },
+  {
+   "disposition": "DENIED",
+   "kind": "SPDX",
+   "value": "SSPL-1.0"
+  }
+ ],
+ "unlistedLicenses": "IGNORE"
+}

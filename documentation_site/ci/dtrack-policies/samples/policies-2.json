@@ -1,0 +1,526 @@
+[
+ {
+  "invertTagMatch": false,
+  "uuid": "d813380c-b948-54c1-8e6c-8b6c58ec14d6",
+  "name": "critical only",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "SECURITY",
+    "uuid": "bcdc1d41-bdd9-5301-93ef-57b471fcc160",
+    "subject": "SEVERITY",
+    "operator": "IS",
+    "value": "CRITICAL"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "b0264e43-facf-590f-92a3-c73e828d962c",
+  "name": "matches",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "09de2e34-dcb9-52f8-92df-abc8dda821d1",
+    "subject": "LICENSE",
+    "operator": "MATCHES",
+    "value": "50b6c527-232c-5954-a386-da0ed7fc57e4"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "82b25d54-eb01-5fde-99ef-2279180e7590",
+  "name": "agpl or matches",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "27141e37-8fae-59db-a77f-62c68d2570a9",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "2a55d6e6-ea8f-5f2d-9790-e2f59028ecdc"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "09de2e34-dcb9-52f8-92df-abc8dda821d1",
+    "subject": "LICENSE",
+    "operator": "MATCHES",
+    "value": "50b6c527-232c-5954-a386-da0ed7fc57e4"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "6532cc82-e161-5ab2-8b51-acb1f2d80c93",
+  "name": "agpl and matches",
+  "operator": "ALL",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "27141e37-8fae-59db-a77f-62c68d2570a9",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "2a55d6e6-ea8f-5f2d-9790-e2f59028ecdc"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "09de2e34-dcb9-52f8-92df-abc8dda821d1",
+    "subject": "LICENSE",
+    "operator": "MATCHES",
+    "value": "50b6c527-232c-5954-a386-da0ed7fc57e4"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "0123dea2-abb6-576d-afc1-62f90a4e1e76",
+  "name": "unresolved",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "dc9d5bd5-e601-5bef-b97b-40de1b93da86",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "unresolved"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "9a633d48-d70e-5749-851d-592bbc772bc3",
+  "name": "unknown or copyleft",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "dc9d5bd5-e601-5bef-b97b-40de1b93da86",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "unresolved"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "1e1cc65d-74c0-59c2-90d5-3011bc0edb08",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "091d991e-816d-50cc-bced-82775d6738d7"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "a4c4fcb9-5c89-552b-adfe-aac5844a4eda",
+  "name": "any recognized license",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "23e90e02-8e8c-58cd-8574-ecd127d74925",
+    "subject": "LICENSE",
+    "operator": "IS_NOT",
+    "value": "unresolved"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "35ccd38a-8a0d-5672-9ba5-4a0e573f7d0e",
+  "name": "missing group",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "273cacfb-c068-5ffd-9f61-4ab3793cb1a9",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "559731fb-c1ad-54b7-b645-83f3467bdf78"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "d326e3ae-3d02-5032-b7a2-9cac741f4b38",
+  "name": "sspl or missing group",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "2b9030ce-d94d-54b7-8e05-e722af47c547",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "7a51dc35-b134-58e8-8b80-ded398f75fbb"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "273cacfb-c068-5ffd-9f61-4ab3793cb1a9",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "559731fb-c1ad-54b7-b645-83f3467bdf78"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "30101e2c-6051-5ea5-a5ea-22bba3a80291",
+  "name": "sspl and missing group",
+  "operator": "ALL",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "2b9030ce-d94d-54b7-8e05-e722af47c547",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "7a51dc35-b134-58e8-8b80-ded398f75fbb"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "273cacfb-c068-5ffd-9f61-4ab3793cb1a9",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "559731fb-c1ad-54b7-b645-83f3467bdf78"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "51e79ee6-3aa3-522a-9c98-df4d70acd6c9",
+  "name": "not in missing group",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "c62bc058-e02a-529a-aea9-72c26b1f875a",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS_NOT",
+    "value": "559731fb-c1ad-54b7-b645-83f3467bdf78"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "fbd19281-aba3-5d14-af9c-50a0117062dc",
+  "name": "copyleft and not in missing group",
+  "operator": "ALL",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "1e1cc65d-74c0-59c2-90d5-3011bc0edb08",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "091d991e-816d-50cc-bced-82775d6738d7"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "c62bc058-e02a-529a-aea9-72c26b1f875a",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS_NOT",
+    "value": "559731fb-c1ad-54b7-b645-83f3467bdf78"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "aee22c01-b83b-593c-a912-6d4f16575ca4",
+  "name": "deny copyleft or custom",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "1e1cc65d-74c0-59c2-90d5-3011bc0edb08",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "091d991e-816d-50cc-bced-82775d6738d7"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "c68c9c2d-5d94-5539-b9a1-f145c467eba9",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "fd13c835-4bf4-5760-8948-5c9812616504"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "bdd2f8bf-459d-5efa-81bc-cb5299a7df86",
+  "name": "deny in both",
+  "operator": "ALL",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "1e1cc65d-74c0-59c2-90d5-3011bc0edb08",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "091d991e-816d-50cc-bced-82775d6738d7"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "41eadecb-99c4-53e6-b16f-62eaf878eeaa",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "6f415452-7d7f-555d-9b6e-8eb0ceae7c6e"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "8e0dc169-5b88-5e9c-9e30-a8bc3191de58",
+  "name": "allow in both",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "e1d0bdba-bfb6-5b30-a53c-0a67a60b5ea4",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS_NOT",
+    "value": "7a57cea7-be52-52a6-b962-610f6fbb7e31"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "42ea6645-8265-532b-a732-66c67ae56967",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS_NOT",
+    "value": "6f415452-7d7f-555d-9b6e-8eb0ceae7c6e"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "dae5ba5c-95de-5893-8a99-39b09f2e9c36",
+  "name": "allow in either",
+  "operator": "ALL",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "e1d0bdba-bfb6-5b30-a53c-0a67a60b5ea4",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS_NOT",
+    "value": "7a57cea7-be52-52a6-b962-610f6fbb7e31"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "42ea6645-8265-532b-a732-66c67ae56967",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS_NOT",
+    "value": "6f415452-7d7f-555d-9b6e-8eb0ceae7c6e"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "db97d9d5-effe-5b1c-a037-3fc35c0753e0",
+  "name": "deny and allow",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "9ad5dcee-7ef9-5419-986d-08fe437bb8d3",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "50b6c527-232c-5954-a386-da0ed7fc57e4"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "e1d0bdba-bfb6-5b30-a53c-0a67a60b5ea4",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS_NOT",
+    "value": "7a57cea7-be52-52a6-b962-610f6fbb7e31"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "b3492c02-d3f6-58a9-9e14-f1a22aa30d14",
+  "name": "deny less allow",
+  "operator": "ALL",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "41eadecb-99c4-53e6-b16f-62eaf878eeaa",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "6f415452-7d7f-555d-9b6e-8eb0ceae7c6e"
+   },
+   {
+    "violationType": "LICENSE",
+    "uuid": "e1d0bdba-bfb6-5b30-a53c-0a67a60b5ea4",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS_NOT",
+    "value": "7a57cea7-be52-52a6-b962-610f6fbb7e31"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "60aac890-6363-5e52-81d1-bfbed5ec0afa",
+  "name": "empty group denied",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "ba3dae24-6896-5b82-af0e-65794e38df3a",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "57dbea49-8ff2-575f-b77a-8d3efe51f634"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "d525127d-9898-570c-918f-74f882db1207",
+  "name": "empty group allowed",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "2d490141-8f99-529f-af6c-364850d2da23",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS_NOT",
+    "value": "57dbea49-8ff2-575f-b77a-8d3efe51f634"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "a5873b2f-5151-5b87-ade5-15d5248ce556",
+  "name": "warn only",
+  "operator": "ANY",
+  "violationState": "WARN",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "27141e37-8fae-59db-a77f-62c68d2570a9",
+    "subject": "LICENSE",
+    "operator": "IS",
+    "value": "2a55d6e6-ea8f-5f2d-9790-e2f59028ecdc"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ },
+ {
+  "invertTagMatch": false,
+  "uuid": "a825c316-c788-5065-8f81-c9695cfe2ba0",
+  "name": "bad name",
+  "operator": "ANY",
+  "violationState": "FAIL",
+  "policyConditions": [
+   {
+    "violationType": "LICENSE",
+    "uuid": "12c2f0e7-4e4b-5314-8b1d-4eb819ea196b",
+    "subject": "LICENSE_GROUP",
+    "operator": "IS",
+    "value": "015fc383-538b-5a16-92e1-d97c8c3717ff"
+   }
+  ],
+  "projects": [],
+  "tags": [],
+  "includeChildren": false,
+  "onlyLatestProjectVersion": false
+ }
+]
