@@ -46,7 +46,7 @@ ReARM folds the per-component-latest releases into a single PR-level verdict:
 | `PENDING` | At least one per-component-latest release has not yet been validated. The PR-level verdict is **not dispatched** while pending — the prior dispatched verdict (if any) remains visible on the SCM. |
 | `NEUTRAL` | The PR has no commits, or no releases yet attributed. Terminal — dispatched if no prior verdict exists. |
 
-A `pr_validation_event` is recorded any time the verdict differs from the latest event for the current head SCE. SCM dispatch only fires on **terminal** (non-`PENDING`) verdicts — see [GitHub Pull Request Validation](../integrations/githubValidate#external_validation--per-pr-aggregated-check-run) for how the dispatch is configured.
+A `pr_validation_event` is recorded any time the verdict differs from the latest event for the current head SCE. SCM dispatch only fires on **terminal** (non-`PENDING`) verdicts — see [GitHub Pull Request Validation](../integrations/githubValidate#external_validation--global-pr-validation-rule-recommended) for how the dispatch is configured.
 
 ## Sending PR data to ReARM
 
@@ -151,7 +151,7 @@ For ReARM to actually post a status to GitHub when the PR-level verdict changes,
 
 - App registration and the `GITHUB_VALIDATE` integration record (Org-level).
 - The **VCS-level `EXTERNAL_VALIDATION`** trigger that fires on the aggregated PR verdict.
-- The **release-level `PR_COMMENT`** trigger that posts a markdown comment on every open PR whose commits include the firing release's SCE.
+- The **release-level `PR_COMMENT`** trigger that keeps one ReARM comment up to date on every open PR whose commits include the firing release's SCE.
 - The **release-level `INVALIDATE_PR`** input event that contributes a FAILURE to PR aggregation on disapproval / rejection.
 - The **inbound GitHub webhook** that mirrors `pull_request` events back into ReARM so the PR entity tracks upstream state changes in real time without a `pull_request: closed` CI run.
 - Customising the check-run output via `clientPayload` and CEL expressions.

@@ -10,7 +10,7 @@ The underlying [Pull Request entity, release attribution, and PR-level aggregati
 Posting check-runs against **private** repositories requires a GitHub Enterprise subscription on the customer side, since branch protection on private repos is gated behind GitHub's Enterprise tier.
 :::
 
-GitHub Validate lets ReARM block a Pull Request from being merged until ReARM has verified the release(s) attributed to the PR. ReARM posts a [GitHub check-run](https://docs.github.com/en/rest/checks/runs) on the PR's head SHA, and a branch-protection rule on the target branch makes that check required for merge. Optionally, ReARM also posts a markdown comment on the PR when a release fires a `PR_COMMENT` event.
+GitHub Validate lets ReARM block a Pull Request from being merged until ReARM has verified the release(s) attributed to the PR. ReARM posts a [GitHub check-run](https://docs.github.com/en/rest/checks/runs) on the PR's head SHA, and a branch-protection rule on the target branch makes that check required for merge. Optionally, ReARM also keeps one markdown comment on the PR up to date with the results of its releases (`PR_COMMENT`).
 
 The end-to-end flow is:
 
@@ -18,7 +18,7 @@ The end-to-end flow is:
 2. **The PR aggregator** folds release-level outcomes into a single PR-level verdict (SUCCESS / FAILURE / PENDING / NEUTRAL) — see [Aggregation and verdicts](../workflows/pull-requests#aggregation-and-verdicts).
 3. **ReARM mints an installation token** from your GitHub App and dispatches one of the configured event types:
    - `EXTERNAL_VALIDATION` → posts a GitHub check-run (PR-level after aggregation, or per-release).
-   - `PR_COMMENT` → posts a markdown comment on every open PR whose commits include the firing release's SCE.
+   - `PR_COMMENT` → creates one ReARM comment on every open PR whose commits include the firing release's SCE, and keeps it up to date. See [PR_COMMENT](#pr_comment--comment-on-the-pr).
    - `VALIDATE_PR` → internal signal that contributes SUCCESS to PR aggregation; the actual SCM push happens via the aggregator's `EXTERNAL_VALIDATION` trigger.
    - `INVALIDATE_PR` → internal signal that contributes FAILURE to PR aggregation; the actual SCM push happens via the aggregator's `EXTERNAL_VALIDATION` trigger.
 4. **A branch-protection rule** on `main` (or your target branch) lists the ReARM check-run name as a required status check, so the PR cannot be merged until the check posts a passing conclusion.
@@ -34,7 +34,7 @@ Follow the upstream guide for [registering a GitHub App](https://docs.github.com
 - **Webhook**: optional. Always leave **Active** unchecked when initially creating the application. Generally, Webhook is not required but recommended if you want to receive inbound `pull_request` events into ReARM, in which case you should configure it after the App is installed (See [Inbound webhook](#inbound-webhook--real-time-pr-state-sync) below).
 - **Repository permissions**:
   - **Checks** → **Read and write** (required to post the check-run).
-  - **Pull requests** → **Read and write** (Read is required so the App can resolve PR head SHA; Write is required to post `PR_COMMENT` comments via the issues/comments endpoint).
+  - **Pull requests** → **Read and write** (Read is required so the App can resolve PR head SHA; Write is required to post and update the `PR_COMMENT` comment via the issues/comments endpoint).
   - **Metadata** → **Read** (mandatory for any App that touches a repo).
 
 Choose whether to allow installation only on your account or on any account based on your needs. Note, that it is generally recommended to install for your account only, otherwise your application will be globally visible in GitHub.
@@ -87,14 +87,14 @@ Four event types drive different SCM outcomes. They live in different places in 
 | [`EXTERNAL_VALIDATION` (per-release, component-level)](#external_validation--per-release-component-level) | **Component → Actions** | Posts a check-run for one specific release on the configured component. Suitable when CI builds a single component per PR. |
 | [`EXTERNAL_VALIDATION` (per-release, policy-wide)](#external_validation--per-release-policy-wide) | **Approval Policy → Policy-Wide Actions** | Same as component-level but defined once on the Approval Policy so every component bound to that policy inherits it. |
 | [`EXTERNAL_VALIDATION` (per-VCS override)](#external_validation--per-vcs-override-advanced) | **VCS Repository → Output Triggers** | Advanced: a per-repo override that wins over the matching Global PR Validation rule. Useful when one repo needs a different integration / installation id / check-name from the org-wide rule. |
-| [`PR_COMMENT`](#pr_comment--comment-on-the-pr) | **Component → Actions** or **Approval Policy → Policy-Wide Actions** | Posts a markdown comment to every open PR whose commits include the firing release's SCE (commit). |
+| [`PR_COMMENT`](#pr_comment--comment-on-the-pr) | **Component → Actions** or **Approval Policy → Policy-Wide Actions** | Creates one ReARM comment on every open PR whose commits include the firing release's SCE (commit), and updates it in place. |
 | [`INVALIDATE_PR`](#invalidate_pr-and-validate_pr--feeding-the-aggregator) / `VALIDATE_PR` | **Component → Actions** or **Approval Policy → Policy-Wide Actions** | Internal signals that feed the PR aggregator on approval / rejection. No direct SCM call — the SCM push happens via the matching `EXTERNAL_VALIDATION` trigger. |
 
 ::: info PR-aggregated vs per-release `EXTERNAL_VALIDATION`
 A given PR is gated by either the PR-aggregated path (Global PR Validation rule or the per-VCS override) **or** the per-release path (component-level / policy-wide), not both. The PR-aggregated path is the recommended starting point because it handles monorepos correctly and keeps the GitHub UI clean (one ReARM check per PR, not one per component).
 :::
 
-### EXTERNAL_VALIDATION — Global PR Validation rule (recommended)
+### EXTERNAL_VALIDATION - Global PR Validation rule (recommended)
 
 The Global PR Validation rule is **org-scoped** and **regex-matched across multiple VCS repos** — one rule can cover an entire org's repos. ReARM posts one PR-aggregated check-run; its conclusion follows the [aggregated verdict](../workflows/pull-requests#aggregation-and-verdicts) computed across every release attributed to the PR's commits.
 
@@ -117,7 +117,7 @@ You don't need one rule per repo. A regex like `github.com/acme/.*` covers every
 The Global PR Validation rule UI does not expose `clientPayload` / `celClientPayload` directly in v1 — the check-run uses the server-side default output (see [Customising the check-run output](#customising-the-check-run-output) for the default shape). To customise per-release, drop down to the per-component or policy-wide path below.
 :::
 
-### EXTERNAL_VALIDATION — per-release, component-level
+### EXTERNAL_VALIDATION - per-release, component-level
 
 Use this when CI builds exactly one component per PR and you want a check-run that maps directly to that release's lifecycle (rather than to the PR-level aggregate). The Global PR Validation rule above is the better default for everything else.
 
@@ -139,7 +139,7 @@ Use this when CI builds exactly one component per PR and you want a check-run th
 
 Repeat for each conclusion you want to drive — typically one action that posts `success` on approval and one that posts `failure` on rejection — and wire each into the appropriate rule / approval state.
 
-### EXTERNAL_VALIDATION — per-release, policy-wide
+### EXTERNAL_VALIDATION - per-release, policy-wide
 
 If you want every component bound to a given Approval Policy to post check-runs the same way, define the per-release `EXTERNAL_VALIDATION` event on the **policy** instead of on each component:
 
@@ -147,7 +147,7 @@ If you want every component bound to a given Approval Policy to post check-runs 
 2. Find **Policy-Wide Actions** → click the plus-circle icon.
 3. Fill in the same fields described above. (The policy-wide form does not expose **VCS Repository** — the repo is resolved from each bound component's own VCS at fire time.)
 
-### EXTERNAL_VALIDATION — per-VCS override (advanced)
+### EXTERNAL_VALIDATION - per-VCS override (advanced)
 
 `VcsRepository.outputTriggers` is a per-repo override that **wins over the matching Global PR Validation rule for that one repo**. Use it sparingly — usually only when:
 
@@ -167,24 +167,123 @@ The repo's `effectivePrValidationTrigger` resolver immediately switches to this 
 The VCS-level outputTriggers list accepts at most one `EXTERNAL_VALIDATION` entry. The conclusion is derived from the aggregated verdict, so you don't need separate triggers for "success" and "failure".
 :::
 
-### PR_COMMENT — comment on the PR
+### PR_COMMENT - comment on the PR
 
-`PR_COMMENT` posts a per-release markdown comment to every open PR whose `commits[]` includes the firing release's SCE. New comment per fire — never edited in place. Independent from the PR-level check-run aggregation; you can use one, the other, or both.
+`PR_COMMENT` keeps **one** ReARM comment on a PR. ReARM creates the comment when the action fires for the first time on that PR. After that it updates the same comment, also after later pushes. All components of a monorepo PR share the comment.
 
-Configure it as an action on a component (or policy-wide):
+The comment is independent of the check-run. You can use one, the other, or both.
 
-1. Open the component. Click the tool icon → **Actions** → plus-circle.
-2. **Type**: choose **PR Comment**.
-3. **Choose Validation Integration**: same `GITHUB_VALIDATE` integration you used for `EXTERNAL_VALIDATION`.
-4. **Optional Output JSON** (`clientPayload`): a JSON object with a `body` string (markdown). When set, ReARM **appends** it to the auto-generated body — contrast with `EXTERNAL_VALIDATION`, where `clientPayload` *replaces* the default output.
-5. **Dynamic output (CEL)** (`celClientPayload`): optional CEL expression. The result is appended to the auto-generated body just like `clientPayload`. Useful when you want live release values in the comment (e.g. critical vuln count, license posture).
-6. Click **Save**.
+#### Add the action
+
+1. Open the component. Click the tool icon to toggle component settings, open the **Actions** tab and click the plus-circle icon (Add Action). To cover every component under an approval policy, open **Organization Settings → Policies → Approval Policies** instead, select the policy and click the plus-circle icon next to **Policy-Wide Actions**.
+2. **Name**: e.g. `Comment on the PR`.
+3. **Type**: choose **Pull Request Comment**.
+4. **Choose Validation Integration**: select the GitHub Validate integration you registered.
+5. **Installation ID**: paste the Installation ID from step 4 of the GitHub part. If you leave it empty, ReARM uses the one of the per-VCS override or the Global PR Validation rule for this repository, but only when that one uses the same integration.
+6. **Dynamic Comment Suffix (CEL string expression)**: optional. See [Add your own text](#add-your-own-text).
+7. Click **Save**. On a component, also click **Save Changes** on the tab: until then nothing is stored. A policy-wide action is stored at once.
+8. Add the action to a rule: on the **Rules** tab of the component, or under **Policy-Wide Rules**. A common condition is `release.firstScanned == true`, so that the comment appears when the first scan is done.
 
 ::: warning Pull Requests permission must be Read and write
-Posting comments uses the issues/comments endpoint, which requires the GitHub App's **Pull requests** permission to be **Read and write** (not just Read). If your App was registered before `PR_COMMENT` existed, regenerate it or update the permission and re-install on the affected repositories.
+Posting and updating the comment uses the issues/comments endpoint, which requires the GitHub App's **Pull requests** permission to be **Read and write** (not just Read). If your App has only Read, update the permission and re-install the App on the affected repositories.
 :::
 
-### INVALIDATE_PR and VALIDATE_PR — feeding the aggregator
+::: warning Everybody who can read the PR can read the comment
+The comment shows names and versions of components, counts of findings, and the names and CEL expressions of the rules that validate the PR. On a public repository this is public.
+:::
+
+#### What the comment shows
+
+The comment starts with a summary:
+
+```
+Head commit 4be1c02. 2 components: 1 failed, 1 passed. Waiting for a scan: 0 of 2 components of this pull request.
+```
+
+A component is listed once `PR_COMMENT` has fired for one of its releases on this PR. ReARM always shows the newest release of the component on the PR. Components without such a release are only counted.
+
+- **Up to 3 listed components**: each has its own section with a link to the release, the result, the lifecycle, the counts of vulnerabilities and policy violations, and the outcome of the PR conditions. PR conditions are the rules that fire `VALIDATE_PR` or `INVALIDATE_PR`.
+- **4 or more**: one table with a row for each component, failed ones first. Below it, the details of each version for which the action has fired are folded.
+
+If a new release has not fired the action yet, only its result is shown, without details.
+
+| Result | Meaning |
+|---|---|
+| **Failed** | `INVALIDATE_PR` has fired for the release, or its lifecycle is `CANCELLED` / `REJECTED`. |
+| **No verdict** | Neither `VALIDATE_PR` nor `INVALIDATE_PR` has fired for the release, and ReARM is not waiting for a scan of it. |
+| **Passed** | `VALIDATE_PR` has fired for the release. This is possible before its first scan is done; the comment then says that the scan has not finished. |
+| **Waiting** | The release has no verdict yet and its first scan is still to come. |
+
+When both `VALIDATE_PR` and `INVALIDATE_PR` have fired for a release, the later one counts.
+
+Next to a version, `(earlier commit 1a2b3c4)` means that this release was built from an earlier commit of the PR and not from its head. ReARM has no release of this component for the head commit: for example because its build is still running, or because the last push did not build it.
+
+In the table, vulnerabilities are given as `C / H / M / L / U` (critical, high, medium, low, unassigned) and policy violations as `Lic / Sec / Ops` (license, security, operational). Three entries can stand there instead of the counts:
+
+- `scan not finished`: the first scan is still to come.
+- `not applicable`: ReARM does not scan this kind of release.
+- `-`: the comment has no counts for this version, see its release page.
+
+A very long comment is shortened, and a line in it says what is left out.
+
+#### When the comment is updated
+
+- The comment appears within about 15 seconds after the action has fired. Later changes follow within about 75 seconds.
+- A finished scan, a push, a new release, an approval or another change of a release leads to an update. If nothing changes in the comment, ReARM sends nothing.
+- It takes longer when many PRs change at the same time, when GitHub does not answer, or when GitHub asks ReARM to wait.
+- A change of an action or a rule does not update the comment by itself. It shows with the next push, scan or other change of a release. If the release page has a **Re-evaluate** button, you can click it instead of waiting.
+- A changed integration or Installation ID counts from the next release that fires the action. For releases that have fired already ReARM goes on with the old values, and **Re-evaluate** does not change that.
+- GitHub sends its mail notification when the comment is created, not when it is updated.
+- If somebody edits the comment, the next update overwrites the edit. If somebody deletes it, ReARM creates a new one with the next change, as long as an action still asks for it, and GitHub sends a mail again.
+
+**Closed or merged PR.** Results from the time when the PR was open are still sent. After that the comment is final: a scan that ends later is not shown, so **Waiting** can remain. Look at the release page for later results. If the PR is opened again, the next change updates the comment.
+
+**Failed update.** ReARM repeats a failed update for about an hour (8 attempts). Then it stops and records `PR_COMMENT failed` in the **Release History** of the release. It tries again with the next change.
+
+#### Add your own text
+
+With **Dynamic Comment Suffix (CEL string expression)** (`celClientPayload`) an action adds its own text at the end of the comment. The result of the expression is markdown. It is not JSON, unlike the output of a check-run, and it replaces nothing.
+
+For a fixed text, write a constant in quotes. Use this field for it, not **Optional Comment Suffix (markdown)**:
+
+```cel
+"See the [runbook](https://wiki.example.com/runbooks/rearm) for blocked pull requests."
+```
+
+For live values, use the [bindings on `release`](#cel-bindings-available-on-release):
+
+```cel
+"Release " + release.version + " has " + string(release.criticalVulns) + " critical findings."
+```
+
+- The text can have at most 8,000 characters. A longer one is cut and ends with `(cut by ReARM)`.
+- ReARM evaluates the expression again at every update, with the action and the release as they are then.
+- If the expression fails, the comment is written without this text.
+
+#### Take back a text or a result
+
+Do it in this order. If you delete the comment first, the next update can post the old content again.
+
+1. **Change the action in ReARM.**
+   - To take back a text, correct or empty it in every action that adds it.
+   - To take a component out of the comment, remove the action from the rules that use it, then delete the action. It is not enough to switch the rule off: the action has fired already, so the component stays in the comment.
+   - On a component, click **Save Changes**.
+2. **Delete the comment on GitHub.** Do not only edit it: everybody who can read the PR can open the edit history of the comment, and the old text stays there. The same is true for an update by ReARM. With the next change ReARM posts a new comment without the old content. If no action for it is left, there is no comment until one fires again.
+3. **Look at the PR again a few minutes later.** An update that was already on its way can post the old content once more. If there is a new comment that you did not expect, delete it too, even if it reads right by then.
+
+Things to know:
+
+- If the text contained a secret, replace the secret. It may have been read, and GitHub has sent the comment by mail.
+- A policy-wide action serves every component under the policy. If you delete it, all of them leave the comment. To take out only one component, assign another approval policy to it. ReARM does not let you delete a policy-wide action while a rule still uses it.
+- Names of components, and names and expressions of rules, are read again at every update, so correct them in the same way. A version cannot be changed. It leaves the comment with the next release of its component on the PR, or when you delete the action.
+- A check-run that is already posted keeps its names and versions.
+- If you delete the action but not the comment, the entry goes with the next change of another listed component. If no other component is listed, ReARM does not touch the comment any more. It stays as it was, even if it says **Passed** and the release is rejected later.
+
+::: info Updating from an earlier version of ReARM
+Earlier versions posted a new comment every time the action fired. These comments stay on the PR and are not updated any more. On an open PR, the first firing after the update creates the new comment. It also lists the components whose action fired before the update. To take back something from the old comments, delete each of them.
+:::
+
+### INVALIDATE_PR and VALIDATE_PR - feeding the aggregator
 
 Both are **internal signals** with no direct SCM call. They tell the PR aggregator how the firing release should contribute to the PR-level verdict:
 
@@ -320,7 +419,7 @@ default output    (computed server-side at fire time)
 
 Either field, when set, **replaces the entire default output** for `EXTERNAL_VALIDATION` — there is no field-level merge. To customise just one field, copy the full default JSON into the form (use the **Use template** button next to each field) and edit from there.
 
-For `PR_COMMENT` the semantics are different — `clientPayload.body` (or the CEL result) is **appended** to the auto-generated comment body, not used as a replacement.
+For `PR_COMMENT` the semantics are different: the result of `celClientPayload` is markdown text of at most 8,000 characters, not JSON. It is **added** at the end of the comment, replaces nothing, and is evaluated again at every update. See [Add your own text](#add-your-own-text).
 
 ### Default output
 
@@ -358,7 +457,7 @@ Notes:
 
 ### Sample `celClientPayload` (CEL expression)
 
-CEL expression evaluated server-side at fire time. The result must be a string that itself parses as JSON with `title` / `summary` / `text` keys (for `EXTERNAL_VALIDATION`) or a string with a `body` field (for `PR_COMMENT`). Useful when you want live release values in the output:
+CEL expression evaluated server-side at fire time. For `EXTERNAL_VALIDATION` the result must be a string that itself parses as JSON with `title` / `summary` / `text` keys. For `PR_COMMENT` the result is plain markdown text, see [Add your own text](#add-your-own-text). Useful when you want live release values in the output:
 
 ```cel
 '{"title":"ReARM verdict: ' + release.lifecycle + '","summary":"Release ' + release.version + ' — ' + string(release.criticalVulns) + ' critical, ' + string(release.highVulns) + ' high","text":"Edit this CEL to customise per-release output. See bindings table below."}'
@@ -401,7 +500,8 @@ The trigger form has a **Use template** button next to each field that pre-fills
 - **Check lands on the wrong SHA.** Your CI is sending `github.sha` (the merge commit) instead of `github.event.pull_request.head.sha`. Either upgrade `rearm-actions` to a recent version, or fix your inline workflow.
 - **Release lands on `pull/N/merge` instead of your feature branch.** Same root cause — your CI is using `github.ref` instead of `github.head_ref`.
 - **PR-level check-run conclusion stays PENDING and never dispatches.** PR aggregation is `PENDING` while at least one per-component-latest release has not been validated. See [PR aggregation verdicts](../workflows/pull-requests#aggregation-and-verdicts).
-- **`PR_COMMENT` returns 403 from GitHub.** The App's **Pull requests** permission is `Read` only. Update it to `Read and write` and re-install on the affected repositories.
+- **There is no ReARM comment on the PR.** Check that a rule uses the `PR_COMMENT` action and that it has fired for a release of this PR, that the PR is open in ReARM, and that the action has an integration with the **PR Validate** capability and an Installation ID.
+- **The Release History says `PR_COMMENT failed`.** ReARM could not write the comment for about an hour. Most often the App's **Pull requests** permission is `Read` only (GitHub answers 403), or the App is not installed on the repository. Update the permission to `Read and write` and re-install on the affected repositories. The server log has the cause.
 - **Token errors on the ReARM side ("could not obtain installation token").** Most often the App is not installed on the repository, or the Installation ID in the trigger config is wrong. Double-check the Installation ID in the GitHub URL after install.
 - **`GITHUB_VALIDATE` integration shows up in the regular "External Integration" picker.** Upgrade to the UI release that filters integration pickers by type — `INTEGRATION_TRIGGER` excludes `GITHUB_VALIDATE`; `EXTERNAL_VALIDATION` and `PR_COMMENT` only list `GITHUB_VALIDATE`.
 
