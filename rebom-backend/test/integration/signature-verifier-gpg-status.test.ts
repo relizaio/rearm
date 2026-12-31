@@ -16,43 +16,54 @@ const read = (...name: string[]) => fs.readFileSync(path.join(FIXTURES, ...name)
 const PAYLOAD = read('payload.txt');
 const CHANGED = Buffer.concat([PAYLOAD, Buffer.from('one line more\n')]);
 
-interface Case {
-    id: string
-    signature: string
-    key: string
-    payload: 'signed' | 'changed'
-    // The status words of gpg, in its order, that the case is about.
+interface Answer {
+    // The words out of SIGNATURE_WORDS that gpg answers, in its order.
     words: string[]
     verdict: VerifierVerdict
     keyId?: string
     reason?: string
 }
 
+interface Case {
+    id: string
+    signature: string
+    key: string
+    payload: 'signed' | 'changed'
+    // More than one where gpg 2.4.8 and gpg 2.4.9 answer the file with different words.
+    answers: Answer[]
+}
+
+const SIGNATURE_WORDS = ['GOODSIG', 'BADSIG', 'EXPSIG', 'EXPKEYSIG', 'REVKEYSIG', 'ERRSIG', 'NO_PUBKEY', 'VALIDSIG'];
 const NOT_ONE = 'gpg did not report exactly one signature for this file.';
 const EXPIRED = 'The signature itself has expired.';
 
+const good = (keyId: string): Answer => ({ words: ['GOODSIG', 'VALIDSIG'], verdict: 'VERIFIED', keyId });
+const BAD: Answer = { words: ['BADSIG'], verdict: 'INVALID_SIGNATURE' };
+const NO_SIGNATURE: Answer = { words: [], verdict: 'ERRORED', reason: NOT_ONE };
+
 const CASES: Case[] = [
-    { id: '01', signature: 'case-01', key: 'case-01', payload: 'signed', words: ['GOODSIG', 'VALIDSIG'], verdict: 'VERIFIED', keyId: '6676BDD2F48CB42F' },
-    { id: '02', signature: 'case-01', key: 'case-01', payload: 'changed', words: ['BADSIG'], verdict: 'INVALID_SIGNATURE' },
-    { id: '03', signature: 'case-03', key: 'case-03', payload: 'signed', words: ['GOODSIG', 'VALIDSIG'], verdict: 'VERIFIED', keyId: 'C276C51C1CA987AA' },
-    { id: '04', signature: 'case-03', key: 'case-03', payload: 'changed', words: ['BADSIG'], verdict: 'INVALID_SIGNATURE' },
-    { id: '05', signature: 'case-05', key: 'case-05', payload: 'signed', words: ['EXPKEYSIG', 'VALIDSIG'], verdict: 'KEY_EXPIRED' },
-    { id: '06', signature: 'case-06', key: 'case-06', payload: 'signed', words: ['EXPSIG', 'VALIDSIG'], verdict: 'INVALID_SIGNATURE', reason: EXPIRED },
-    { id: '07', signature: 'case-07', key: 'case-07', payload: 'signed', words: ['REVKEYSIG', 'VALIDSIG'], verdict: 'KEY_REVOKED' },
-    { id: '08', signature: 'case-01', key: 'case-03', payload: 'signed', words: ['ERRSIG', 'NO_PUBKEY'], verdict: 'UNKNOWN_KEY' },
-    { id: '09', signature: 'case-09', key: 'case-09', payload: 'changed', words: ['BADSIG'], verdict: 'INVALID_SIGNATURE' },
-    { id: '10', signature: 'case-10', key: 'case-01', payload: 'signed', words: ['GOODSIG', 'VALIDSIG', 'ERRSIG', 'NO_PUBKEY'], verdict: 'ERRORED', reason: NOT_ONE },
-    { id: '11', signature: 'case-11', key: 'case-01', payload: 'signed', words: ['NODATA'], verdict: 'ERRORED', reason: NOT_ONE },
-    { id: '12', signature: 'case-12', key: 'case-01', payload: 'signed', words: ['GOODSIG', 'VALIDSIG'], verdict: 'VERIFIED', keyId: '6676BDD2F48CB42F' },
-    { id: '13', signature: 'case-12', key: 'case-01', payload: 'changed', words: ['BADSIG'], verdict: 'INVALID_SIGNATURE' },
-    { id: '14', signature: 'case-14', key: 'case-01', payload: 'changed', words: [], verdict: 'ERRORED', reason: NOT_ONE }
+    { id: '01', signature: 'case-01', key: 'case-01', payload: 'signed', answers: [good('6676BDD2F48CB42F')] },
+    { id: '02', signature: 'case-01', key: 'case-01', payload: 'changed', answers: [BAD] },
+    { id: '03', signature: 'case-03', key: 'case-03', payload: 'signed', answers: [good('C276C51C1CA987AA')] },
+    { id: '04', signature: 'case-03', key: 'case-03', payload: 'changed', answers: [BAD] },
+    { id: '05', signature: 'case-05', key: 'case-05', payload: 'signed', answers: [{ words: ['EXPKEYSIG', 'VALIDSIG'], verdict: 'KEY_EXPIRED' }] },
+    { id: '06', signature: 'case-06', key: 'case-06', payload: 'signed', answers: [{ words: ['EXPSIG', 'VALIDSIG'], verdict: 'INVALID_SIGNATURE', reason: EXPIRED }] },
+    { id: '07', signature: 'case-07', key: 'case-07', payload: 'signed', answers: [{ words: ['REVKEYSIG', 'VALIDSIG'], verdict: 'KEY_REVOKED' }] },
+    { id: '08', signature: 'case-01', key: 'case-03', payload: 'signed', answers: [{ words: ['ERRSIG', 'NO_PUBKEY'], verdict: 'UNKNOWN_KEY' }] },
+    { id: '09', signature: 'case-09', key: 'case-09', payload: 'changed', answers: [BAD] },
+    { id: '10', signature: 'case-10', key: 'case-01', payload: 'signed', answers: [{ words: ['GOODSIG', 'VALIDSIG', 'ERRSIG', 'NO_PUBKEY'], verdict: 'ERRORED', reason: NOT_ONE }] },
+    { id: '11', signature: 'case-11', key: 'case-01', payload: 'signed', answers: [NO_SIGNATURE] },
+    { id: '12', signature: 'case-12', key: 'case-01', payload: 'signed', answers: [good('6676BDD2F48CB42F'), NO_SIGNATURE] },
+    { id: '13', signature: 'case-12', key: 'case-01', payload: 'changed', answers: [BAD, NO_SIGNATURE] },
+    { id: '14', signature: 'case-14', key: 'case-01', payload: 'changed', answers: [NO_SIGNATURE] },
+    // gpg ends with 2 here.
+    { id: '16', signature: 'case-16', key: 'case-01', payload: 'signed', answers: [good('6676BDD2F48CB42F')] }
 ];
 const WEAK_DIGEST_CASES: Case[] = [
-    { id: '15', signature: 'case-15', key: 'case-15', payload: 'signed', words: ['ERRSIG'], verdict: 'ERRORED' }
+    { id: '15', signature: 'case-15', key: 'case-15', payload: 'signed', answers: [{ words: ['ERRSIG'], verdict: 'ERRORED' }] }
 ];
 
-const DECISIVE = ['GOODSIG', 'BADSIG', 'EXPSIG', 'EXPKEYSIG', 'REVKEYSIG', 'ERRSIG', 'NO_PUBKEY'];
-const named = (cases: Case[]) => cases.map((c) => ({ ...c, name: `case ${c.id}: ${c.words.join(' ') || 'no signature status'}, ${c.payload} payload: ${c.verdict}` }));
+const named = (cases: Case[]) => cases.map((c) => ({ ...c, name: `case ${c.id}: ${c.answers.map((a) => a.verdict).join(' or ')}` }));
 
 async function check (c: Case): Promise<void> {
     const result = await verifySignature({
@@ -62,15 +73,15 @@ async function check (c: Case): Promise<void> {
         trustStoreB64: read('gpg-status', `${c.key}-key.asc`).toString('base64')
     });
 
-    expect(result.verdict).toBe(c.verdict);
-    expect(result.matchedFingerprint).toBe(c.keyId);
-    // The status words show that gpg answered what the case is about.
+    // First what gpg answered, then the verdict that belongs to that answer.
     const lines = (result.details ?? '').split('\n');
-    const words = lines.filter((line) => line.startsWith('[GNUPG:] ')).map((line) => line.split(' ')[1]);
-    for (const word of c.words) expect(words).toContain(word);
-    for (const word of DECISIVE) expect(words.includes(word)).toBe(c.words.includes(word));
-    if (c.reason) expect(lines[0]).toBe(c.reason);
-    else expect(lines).not.toContain(NOT_ONE);
+    const words = lines.filter((line) => line.startsWith('[GNUPG:] '))
+        .map((line) => line.split(' ')[1]).filter((word) => SIGNATURE_WORDS.includes(word));
+    expect(c.answers.map((a) => a.words)).toContainEqual(words);
+    const answer = c.answers.find((a) => a.words.join() === words.join())!;
+    expect(result.verdict).toBe(answer.verdict);
+    expect(result.matchedFingerprint).toBe(answer.keyId);
+    expect(lines[0] === NOT_ONE || lines[0] === EXPIRED ? lines[0] : undefined).toBe(answer.reason);
 }
 
 describe('T-6791 the verdict for each status text of gpg, with the real gpg', () => {
