@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createHash } from 'crypto';
 import ExcelJS from 'exceljs';
 import { hasNestedComponents, parseBom, STORED_NESTING_LEVELS, UPLOAD_NESTING_LEVELS, walkComponents } from '../../src/services/bom/bomComponentExtractor';
-import { computeBomDigest, computeBomDigestOnly, computeEnrichedBomContent } from '../../src/services/bom/bomProcessingService';
+import { computeBomDigest, computeBomDigestOnly, computeEnrichedBomContent, dropExcludedAndDevComponents } from '../../src/services/bom/bomProcessingService';
 import { deduplicateBom } from '../../src/services/bom/bomAddService';
 import { bomToCsv, bomToExcel } from '../../src/services/bom/bomExportService';
 import { BomNestingError, BomValidationError } from '../../src/types/errors';
@@ -75,6 +75,10 @@ describe('walkComponents', () => {
         expect(() => walkComponents(chain(limit + 1), limit)).toThrow(BomNestingError);
     });
 
+    it.each([UPLOAD_NESTING_LEVELS, STORED_NESTING_LEVELS])('does not refuse %i levels', (limit) => {
+        expect(() => walkComponents(chain(limit), limit)).not.toThrow();
+    });
+
     it('has one text for an upload and one for a stored document', () => {
         expect(UPLOAD_NESTING_LEVELS).toBe(32);
         expect(STORED_NESTING_LEVELS).toBe(64);
@@ -133,6 +137,21 @@ describe('parseBom on nested components', () => {
         const entries = parseBom(bom).components.filter((c) => c.canonicalPurl === 'pkg:npm/a@1.0.0');
         expect(entries.map((c) => c.cpe)).toStrictEqual([null, cpe('1'), cpe('2')]);
         expect(new Set(entries.map((c) => c.fullPurl)).size).toBe(1);
+    });
+
+    it('lists the CPE of a package although another package has the same CPE', () => {
+        const cpe = 'cpe:2.3:a:vendor:thing:1:*:*:*:*:*:*:*';
+        const listed = parseBom(doc([lib('a', { cpe }), lib('b'), lib('h', { components: [lib('b', { cpe })] })])).components;
+        expect(listed.filter((c) => c.canonicalPurl === 'pkg:npm/b@1.0.0').map((c) => c.cpe)).toStrictEqual([null, cpe]);
+    });
+
+    it('gives a package that has a license no other one, under another full purl either', () => {
+        const other = (extra: any = {}) => lib('a', { purl: 'pkg:npm/a@1.0.0?arch=x', 'bom-ref': 'other', ...extra });
+        const listed = parseBom(doc([
+            lib('a', { licenses: [{ license: { id: 'MIT' } }] }),
+            lib('h', { components: [other(), other({ licenses: [{ license: { id: 'ISC' } }] })] })
+        ])).components;
+        expect(JSON.stringify(listed.filter((c) => c.fullPurl.endsWith('arch=x')).map((c) => c.licenses))).toBe('[[]]');
     });
 
     it('takes the first license list that is not empty', () => {
@@ -230,6 +249,18 @@ describe('computeBomDigest on nested components', () => {
         expect(computeBomDigest(two)).toBe(computeBomDigest(one));
     });
 
+    it('leaves the root out although it has two dependency entries', () => {
+        const at = (version: string) => {
+            const bom = doc(base, { dependencies: [
+                { ref: `pkg:npm/app@${version}`, dependsOn: ['pkg:npm/a@1.0.0'] },
+                { ref: `pkg:npm/app@${version}`, dependsOn: ['pkg:npm/b@1.0.0'] }
+            ] });
+            bom.metadata.component['bom-ref'] = `pkg:npm/app@${version}`;
+            return computeBomDigest(bom);
+        };
+        expect(at('2.0.0')).toBe(at('1.0.0'));
+    });
+
     it('keeps the version in a dependency entry of a nested component', () => {
         const at = (version: string) => computeBomDigest(doc(
             [lib('a', { components: [{ type: 'library', name: 'x', 'bom-ref': 'pkg:npm/x@1.0.0' }, { type: 'library', name: 'x', 'bom-ref': 'pkg:npm/x@2.0.0' }] })],
@@ -246,6 +277,26 @@ describe('deduplicateBom of an upload', () => {
         expect(deduplicateBom(doc([lib('a'), lib('a', { 'bom-ref': 'second', components: [] })])).components).toHaveLength(1);
         const named = { type: 'library', name: 'n', version: '1' };
         expect(deduplicateBom(doc([named, { ...named, components: [lib('x')] }])).components).toHaveLength(2);
+    });
+});
+
+describe('deduplicateBom of a merge', () => {
+    it('tells components without a purl apart by group and CPE, an upload by name and version only', () => {
+        const named = { type: 'library', name: 'n', version: '1' };
+        const bom = () => doc([named, { ...named, group: 'g' }, { ...named, cpe: 'cpe:one' }, { ...named }]);
+        expect(deduplicateBom(bom(), 'MERGE').components).toStrictEqual([named, { ...named, group: 'g' }, { ...named, cpe: 'cpe:one' }]);
+        expect(deduplicateBom(bom()).components).toStrictEqual([named]);
+    });
+});
+
+describe('dropExcludedAndDevComponents on nested components', () => {
+    it('counts and unlinks every level below a dropped component', () => {
+        const bom = doc(
+            [lib('gone', { scope: 'excluded', components: [lib('child', { components: [lib('grandchild')] })] }), lib('stays')],
+            { dependencies: [{ ref: 'pkg:npm/stays@1.0.0', dependsOn: ['pkg:npm/grandchild@1.0.0'] }] });
+        const out = dropExcludedAndDevComponents(bom, { dropOptional: false });
+        expect(out.excludedScopeDropped).toBe(3);
+        expect(out.bom.dependencies).toStrictEqual([{ ref: 'pkg:npm/stays@1.0.0', dependsOn: [] }]);
     });
 });
 

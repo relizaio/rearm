@@ -50,6 +50,20 @@ describe('arrangeNestedComponents, FLAT', () => {
     });
 });
 
+describe('arrangeNestedComponents, FLAT, components without a purl under the bom-ref of a package', () => {
+    const under = (name: string, held: string) => ({ type: 'library', name, version: '1', 'bom-ref': 'pkg:npm/a@1', components: [lib(held)] });
+
+    it('adds one with another name although it has no purl and the first one has', () => {
+        const out = arrangeNestedComponents([input(null, [lib('a')]), input(null, [under('other', 'x')])], 'FLAT');
+        expect(names(out.addToTopLevel)).toStrictEqual([['other', ['x']]]);
+    });
+
+    it('keeps two of different names apart from each other', () => {
+        const out = arrangeNestedComponents([input(null, [lib('a')]), input(null, [under('one', 'x')]), input(null, [under('two', 'y')])], 'FLAT');
+        expect(names(out.addToTopLevel)).toStrictEqual([['one', ['x']], ['two', ['y']]]);
+    });
+});
+
 describe('arrangeNestedComponents, HIERARCHICAL', () => {
     it('moves what a root holds to the top level of its input', () => {
         const untouched = input(lib('r2'), [lib('b', { components: [lib('y')] })]);
@@ -83,6 +97,22 @@ describe('separateSharedBomRefs', () => {
     it('keeps the bom-ref of copies of one package', () => {
         const inputs = [input(null, [line('a')]), input(null, [line('a')]), input(null, [{ name: 'a', version: '1', 'bom-ref': 'L1' }])];
         separateSharedBomRefs(inputs).forEach((out, i) => expect(out).toBe(inputs[i]));
+    });
+
+    it('gives a package that the root holds a bom-ref of its own', () => {
+        const out = separateSharedBomRefs([input(null, [line('a')]), input(lib('r', { components: [line('b')] }), [])]);
+        expect(out[1].metadata.component.components[0]['bom-ref']).toBe('L1#2');
+    });
+
+    it('keeps one bom-ref for a package URL written in two ways', () => {
+        const at = (purl: string) => input(null, [line('a', { purl })]);
+        const out = separateSharedBomRefs([at('pkg:npm/%40scope/a@1'), at('pkg:npm/@scope/a@1')]);
+        expect(out.map((bom) => bom.components[0]['bom-ref'])).toStrictEqual(['L1', 'L1']);
+    });
+
+    it('keeps the bom-ref for a component with a CPE that follows the same one with a package URL', () => {
+        const out = separateSharedBomRefs([input(null, [line('a')]), input(null, [{ name: 'a', version: '1', cpe: 'cpe:one', 'bom-ref': 'L1' }])]);
+        expect(out[1].components[0]['bom-ref']).toBe('L1');
     });
 
     it('never gives a bom-ref that is taken', () => {
@@ -138,6 +168,15 @@ describe('withinNestingLevels', () => {
         const bom = { components: [chain(64)] };
         expect(withinNestingLevels(bom, 64)).toStrictEqual({ bom, moved: 0 });
         expect(withinNestingLevels(bom, 64).bom).toBe(bom);
+    });
+
+    it('moves the one component of the 65th level, and leaves the given document as it was', () => {
+        const source = { components: [chain(65)] };
+        const before = structuredClone(source);
+        expect(() => withinNestingLevels(source, 64)).not.toThrow();
+        expect(source).toStrictEqual(before);
+        expect(depth(withinNestingLevels(source, 64).bom)).toBe(64);
+        expect(withinNestingLevels(source, 64).moved).toBe(1);
     });
 
     it.each([65, 200, 100_000])('moves what lies deeper to the top level: a chain of %i', (levels) => {

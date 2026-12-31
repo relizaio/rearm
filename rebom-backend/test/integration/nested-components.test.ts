@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import * as http from 'node:http';
+import Module from 'node:module';
 import { AddressInfo } from 'node:net';
 
 // Mock integrationRepository before importing bomService (table may not exist in test DB)
@@ -97,6 +98,19 @@ describe('the upload of an SBOM that nests components', () => {
         expect(second.meta.bomDigest).not.toBe(first.meta.bomDigest);
     });
 
+    it('takes no number of the component rule from the caller', async () => {
+        const bom = sbom('claimed', [lib('a')]);
+        const record: any = await BomService.addBom({
+            bomInput: {
+                format: 'CYCLONEDX' as const, bom, org: TEST_ORG_UUID,
+                // An upload that claims to be a merge of the current rule.
+                rebomOptions: { ...createTestRebomOptions({ serialNumber: bom.serialNumber, name: 'claimed', version: '1.0.0' }), componentRuleVersion: 7 }
+            }
+        } as any);
+        created.push(record.uuid);
+        expect((await rowOf(record.uuid)).meta).not.toHaveProperty('componentRuleVersion');
+    });
+
     it('takes 32 levels and refuses 33 before anything is stored or pushed', async () => {
         const push = vi.spyOn(oci, 'pushToOci');
         const deep = sbom('deep', [chain(33)]);
@@ -116,14 +130,46 @@ describe('the same file again', () => {
         const before = await rowOf(row.uuid);
         const info = vi.spyOn(logger, 'info');
 
-        const again = await upload(bom);
+        const again: any = await upload(bom).catch((e) => e);
 
+        expect(again.message).toBeUndefined();
         expect(again.uuid).toBe(row.uuid);
         expect(again.meta.bomDigest).toBe(digest);
         expect(await rowOf(row.uuid)).toStrictEqual({ ...before, meta: { ...before.meta, bomDigest: digest } });
         const lines = info.mock.calls.filter((c: any[]) => String(c[1]).startsWith('digest of a stored BOM replaced'));
         expect(lines.map((c: any[]) => c[0])).toStrictEqual([{ bomUuid: row.uuid, org: TEST_ORG_UUID, storedDigest: EARLIER_DIGEST, bomDigest: digest }]);
         expect((await upload(bom)).meta.bomDigest).toBe(digest);
+    });
+
+    it('gives a row that has no digest the one of the current rule', async () => {
+        const bom = sbom('nodigest', [lib('a', [lib('b')])]);
+        const row = await upload(bom);
+        await pool.query(`UPDATE rebom.boms SET meta = meta - 'bomDigest' WHERE uuid = $1`, [row.uuid]);
+        await upload(bom);
+        expect((await rowOf(row.uuid)).meta.bomDigest).toBe(row.meta.bomDigest);
+    });
+
+    it('reads the newest version of the lineage under its lock', async () => {
+        const serialNumber = generateSerialNumber();
+        const one = sbom('locked', [lib('a', [lib('b')])], { serialNumber });
+        const first = await upload(one);
+        await setDigest(first.uuid, EARLIER_DIGEST);
+        const lock = BomLineageRepository.lockLineage;
+        // Version 2 is stored by another upload while this one waits for the lock.
+        vi.spyOn(BomLineageRepository, 'lockLineage').mockImplementationOnce(async (client, org, key) => {
+            await upload(sbom('locked', [lib('a', [lib('c')])], { serialNumber, version: 2 }));
+            return lock(client, org, key);
+        });
+
+        expect(await upload(one).then(() => 'taken', (e) => e.message)).toContain('upload it with a version above 2.');
+        expect((await rowOf(first.uuid)).meta.bomDigest).toBe(EARLIER_DIGEST);
+    });
+
+    it('reads a row for its own organization only', async () => {
+        const row = await upload(sbom('mine', [lib('a')]));
+        const of = (org: string) => withTransaction((client) => BomRepository.bomOfOrg(client, row.uuid, org));
+        expect((await of(TEST_ORG_UUID))?.uuid).toBe(row.uuid);
+        expect(await of(OTHER_ORG)).toBeUndefined();
     });
 
     it('never changes the row of a document without nesting', async () => {
@@ -190,12 +236,13 @@ describe('the same file again', () => {
         const first = await upload(one);
         const second = await upload(sbom('old', [lib('a', [lib('c')])], { serialNumber, version: 2 }));
         // As stored by the current rule, the older version is answered like any stored file.
-        expect((await upload(one)).uuid).toBe(first.uuid);
+        expect(await upload(one).then((r) => r.uuid, (e) => e.message)).toBe(first.uuid);
         await setDigest(first.uuid, EARLIER_DIGEST);
 
         const refusal: any = await upload(one).catch((e) => e);
 
         expect(refusal).toBeInstanceOf(BomVersionConflictError);
+        expect(refusal).toMatchObject({ serialNumber, storedVersion: 2, newVersion: 1, existingUuid: first.uuid });
         expect(refusal.message).toBe('This SBOM is stored as version 1, and version 2 is stored too, so version 1 is not read again. '
             + 'Make the SBOM again with its tool, or upload it with a version above 2.');
         expect((await rowOf(first.uuid)).meta.bomDigest).toBe(EARLIER_DIGEST);
@@ -219,6 +266,27 @@ describe('a stored document deeper than 64 levels', () => {
         const error = vi.spyOn(logger, 'error');
 
         await expect((resolvers as any).Query[query](null, { id: row.uuid, org: TEST_ORG_UUID })).rejects.toThrow('The stored SBOM nests components more than 64 levels deep');
+
+        const lines = error.mock.calls.filter((c: any[]) => String(c[1]).includes('nests components too deep'));
+        expect(lines.map((c: any[]) => c[0])).toStrictEqual([{ bomUuid: row.uuid, maxLevel: 64 }]);
+    });
+});
+
+describe('a raw stored document deeper than 64 levels', () => {
+    it.each(['rawBomIdCsv', 'rawBomIdExcel'])('%s refuses it and logs its row once', async (query) => {
+        const bom = sbom('raw-deep', [lib('a', [lib('b')])]);
+        const row = await upload(bom);
+        // The reader of the raw document loads two modules with require(), which finds no TypeScript file here; this
+        // format of a native CycloneDX row uses neither of them.
+        const load = (Module as any)._load;
+        vi.spyOn(Module as any, '_load').mockImplementation((...args: any[]) =>
+            args[0] === '../oci/ociService' || args[0] === '../../spdxRepository' ? {} : load.apply(Module, args));
+        vi.spyOn(oci, 'resolveAndFetchRawBom').mockResolvedValue(sbom('raw-deep', [chain(65)]));
+        const error = vi.spyOn(logger, 'error');
+
+        const answer = await (resolvers as any).Query[query](null, { id: bom.serialNumber, org: TEST_ORG_UUID })
+            .then(() => 'read', (e: any) => e.message);
+        expect(answer).toContain('nests components more than 64 levels deep');
 
         const lines = error.mock.calls.filter((c: any[]) => String(c[1]).includes('nests components too deep'));
         expect(lines.map((c: any[]) => c[0])).toStrictEqual([{ bomUuid: row.uuid, maxLevel: 64 }]);
@@ -270,8 +338,17 @@ describe('the merge of SBOMs that nest components', () => {
 
     it.each(both)('%s, equal nested entries of two inputs without a bom-ref: the merge is valid', async (structure) => {
         const plainEntry = { type: 'library', name: 'same', version: '1' };
-        const { names } = await merge([sbom('e1', [lib('shared', [plainEntry])]), sbom('e2', [lib('shared', [plainEntry])], { rootHolds: [plainEntry] })], structure);
+        const merged = merge([sbom('e1', [lib('shared', [plainEntry])]), sbom('e2', [lib('shared', [plainEntry])], { rootHolds: [plainEntry] })], structure);
+        expect(await merged.then(() => 'merged', (e) => e.message)).toBe('merged');
+        const { names } = await merged;
         expect(names).toContain('same');
+    });
+
+    it.each(both)('%s, equal nested entries with an empty name, which get no bom-ref: the merge is valid', async (structure) => {
+        const nameless = { type: 'library', name: '' };
+        const merged = merge([sbom('n1', [lib('shared', [nameless])]), sbom('n2', [lib('other', [lib('shared', [nameless])])])], structure);
+        expect(await merged.then(() => 'merged', (e) => e.message)).toBe('merged');
+        expect(walkComponents((await merged).bom).filter((e) => e.component.name === '')).toHaveLength(1);
     });
 
     it.each(both)('%s, two packages under one bom-ref: both are there', async (structure) => {
@@ -299,7 +376,9 @@ describe('the merge of SBOMs that nest components', () => {
         });
         const wanted = new Set(walkComponents({ components }).map((e) => e.component.name));
         // One document has each bom-ref once, so the chains come from three inputs.
-        const { names, deepest } = await merge(components.map((c, i) => sbom(`chain-${i}`, [c])), structure);
+        const merged = merge(components.map((c, i) => sbom(`chain-${i}`, [c])), structure);
+        expect(await merged.then(() => 'merged', (e) => e.message)).toBe('merged');
+        const { names, deepest } = await merged;
         expect([...wanted].filter((name) => !names.includes(name))).toStrictEqual([]);
         expect(deepest).toBe(64);
     });

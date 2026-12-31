@@ -39,6 +39,19 @@ describe('the enrichment of nested components', () => {
         ]);
     });
 
+    it('answers the whole document of the command, its root included, with the tree of the source', () => {
+        const sent = flatForEnrichment(source())!;
+        const answer = answerTo(sent);
+        answer.serialNumber = 'urn:uuid:answered';
+        answer.metadata.component.licenses = [{ license: { id: 'ISC' } }];
+        const tree = withEnrichedComponents(sent, answerTo(sent));
+        expect(withEnrichedComponents(sent, answer)).toStrictEqual({
+            ...tree,
+            serialNumber: 'urn:uuid:answered',
+            metadata: { component: { ...tree.metadata.component, licenses: [{ license: { id: 'ISC' } }] } }
+        });
+    });
+
     it('takes what a component holds from the document, never from the answer', () => {
         const sent = flatForEnrichment(source())!;
         const answer = answerTo(sent);
