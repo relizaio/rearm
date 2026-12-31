@@ -15,21 +15,21 @@ type: application
 # This is the chart version. This version number should be incremented each time you make changes
 # to the chart and its templates, including the app version.
 # Versions are expected to follow Semantic Versioning (https://semver.org/)
-version: 0.1.5
+version: 0.1.7
 
 # This is the version number of the application being deployed. This version number should be
 # incremented each time you make changes to the application. Versions are not expected to
 # follow Semantic Versioning. They should reflect the version the application is using.
 # It is recommended to use it with quotes.
-appVersion: "5.1.0"
+appVersion: "5.2.3"
 
 dependencies:
 - name: dependency-track
   # Pinned exactly, and the image digests in values.yaml must move together
-  # with this version. 2.3.0 tracks Dependency-Track 5.1.0; relative to
-  # 2.0.0-rc.3 the only template/values change upstream is the new
-  # fileStorage.s3.credentials.source (static|aws) option, which this wrapper
-  # doesn't use -- none of the integration points (service names, frontend
-  # nginx templates, database/KEK secret wiring) changed.
-  version: "2.3.0"
+  # with this version. 2.12.0 tracks Dependency-Track 5.2.3; relative to
+  # 2.3.0 this wrapper's rendered output changes only in version labels,
+  # images and `appProtocol: http` on the services -- none of the integration
+  # points (service names, frontend nginx templates, database/KEK secret
+  # wiring) changed.
+  version: "2.12.0"
   repository: "https://dependencytrack.github.io/helm-charts"
