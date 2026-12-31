@@ -9,6 +9,8 @@ import {
     BEAR_HOLD_MESSAGE, BEAR_HOLD_TITLE, BEAR_HOLD_LABEL
 } from './bearEnrichmentHold'
 import { proSchema } from './schemaDriftSupport'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 /**
  * FDAW-540 architecture test 4: the loader answers the server's true / false and null otherwise (never
@@ -85,5 +87,16 @@ describe('the BEAR wait texts (FDAW-540)', () => {
 describe('the query against the Pro schema (FDAW-540, skipped if absent)', () => {
     it.runIf(proSchema)('(e) validates against Pro', () => {
         expect(validate(proSchema as GraphQLSchema, ENRICHMENT_WAITS_FOR_BEAR_QUERY).map((e) => e.message)).toEqual([])
+    })
+})
+
+describe('one BEAR hold rule (FDAW-583)', () => {
+    const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+
+    it('releaseScanStatus.ts and ReleaseView.vue decide the hold through waitsForBear only', () => {
+        const status = read('./releaseScanStatus.ts')
+        expect(status).toContain('waitsForBear(artifacts, bearHold)')
+        expect(status).not.toContain('bearHold === true')
+        expect(read('../components/ReleaseView.vue')).not.toContain('bearHold.value === true')
     })
 })

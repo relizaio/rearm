@@ -1,7 +1,8 @@
 /**
  * FDAW-511: what the Dependency-Track card and the Synchronize answer show about the organization's API key.
- * The backend's dependencyTrackKeyState query answers whether Dependency-Track refused the key on the last call
- * ReARM made, with a message it builds; null when no integration is configured or the backend predates the query.
+ * The backend's dependencyTrackKeyState query answers the refusal of that key ReARM stored from one of its calls and has
+ * not cleared (a stored 401 by any accepted call, a stored 403 by a success of the same call), with a message it builds;
+ * null when no integration is configured or the backend predates the query.
  */
 /** FDAW-543: the call Dependency-Track refused, as the backend's DependencyTrackKeyCall enum sends it. */
 export type DependencyTrackKeyCall = 'KEY_CHECK' | 'SUBMIT' | 'INGEST' | 'FINDINGS_RESYNC'
@@ -21,6 +22,9 @@ export interface DtrackKeyState {
  * FDAW-526: what a release page says about a stored refusal (the Explain scan status panel, the Scan blocked
  * pills): the release-page sentence, else the card's, else a fixed line; null when no refusal is stored.
  */
+/** FDAW-583: the label of a scan blocked by a stored key refusal (release badges and artifact pills). */
+export const SCAN_BLOCKED_LABEL = 'Scan blocked'
+
 export function scanBlockedText (state: DtrackKeyState | null | undefined): string | null {
     if (state?.rejected) {
         return state.scanMessage || state.message || 'Dependency-Track refused the organization\'s API key.'

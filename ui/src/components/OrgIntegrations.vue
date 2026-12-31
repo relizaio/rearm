@@ -893,6 +893,7 @@ import {
 import { useNotification, NotificationType } from 'naive-ui'
 import { hiddenCharacterTextAnyLength, visibleAddress } from '@/utils/emailAddresses'
 import { dtrackCardStatus, syncAnswer, DtrackKeyState } from '@/utils/dtrackKeyState'
+import { fetchDtrackKeyState } from '@/utils/dtrackKeyStateQuery'
 
 const props = defineProps<{
     orguuid: string
@@ -2478,25 +2479,14 @@ async function loadDtrackVersion(cachePolicy: FetchPolicy) {
     }
 }
 
-// FDAW-511: whether Dependency-Track refused the org's API key on the last call ReARM made. The card reads
+// FDAW-511: the refusal of the org's Dependency-Track API key that ReARM stored from one of its calls and has not cleared
+// (a stored 401 is cleared by any accepted call, a stored 403 only by a success of the same call). The card reads
 // "Key refused" with the server's message while it is stored; null (no integration, or an older backend
 // without the query) reads as Active, as before.
 const dtrackKeyState: Ref<DtrackKeyState | null> = ref(null)
 
 async function loadDtrackKeyState(cachePolicy: FetchPolicy) {
-    try {
-        const resp = await graphqlClient.query({
-            query: gql`
-                query dependencyTrackKeyState($org: ID!) {
-                    dependencyTrackKeyState(org: $org) { rejected httpStatus rejectedAt during message }
-                }`,
-            variables: { org: orguuid.value },
-            fetchPolicy: cachePolicy
-        })
-        dtrackKeyState.value = resp.data?.dependencyTrackKeyState ?? null
-    } catch (err) {
-        dtrackKeyState.value = null
-    }
+    dtrackKeyState.value = await fetchDtrackKeyState(orguuid.value, cachePolicy)
 }
 
 async function loadCiIntegrations(useCache: boolean) {
