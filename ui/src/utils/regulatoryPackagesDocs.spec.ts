@@ -605,3 +605,22 @@ describe('FDAW-370: the methods statement names the findings on development tool
         expect(s).not.toContain('not in the shipped device')
     })
 })
+
+// CBOM-29 (CBOM-6 4.4 test 3): the pages say that components of type cryptographic-asset are not judged by the
+// component checks and not counted by the export's counts.
+describe('CBOM-29: cryptographic assets in the scoring and export pages', () => {
+    it('sbom-scoring.md says cryptographic-asset components are not judged', () => {
+        const scoring = doc('sbom-scoring.md')
+        const paragraph = scoring.split('\n\n').find(p => p.includes('`cryptographic-asset`')) as string
+        expect(paragraph).toBeDefined()
+        const text = paragraph.replace(/\n/g, ' ')
+        expect(text).toContain('not judged by any component check')
+        expect(text).toContain('FDA checker rule set 4')
+    })
+
+    it("exporting-compliance-artifacts.md's counts paragraph leaves cryptographic-asset nodes out", () => {
+        const paragraph = exporting.split('\n\n').find(p => p.startsWith('With `derived-non-attested-current-state` the document also carries three counts')) as string
+        expect(paragraph).toBeDefined()
+        expect(paragraph.replace(/\n/g, ' ')).toContain('except nodes of type `cryptographic-asset`')
+    })
+})

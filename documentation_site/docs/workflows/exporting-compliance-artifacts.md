@@ -316,7 +316,10 @@ other options, **Leave out file components** included, apply to the score as to 
 
 The `fda-premarket` support checks (level of support and end of support) do not judge files, cryptographic
 assets, data, machine-learning models or devices: those components are not software packages a
-supplier supports, and the report says how many it skipped.
+supplier supports, and the report says how many it skipped. From the scoring engine that reports FDA
+checker rule set 4, no other component check of the `cisa-2026`, `ntia-2021` and `fda-premarket`
+profiles judges cryptographic assets either: each such check says how many it skipped, and the other
+four types are judged by those checks as before.
 
 ### Signing the export
 
@@ -552,7 +555,8 @@ With `derived-non-attested-current-state` the document also carries three counts
 `metadata.properties`, as decimal strings, written even when 0. A component is identified when it
 has a purl, or a purl-shaped `bom-ref` (some tools, Trivy for Go's `stdlib` for example, put the
 purl only there), or a cpe. Every component node is counted, nested ones and `metadata.component`
-included.
+included, except nodes of type `cryptographic-asset`, which are in none of the three counts unless
+they are the organization's own.
 
 | Property | Meaning |
 |---|---|

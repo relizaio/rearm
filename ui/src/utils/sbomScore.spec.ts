@@ -162,6 +162,47 @@ describe('the per-check skip fields', () => {
     })
 })
 
+// CBOM-29 (CBOM-6 4.4 test 1): since FDA checker rule set 4 every component check of a profile carries the
+// skip fields for components of type cryptographic-asset (rearm-cli 2026-12-cbom at 476f406 on full.types.cdx.json).
+describe('the per-check skip fields of an FDA checker rule set 4 report', () => {
+    const SUPPORT = ['fda.component.support-level', 'fda.component.end-of-support']
+    const raw = fixtureText('crypto-assets')
+    const report = parseSbomScoreReport(raw)
+    const checksOf = (key: string) => report.profiles.find(p => p.key === key)!.checks
+    const check = (key: string, id: string) => checksOf(key).find(c => c.id === id)!
+
+    it('reads 1 cryptographic-asset on the completeness checks and 2 on the support checks', () => {
+        expect(report.profiles.map(p => p.key)).toEqual(['cisa-2026', 'fda-premarket'])
+        for (const [key, id] of [['fda-premarket', 'fda.baseline.supplier-name'], ['cisa-2026', 'cisa-2026.component-name']]) {
+            const c = check(key, id)
+            expect(c.componentsSkipped, id).toBe(1)
+            expect(c.skippedTypes, id).toEqual(['cryptographic-asset'])
+        }
+        for (const id of SUPPORT) {
+            const c = check('fda-premarket', id)
+            expect(c.componentsSkipped, id).toBe(2)
+            expect(c.skippedTypes, id).toEqual(['cryptographic-asset', 'file'])
+        }
+    })
+
+    it('carries no skip field on a DOCUMENT check', () => {
+        const documentChecks = report.profiles.flatMap(p => p.checks).filter(c => c.scope === 'DOCUMENT')
+        expect(documentChecks.length).toBeGreaterThan(0)
+        for (const c of documentChecks) {
+            expect(c.componentsSkipped, c.id).toBeUndefined()
+            expect(c.skippedTypes, c.id).toBeUndefined()
+        }
+    })
+
+    it('names FDA checker rule set 4', () => {
+        expect(fdaRuleSetOf(raw)).toBe('4')
+    })
+
+    it('is not one of the pre-SCORE-10 goldens', () => {
+        expect(GOLDENS).not.toContain('crypto-assets')
+    })
+})
+
 // FDAW-126 3.4 (row 10): the FDA checker rule set a report's one fda profile names, and the re-run dialog's
 // headers built from it.
 describe('fdaRuleSetOf and checkRerunHeader', () => {

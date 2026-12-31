@@ -225,6 +225,37 @@ describe('SbomScoreReport skipped entries per check', () => {
         w.unmount()
     })
 
+    // CBOM-29 (CBOM-6 4.4 test 2): an FDA checker rule set 4 report (rearm-cli 2026-12-cbom at 476f406).
+    it('shows the cryptographic-asset line on every component check of a rule set 4 report', async () => {
+        const CRYPTO_LINE = '1 component of type cryptographic-asset not counted (not software packages)'
+        const CISA = ['cisa-2026.component-name', 'cisa-2026.component-version', 'cisa-2026.component-producer',
+            'cisa-2026.component-identifiers', 'cisa-2026.component-hash-algorithm', 'cisa-2026.component-hash-value',
+            'cisa-2026.component-license']
+        const FDA = ['fda.baseline.supplier-name', 'fda.baseline.component-name', 'fda.baseline.version-string',
+            'fda.baseline.component-hash', 'fda.baseline.unique-identifier']
+        const expectOneLine = (w: ReturnType<typeof mountReport>, id: string) => {
+            const lines = rowOf(w, id).findAll('.sbom-score-skipped')
+            expect(lines, id).toHaveLength(1)
+            expect(lines[0].text(), id).toBe(CRYPTO_LINE)
+        }
+        const w = mountReport('crypto-assets')
+        const tabs = w.findAll('.n-tabs-tab[data-name]')
+        expect(tabs.map(t => t.text())).toEqual(['CISA Minimum Elements for an SBOM (2026)', 'FDA Premarket SBOM (2026)'])
+        for (const id of CISA) expectOneLine(w, id)
+
+        await tabs[1].trigger('click')
+        await flushPromises()
+        for (const id of FDA) expectOneLine(w, id)
+
+        await w.find('[data-testid="sbom-score-structure"]').find('.n-collapse-item__header-main').trigger('click')
+        await flushPromises()
+        const structureRows = bodyRows(w, 'sbom-score-structure-checks')
+        expect(structureRows.length).toBeGreaterThan(0)
+        for (const r of structureRows) expect(r.findAll('.sbom-score-skipped')).toHaveLength(0)
+        expect(w.find('[data-testid="sbom-score-header"]').text()).not.toContain('skipped')
+        w.unmount()
+    })
+
     it('puts the skip lines before the note and the remedy of a FAIL', () => {
         const w = mountEdited('fda.cdx', r => {
             const c = r.profiles[0].checks.find((x: any) => x.id === 'fda.component.support-level')
