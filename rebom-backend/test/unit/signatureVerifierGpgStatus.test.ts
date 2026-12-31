@@ -3,15 +3,19 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 // childProcess.ts captures spawn at load, so it is patched before any import runs. gpg gets a
 // stand-in child (an event emitter with stdin, stdout and stderr and no process) that answers with
 // the texts and the exit code of the case: importAnswer for --import, verifyAnswer for --verify.
+// With startError the start itself throws. With exitFirst the texts come after the exit event and
+// before the close event. A list in stderr is sent piece by piece.
 const fake = vi.hoisted(() => {
     const cp = (process as any).getBuiltinModule('node:child_process');
     const { EventEmitter } = (process as any).getBuiltinModule('node:events');
+    const { statSync } = (process as any).getBuiltinModule('node:fs');
     const original = cp.spawn;
-    type Answer = { stdout?: string, stderr?: string, code: number | null };
+    type Answer = { stdout?: string, stderr?: string | string[], code: number | null, startError?: string, exitFirst?: boolean };
     const state = {
         cp,
         original,
         steps: [] as string[],
+        homeModes: [] as number[],
         importAnswer: { code: 0 } as Answer,
         verifyAnswer: { code: 0 } as Answer
     };
@@ -20,17 +24,28 @@ const fake = vi.hoisted(() => {
         const isImport = args.includes('--import');
         state.steps.push(isImport ? 'import' : 'verify');
         const answer = isImport ? state.importAnswer : state.verifyAnswer;
+        if (answer.startError) throw new Error(answer.startError);
+        state.homeModes.push(statSync(options.env.GNUPGHOME).mode & 0o777);
         const child: any = new EventEmitter();
         child.stdin = { write: () => true, end: () => undefined };
         child.stdout = new EventEmitter();
         child.stderr = new EventEmitter();
         child.kill = () => true;
         const signal = answer.code === null ? 'SIGKILL' : null;
-        setImmediate(() => {
+        const send = () => {
             if (answer.stdout) child.stdout.emit('data', Buffer.from(answer.stdout));
-            if (answer.stderr) child.stderr.emit('data', Buffer.from(answer.stderr));
-            child.emit('exit', answer.code, signal);
-            child.emit('close', answer.code, signal);
+            for (const piece of [answer.stderr ?? []].flat()) child.stderr.emit('data', Buffer.from(piece));
+        };
+        const end = (event: string) => child.emit(event, answer.code, signal);
+        setImmediate(() => {
+            if (answer.exitFirst) {
+                end('exit');
+                setImmediate(() => { send(); end('close'); });
+                return;
+            }
+            send();
+            end('exit');
+            end('close');
         });
         return child;
     };
@@ -73,6 +88,7 @@ const verifyGpg = () => verifySignature({ format: 'GPG', ...INPUT });
 
 beforeEach(() => {
     fake.steps.length = 0;
+    fake.homeModes.length = 0;
     fake.importAnswer = { code: 0 };
     fake.verifyAnswer = { code: 0 };
 });
@@ -118,7 +134,9 @@ describe('T-6790 the verdict for each status text of gpg', () => {
         { words: 'EXPKEYSIG VALIDSIG', code: 1, verdict: 'KEY_EXPIRED' },
         { words: 'REVKEYSIG VALIDSIG KEYREVOKED', code: 1, verdict: 'KEY_REVOKED' },
         { words: 'KEYEXPIRED SIGEXPIRED GOODSIG VALIDSIG', code: 0, verdict: 'VERIFIED' },
-        { words: 'KEYREVOKED GOODSIG VALIDSIG', code: 0, verdict: 'VERIFIED' }
+        { words: 'KEYREVOKED GOODSIG VALIDSIG', code: 0, verdict: 'VERIFIED' },
+        { words: 'REVKEYSIG', code: 0, verdict: 'KEY_REVOKED' },
+        { words: 'EXPKEYSIG', code: 0, verdict: 'KEY_EXPIRED' }
     ];
     const rows = cases.map((c, i) => ({ ...c, name: `case ${String(i + 1).padStart(2, '0')}: ${c.words || 'no status'}, exit code ${c.code ?? 'none'}` }));
 
@@ -176,6 +194,91 @@ describe('T-6790 the verdict for each status text of gpg', () => {
         fake.verifyAnswer = { stdout: `[GNUPG:] GOODSIG ${KEY_ID.toLowerCase()} case\n`, code: 0 };
 
         expect((await verifyGpg()).matchedFingerprint).toBe(KEY_ID);
+    });
+});
+
+describe('only a line in the form gpg writes counts as a status', () => {
+    it.each([
+        { name: 'no space after the prefix', line: `[GNUPG:]GOODSIG ${KEY_ID} case` },
+        { name: 'a tab instead of the prefix space', line: `[GNUPG:]\tGOODSIG ${KEY_ID} case` },
+        { name: 'two spaces after the prefix', line: `[GNUPG:]  GOODSIG ${KEY_ID} case` },
+        { name: 'the prefix in lower case', line: `[gnupg:] GOODSIG ${KEY_ID} case` },
+        { name: 'the status word in lower case', line: `[GNUPG:] goodsig ${KEY_ID} case` },
+        { name: 'a tab after the status word', line: `[GNUPG:] GOODSIG\t${KEY_ID} case` },
+        { name: 'a carriage return after the word', line: '[GNUPG:] EXPKEYSIG\r' }
+    ])('$name: ERRORED, no signature counted', async ({ line }) => {
+        fake.verifyAnswer = { stdout: `${line}\n`, code: 0 };
+
+        expect(await verifyGpg()).toStrictEqual({ verdict: 'ERRORED', matchedFingerprint: undefined, details: `${NOT_ONE}\n${line.trim()}` });
+    });
+});
+
+describe('the whole standard output is read', () => {
+    const further = (count: number) => Array.from({ length: count }, (_, i) => `[GNUPG:] NOTATION_NAME n${i}@example.invalid\n`).join('');
+    const long = `[GNUPG:] NOTATION_DATA ${'x'.repeat(500)}\n`.repeat(12);
+
+    it.each([
+        { name: 'after GOODSIG and 30 further lines', stdout: `${LINE.NEWSIG}\n${LINE.GOODSIG}\n${further(30)}${LINE.BADSIG}\n` },
+        { name: 'beyond 4096 characters of output', stdout: `${LINE.GOODSIG}\n${long}${LINE.BADSIG}\n` },
+        { name: 'on a last line without a line end', stdout: `${LINE.GOODSIG}\n${LINE.BADSIG}` },
+        { name: 'as the only line', stdout: `${LINE.BADSIG}\n` }
+    ])('BADSIG $name: INVALID_SIGNATURE', async ({ stdout }) => {
+        fake.verifyAnswer = { stdout, code: 0 };
+
+        expect(await verifyGpg()).toStrictEqual({ verdict: 'INVALID_SIGNATURE', matchedFingerprint: undefined, details: stdout.trim() });
+    });
+
+    it('a good signature among 45 further status lines: VERIFIED', async () => {
+        const stdout = `${LINE.NEWSIG}\n${LINE.GOODSIG}\n${further(45)}${LINE.VALIDSIG}\n`;
+        fake.verifyAnswer = { stdout, code: 0 };
+
+        expect(await verifyGpg()).toStrictEqual({ verdict: 'VERIFIED', matchedFingerprint: KEY_ID, details: stdout.trim() });
+    });
+
+    it('texts that come after the exit event and before the close event are read', async () => {
+        fake.verifyAnswer = { stdout: statusText('GOODSIG'), code: 0, exitFirst: true };
+
+        expect((await verifyGpg()).verdict).toBe('VERIFIED');
+    });
+
+    it('standard error that comes in two pieces is whole in the details', async () => {
+        fake.verifyAnswer = { stdout: statusText('GOODSIG'), stderr: ['gpg: one\n', 'gpg: two\n'], code: 0 };
+
+        expect((await verifyGpg()).details).toBe(`${LINE.GOODSIG}\n\ngpg: one\ngpg: two`);
+    });
+});
+
+describe('around the two steps of gpg', () => {
+    it.each([
+        { step: 'import', steps: ['import'] },
+        { step: 'verify', steps: ['import', 'verify'] }
+    ])('the $step step cannot start: ERRORED with the message of the error', async ({ step, steps }) => {
+        const failing = { code: 0, startError: `the ${step} step did not start` };
+        fake.verifyAnswer = { stdout: statusText('GOODSIG VALIDSIG'), code: 0 };
+        if (step === 'import') fake.importAnswer = failing;
+        else fake.verifyAnswer = failing;
+
+        // a rejected call becomes the result, so that the comparison below reports it
+        const result = await verifyGpg().catch((error: Error) => error);
+
+        expect(result).toStrictEqual({ verdict: 'ERRORED', details: failing.startError });
+        expect(fake.steps).toStrictEqual(steps);
+    });
+
+    it.each([
+        { name: 'empty', trustStore: '' },
+        { name: 'blank', trustStore: ' \n\t\n' }
+    ])('a trust store that is $name: UNKNOWN_KEY and gpg is not started', async ({ trustStore }) => {
+        const result = await verifySignature({ format: 'GPG', ...INPUT, trustStoreB64: b64(trustStore) });
+
+        expect(result).toStrictEqual({ verdict: 'UNKNOWN_KEY', details: 'Empty GPG keyring \u2014 no enrolled GPG keys for org' });
+        expect(fake.steps).toStrictEqual([]);
+    });
+
+    it('both steps run with a home directory of mode 0700', async () => {
+        await verifyGpg();
+
+        expect(fake.homeModes).toStrictEqual([0o700, 0o700]);
     });
 });
 
