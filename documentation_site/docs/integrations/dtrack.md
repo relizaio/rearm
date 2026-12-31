@@ -199,11 +199,11 @@ Internal Dependency-Track scan profile, instance default: version 1: vulnerabili
 ```
 
 ### Who uses it
-An organization uses an internal instance if it is assigned to that instance and has no external Dependency-Track integration. Global administrators assign organizations in System Settings (`/sysSettings`), under `Internal Dependency-Track`. ReARM shows each organization only its own results.
+An organization that never had an external Dependency-Track integration uses the internal instance from the moment one is assigned to it. An organization that has an integration, or had one and deleted it, uses the internal instance only after `Use the internal Dependency-Track` is pressed on its Integrations page, also when the instance is assigned later or by itself. Deleting the integration stops its scanning and does not switch it: see [Moving from your own Dependency-Track](#moving-from-your-own-dependency-track-to-the-internal-one). Global administrators assign organizations in System Settings (`/sysSettings`), under `Internal Dependency-Track`. ReARM shows each organization only its own results.
 
-- **An installation with one organization** needs no assignment by hand: ReARM assigns the instance named `default` to it, and System Settings shows `(assigned automatically: the only organization)`. ReARM decides this once, as soon as the instance is configured and an organization is in use. If several organizations are in use at that moment, it assigns none. It does not assign organizations that are created later. The built-in organization `User Organization` counts as in use only when it has a user or a component.
+- **An installation with one organization** needs no assignment by hand: ReARM assigns the instance named `default` to it, and System Settings shows `(assigned automatically: the only organization)`. ReARM decides this once, as soon as the instance is configured and an organization is in use. If several organizations are in use at that moment, it assigns none. It does not assign organizations that are created later. The built-in organization `User Organization` counts as in use only when it has a user or a component. If the organization has an external Dependency-Track, or had one, it is scanned on the instance only after `Use the internal Dependency-Track` is pressed.
 - **Exclusive or shared.** An instance is `Exclusive` at first: one organization can use it. A global administrator can set it to `Shared`, and several organizations can then use it. See [Sharing an instance](#sharing-an-instance).
-- **An organization without an instance** is not scanned, unless it has an external Dependency-Track. Its administrators see a warning in ReARM, and System Settings lists it as not scanned. A global administrator can assign it an instance, or an organization administrator can connect an [external Dependency-Track](#using-an-external-dependency-track-instead).
+- **An organization without an instance** is not scanned, unless it has an external Dependency-Track. Its administrators see a warning in ReARM, and System Settings lists it as not scanned. A global administrator can assign it an instance, or an organization administrator can connect an [external Dependency-Track](#using-an-external-dependency-track-instead). If it had an external Dependency-Track before, the assignment alone does not start the scanning: one of its administrators then presses `Use the internal Dependency-Track`.
 - **ReARM Community Edition** has one organization, `User Organization`. It gets the instance `default` by itself once it has a user or a component. `Assign organization` lists no organization there, so do not set the instance to shared before it is assigned, and do not remove the assignment: it cannot be given back in System Settings.
 
 ::: tip Where people can register themselves
@@ -242,9 +242,9 @@ These buttons are at each instance in System Settings. ReARM says what a change 
 
 What happens to scanning:
 
-- **Assigned or moved.** The organization's SBOM data is uploaded to the new instance and scanned there. Findings stay visible until the new results replace them.
+- **Assigned or moved.** The organization's SBOM data is uploaded to the new instance and scanned there. Findings stay visible until the new results replace them. This does not happen by itself for an organization that has an external Dependency-Track, or had one and has not pressed `Use the internal Dependency-Track` since.
 - **Removed.** The organization is not scanned any more, unless it has an external Dependency-Track. Findings already stored stay and are no longer updated.
-- **External Dependency-Track.** An organization that has one can be assigned an instance too. It uses the instance only once the external integration is deleted.
+- **External Dependency-Track.** An organization that has one can be assigned an instance too. It goes on using the external one until one of its administrators presses `Use the internal Dependency-Track`. Deleting the external integration does not switch it.
 
 What happens to the [license policy](#license-policy):
 
@@ -377,16 +377,22 @@ An organization that needs package rules nobody else's administrators can read o
 ### Using an external Dependency-Track instead
 An organization administrator clicks `Use an external Dependency-Track instead` on the Dependency-Track card, or `Add` if the organization has no instance, and fills in the form as described in [ReARM Part](#rearm-part). The organization's SBOM data is then uploaded to the external instance, and the organization no longer uses the internal one. An assignment to an internal instance stays, for the time after the external integration.
 
-**Deleting the external integration.** What follows depends on the assignment, and ReARM says it before it deletes the integration:
+**Deleting the external integration stops scanning,** whether or not the organization is assigned to an internal instance. ReARM says so before it deletes the integration.
 
-- **The organization is assigned to an internal instance.** It uses that instance from then on, as soon as the instance is ready, and its SBOM data is uploaded there. Findings the external instance reported can disappear from the organization's releases, because the internal instance does not find everything: see [What it finds, and what it misses](#what-it-finds-and-what-it-misses).
-- **It is not assigned to one.** Scanning stops until a global administrator assigns an instance or an external Dependency-Track is connected again. Findings already stored stay and are no longer updated.
+- Findings already stored stay and are no longer updated.
+- Nothing scans the organization until an integration is entered again, or an administrator of the organization presses `Use the internal Dependency-Track`. That button is there only if an internal instance is assigned.
+- Projects on the external Dependency-Track are not removed.
 
-Projects on the external Dependency-Track are not removed in either case.
+**To change the address or the key,** delete the integration and add it again. Note the address before you delete, because ReARM does not show it, and have a key at hand. In between the organization is not scanned, and nothing is uploaded to the internal instance.
 
-An organization cannot turn off scanning by its internal instance itself. A global administrator can remove the organization's assignment in System Settings; the organization is then not scanned by an internal Dependency-Track.
+**Turning scanning off.** An administrator of an organization that uses an external Dependency-Track turns its scanning off by deleting the integration. For an organization that uses an internal instance, a global administrator removes the assignment in System Settings. Findings stored so far stay. Release rules, approvals and exported vulnerability reports go on using them, and new vulnerabilities are not found.
 
 ReARM does not accept an external integration whose URL points at an internal instance, or whose URL does not have the form given in [ReARM Part](#rearm-part), and answers `This Dependency-Track URL is not allowed.` An integration that was stored with such a URL is shown as stopped, and the organization is not scanned until the integration is replaced.
+
+### Moving from your own Dependency-Track to the internal one
+An organization that uses its own Dependency-Track moves to the internal instance when one of its administrators presses `Use the internal Dependency-Track` on the Dependency-Track card of its Integrations page. The button is there if an internal instance is assigned to the organization. ReARM then removes the integration and uploads the organization's SBOM data to the internal instance. It copies nothing from your Dependency-Track, and it neither stops nor changes it because of the move.
+
+Findings and license violations can differ afterwards. [Moving to the Internal Dependency-Track](/integrations/dtrackMove) says what will differ, how to carry your license policies over before the move, how to compare the result, and how to go back.
 
 ### When an instance is refused
 ReARM uses an internal instance only if it was new at first contact, and only as long as its own API key works. Otherwise the state in System Settings is `QUARANTINED`, with the reason, and no organization is scanned through the instance until it is reset. A common cause is that somebody logged in to the instance or changed its password before ReARM did. If you did not do that, find out who did before you reset the instance.

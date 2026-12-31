@@ -1,0 +1,66 @@
+[
+ {
+  "uuid": "50b6c527-232c-5954-a386-da0ed7fc57e4",
+  "licenseId": "MIT",
+  "name": "License MIT",
+  "isOsiApproved": false,
+  "isFsfLibre": false,
+  "isCustomLicense": false
+ },
+ {
+  "uuid": "fabbe19b-63f4-571b-9100-313837728564",
+  "licenseId": "Apache-2.0",
+  "name": "License Apache-2.0",
+  "isOsiApproved": false,
+  "isFsfLibre": false,
+  "isCustomLicense": false
+ },
+ {
+  "uuid": "5abd483c-ca04-57b6-8ea0-d0cccd089ab2",
+  "licenseId": "GPL-3.0-only",
+  "name": "License GPL-3.0-only",
+  "isOsiApproved": false,
+  "isFsfLibre": false,
+  "isCustomLicense": false
+ },
+ {
+  "uuid": "2a55d6e6-ea8f-5f2d-9790-e2f59028ecdc",
+  "licenseId": "AGPL-3.0-only",
+  "name": "License AGPL-3.0-only",
+  "isOsiApproved": false,
+  "isFsfLibre": false,
+  "isCustomLicense": false
+ },
+ {
+  "uuid": "72d8b2c0-1677-544d-a61b-8ba4c16c48e1",
+  "licenseId": "BSD-3-Clause",
+  "name": "License BSD-3-Clause",
+  "isOsiApproved": false,
+  "isFsfLibre": false,
+  "isCustomLicense": false
+ },
+ {
+  "uuid": "7a51dc35-b134-58e8-8b80-ded398f75fbb",
+  "licenseId": "SSPL-1.0",
+  "name": "License SSPL-1.0",
+  "isOsiApproved": false,
+  "isFsfLibre": false,
+  "isCustomLicense": false
+ },
+ {
+  "uuid": "fd13c835-4bf4-5760-8948-5c9812616504",
+  "licenseId": "LicenseRef-example",
+  "name": "Example Internal License",
+  "isOsiApproved": false,
+  "isFsfLibre": false,
+  "isCustomLicense": true
+ },
+ {
+  "uuid": "4798a343-2b09-5be2-b56b-8d4946c1f53a",
+  "licenseId": null,
+  "name": "Bad\u0007Name",
+  "isOsiApproved": false,
+  "isFsfLibre": false,
+  "isCustomLicense": true
+ }
+]

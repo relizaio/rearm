@@ -1,0 +1,100 @@
+[
+ {
+  "uuid": "091d991e-816d-50cc-bced-82775d6738d7",
+  "name": "Copyleft",
+  "riskWeight": 0,
+  "licenses": [
+   {
+    "uuid": "5abd483c-ca04-57b6-8ea0-d0cccd089ab2",
+    "licenseId": "GPL-3.0-only",
+    "name": "License GPL-3.0-only",
+    "isOsiApproved": false,
+    "isFsfLibre": false,
+    "isCustomLicense": false
+   },
+   {
+    "uuid": "2a55d6e6-ea8f-5f2d-9790-e2f59028ecdc",
+    "licenseId": "AGPL-3.0-only",
+    "name": "License AGPL-3.0-only",
+    "isOsiApproved": false,
+    "isFsfLibre": false,
+    "isCustomLicense": false
+   }
+  ]
+ },
+ {
+  "uuid": "7a57cea7-be52-52a6-b962-610f6fbb7e31",
+  "name": "Permissive",
+  "riskWeight": 0,
+  "licenses": [
+   {
+    "uuid": "50b6c527-232c-5954-a386-da0ed7fc57e4",
+    "licenseId": "MIT",
+    "name": "License MIT",
+    "isOsiApproved": false,
+    "isFsfLibre": false,
+    "isCustomLicense": false
+   },
+   {
+    "uuid": "fabbe19b-63f4-571b-9100-313837728564",
+    "licenseId": "Apache-2.0",
+    "name": "License Apache-2.0",
+    "isOsiApproved": false,
+    "isFsfLibre": false,
+    "isCustomLicense": false
+   },
+   {
+    "uuid": "72d8b2c0-1677-544d-a61b-8ba4c16c48e1",
+    "licenseId": "BSD-3-Clause",
+    "name": "License BSD-3-Clause",
+    "isOsiApproved": false,
+    "isFsfLibre": false,
+    "isCustomLicense": false
+   }
+  ]
+ },
+ {
+  "uuid": "57dbea49-8ff2-575f-b77a-8d3efe51f634",
+  "name": "Empty",
+  "riskWeight": 0,
+  "licenses": []
+ },
+ {
+  "uuid": "6f415452-7d7f-555d-9b6e-8eb0ceae7c6e",
+  "name": "Mixed",
+  "riskWeight": 0,
+  "licenses": [
+   {
+    "uuid": "50b6c527-232c-5954-a386-da0ed7fc57e4",
+    "licenseId": "MIT",
+    "name": "License MIT",
+    "isOsiApproved": false,
+    "isFsfLibre": false,
+    "isCustomLicense": false
+   },
+   {
+    "uuid": "5abd483c-ca04-57b6-8ea0-d0cccd089ab2",
+    "licenseId": "GPL-3.0-only",
+    "name": "License GPL-3.0-only",
+    "isOsiApproved": false,
+    "isFsfLibre": false,
+    "isCustomLicense": false
+   }
+  ]
+ },
+ {
+  "uuid": "015fc383-538b-5a16-92e1-d97c8c3717ff",
+  "name": "Bad",
+  "riskWeight": 0,
+  "licenses": [
+   {
+    "uuid": "4798a343-2b09-5be2-b56b-8d4946c1f53a",
+    "licenseId": null,
+    "name": "Bad\u0007Name",
+    "isOsiApproved": false,
+    "isFsfLibre": false,
+    "isCustomLicense": true
+   }
+  ]
+ }
+]

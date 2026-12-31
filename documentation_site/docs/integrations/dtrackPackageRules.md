@@ -54,14 +54,14 @@ Global administrators [assign organizations to instances](/integrations/dtrack#a
 - **Sharing.** The rules stay when an instance is set to shared, and when it is set to exclusive with one organization on it. If it is set to exclusive without an organization, its rules are removed.
 
 ::: warning Removed rules cannot be brought back
-ReARM has no page that shows removed rules. Copy the rules of an organization before it moves from its own instance to a shared one, if they are still needed. The same goes for the rules of a shared instance without an organization, before you set it to exclusive. Rules that are kept for an organization without an instance cannot be copied: they are removed when it joins a shared instance. Give it an instance of its own first if you need them.
+ReARM has no page that shows removed rules. Copy the rules of an organization before it moves from its own instance to a shared one, if they are still needed: `Edit` at a rule shows its expression, the list does not. Copy them also before an instance is taken out of the deployment configuration: after that its rules cannot be read. They still move along if the organization is given another instance of its own. The same goes for the rules of a shared instance without an organization, before you set it to exclusive. Rules that are kept for an organization without an instance cannot be copied: they are removed when it joins a shared instance. Give it an instance of its own first if you need them.
 :::
 
-**An instance that another organization used before.** ReARM needs about a minute to apply the rules of the new organization, or to remove those of the earlier one, and longer while the state is `PENDING` or `FAILED`. Until then, and until the packages are checked again, releases of the new organization can show violations of the earlier rules, with their names. An organization that joins a shared instance can get new violations as well, and ReARM rules that read them act on them.
+**An instance that another organization used before.** ReARM needs about a minute to apply the rules of the new organization, or to remove those of the earlier one, and longer while the state is `PENDING` or `FAILED`. Until then, and until the packages are checked again, releases of the new organization can show violations of the earlier rules. They show no rule name. An organization that joins a shared instance can get new violations as well, and ReARM rules that read them act on them.
 
 ## Add a rule
 
-1. Click `Add rule` at the instance.
+1. Click `Add rule` below the rules.
 2. Fill in the form:
 
    | Field | What to enter |
