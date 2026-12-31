@@ -3,7 +3,9 @@ services:
     image: registry.relizahub.com/library/rearm-backend:26.12.6@sha256:8cca8c44cdb15621fc491f77af1983532fd98e6fc23bb5d96b7e858bbb2659e1
     # Legacy core.env kept for one release for backward compatibility --
     # prefer the OCI_* variables in .env (see .env.example).
+    # core.env.defaults holds the encryption password and salt of the backend; core.env, read after it, wins.
     env_file:
+     - path: ./core.env.defaults
      - path: ./core.env
        required: false
     environment:
