@@ -82,7 +82,28 @@ Every available setting is documented in the chart's [values file](https://githu
 
 ## Upgrading
 
-From chart versions that run `rearm-postgres` 0.1.3, the database moves to 0.1.7, which runs on a different operating system. Dependency-Track keeps working, but PostgreSQL logs `collation version mismatch` until a one-time step is run; see [Moving to rearm-postgres 0.1.7](/installation/#rearm-postgres-0-1-7) (pod `dtrack5-postgres-0`, container `dtrack5-postgres`).
+### Dependency-Track 5.1 to 5.2
+
+The chart now runs Dependency-Track 5.2.3. A normal `helm upgrade` is enough; database migrations run when the API server starts. PostgreSQL and the API server restart together, so the API server may restart once more before it is ready. Take a database backup first.
+
+Check these before you upgrade:
+
+- **Usernames that start with `svc:`** are now reserved, and the database migration fails if any exist. Rename or delete those users first.
+- **`allow-local-connections` settings** no longer exist, and the API server refuses to start if you set one through `extraEnv`. Use `DT_OUTBOUND_ALLOWED_DESTINATIONS` instead. By default the API server can reach public and private addresses, but not `localhost`.
+- **Restricted egress** must allow `index.crates.io`, which replaces `crates.io` for Cargo package metadata.
+- **BOM uploads** are limited to 100 MiB. Raise `DT_BOM_UPLOAD_MAX_SIZE_BYTES` if ReARM submits larger ones.
+- **`JAVA_OPTIONS`**, if you replace it, needs `-XX:-UseBASE64Intrinsics` added. `EXTRA_JAVA_OPTIONS` needs no change.
+
+After the upgrade:
+
+- If you use the ENISA EU KEV source, set its feed URL to `https://raw.githubusercontent.com/enisaeu/CNW/main/eukev/eukev.json` under **Administration > KEV Sources**. The old URL returns 404.
+- If you use OIDC and have your own client that calls the login endpoint, it must now send an ID token. Logins through the Dependency-Track UI are unaffected.
+
+These are the points most likely to matter with this chart. The full list is in the upstream [upgrade notes](https://dependencytrack.github.io/docs/next/guides/upgrading/).
+
+### PostgreSQL image
+
+From chart versions that run `rearm-postgres` 0.1.3, the database moves to 0.1.7 or later, which runs on a different operating system. Dependency-Track keeps working, but PostgreSQL logs `collation version mismatch` until a one-time step is run; see [Moving to rearm-postgres 0.1.7](/installation/#rearm-postgres-0-1-7) (pod `dtrack5-postgres-0`, container `dtrack5-postgres`).
 
 ## Connecting it to ReARM
 
