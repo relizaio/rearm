@@ -26,8 +26,9 @@ export interface SbomScoreCheck {
     ref: string
     remedy: string
     note: string
-    // Entries the engine left out of `total` (rearm-cli internal/bomscore check.go): on the
-    // two FDA support checks only, omitted at 0 and by engines older than the field.
+    // Entries the engine left out of `total` (rearm-cli internal/bomscore check.go), omitted at 0
+    // and by engines older than the field: on the two FDA support checks, and since FDA checker
+    // rule set 4 on every component check of a profile (components of type cryptographic-asset).
     // componentsSkipped and skippedTypes: components that are not software packages (SCORE-20).
     componentsSkipped?: number
     skippedTypes?: string[]

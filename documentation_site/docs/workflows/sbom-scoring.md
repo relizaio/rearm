@@ -148,6 +148,13 @@ A failed component check expands to the list of failing components (the purl or 
 sorted). The engine lists at most 20; a longer list is cut there and says "list truncated by the
 engine", while the Result column still counts every component.
 
+Components of type `cryptographic-asset` (an algorithm, a certificate, a key or a protocol) are not
+judged by any component check of the `cisa-2026`, `ntia-2021` and `fda-premarket` profiles: they
+neither pass nor fail, and under each check the report says how many were not counted, for example
+"1 component of type cryptographic-asset not counted (not software packages)". A document that holds
+only such components fails those checks, at 0/0. This holds from the scoring engine that reports FDA
+checker rule set 4; an older engine judges them like any other component.
+
 Component License on the nodes ReARM makes passes once a licence is declared for the release, its
 component or the organization (the check is presence-only: any SPDX expression, a LicenseRef- id
 included, passes); the uploaded roots the report still lists need the licence in the SBOM their

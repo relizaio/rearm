@@ -5,6 +5,10 @@
 // self is rearm-cli internal/bomscore/testdata/golden/fda.self.cdx.json copied unchanged at
 // e0ee130 (SCORE-59); it is not in GOLDENS, which pins the pre-SCORE-10 absence of `options`
 // and `input.componentsSkipped` that this newer golden carries (design SCORE-61 ADR-5).
+// crypto-assets is the report of a rearm built from rearm-cli branch 2026-12-cbom at 476f406 (FDA
+// checker rule set 4, CBOM-27), run as `rearm bomutils score --format json --profile cisa-2026
+// --profile fda-premarket --infile rebom-backend/test/fixtures/score/full.types.cdx.json` and copied
+// unchanged (CBOM-29, CBOM-6 3.7); it is not in GOLDENS either.
 import { readFileSync } from 'fs'
 import { join } from 'path'
 
