@@ -194,8 +194,9 @@ services:
         condition: on-failure
   rebom-backend:
     image: registry.relizahub.com/library/rebom-backend:0.30.2@sha256:e6baa32ba3b38a750d5fe03413cec58249618848ae9b82a15227de4756883c4a
-    # Legacy rebom.env kept for one release for backward compatibility --
-    # prefer the OCI_* variables in .env (see .env.example).
+    # rebom.env (optional) holds rebom's own settings, among them an own ENCRYPTION_PASSWORD and
+    # ENCRYPTION_SALT pair (README.md, Passwords and secrets). .env reaches rebom only through the
+    # variables mapped in the environment list below (see .env.example).
     env_file:
      - path: ./rebom.env
        required: false

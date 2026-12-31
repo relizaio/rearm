@@ -82,7 +82,7 @@ OCI_BUNDLED_REGISTRY_REPLICAS=0
 
 `OCI_REGISTRY_NAMESPACE` is the relative location inside the registry: for artifacts under `https://registry.example.com/my-namespace`, the host is `registry.example.com` and the namespace is `my-namespace`. `OCI_BUNDLED_REGISTRY_REPLICAS=0` stops the bundled registry from starting, since nothing will be using it.
 
-`.env` is gitignored and carries credentials - keep it that way, and consider `chmod 600`. Earlier releases used separate `core.env`, `oci.env` and `rebom.env` files; those are still honoured for backward compatibility, but `.env` is the supported place for new installations. See [`.env.example`](https://github.com/relizaio/rearm/blob/main/deploy/docker-compose/.env.example) for every available setting.
+`.env` is gitignored and carries credentials - keep it that way, and consider `chmod 600`. Earlier releases used separate `core.env` and `oci.env` files; those are still honoured for backward compatibility, but `.env` is the supported place for new installations. `rebom.env` is not one of them: it holds rebom's own settings, among them an own encryption pair ([above](#rebom-encryption-key-compose)); `.env` reaches rebom only through the variables the compose file maps for it. See [`.env.example`](https://github.com/relizaio/rearm/blob/main/deploy/docker-compose/.env.example) for every available setting.
 
 Then proceed to the [create administrative user](/installation/#create-your-administrative-user-and-log-in) section.
 
