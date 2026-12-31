@@ -59,6 +59,8 @@ fullnameOverride: ""
 
 projectProtocol: http
 projectHost: rearm.localhost
+# true: default database passwords, and an encryption password for the backend that the chart keeps in the
+# Secret <release>-backend-encryption. false: your own Secrets (pgpassword, reliza-props). README.md, "Encryption password of the backend".
 useDefaultSecrets: true
 # Largest upload in MB, for the backend (MAX_UPLOAD_SIZE) and the UI nginx (MAX_BODY_SIZE). The UI
 # nginx accepts bodies of this size only on the two upload paths, /api/programmatic/graphql (the CLI

@@ -6,6 +6,7 @@ To learn more about the release, try:
 
   $ helm status {{ .Release.Name }}
   $ helm get all {{ .Release.Name }}
+{{- include "rearm.backendEncryption.notes" . }}
 
 Get the application secret:
    echo $(kubectl get secret --namespace {{ .Release.Namespace }} system-secret -o jsonpath="{.data.systemSecret}" | base64 --decode)
