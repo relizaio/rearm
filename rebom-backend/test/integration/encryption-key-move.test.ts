@@ -95,7 +95,7 @@ describe('the move of stored secrets to the current key', () => {
     });
 
     afterAll(() => {
-        // leave the shared encryption state on a variable pair, as the unit tests expect nothing else
+        // clear the variables this file set; vitest runs each test file in its own module context, so no other file sees this state
         clearEnv();
     });
 

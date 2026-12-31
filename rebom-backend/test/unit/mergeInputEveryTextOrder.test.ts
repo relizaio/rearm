@@ -33,7 +33,7 @@ vi.mock('../../src/services/bom/bomProcessingService', async (importOriginal) =>
         call.result = actual[name](...args);
         return call.result;
     };
-    const names = ['extractTldFromBom', 'dropExcludedAndDevComponents', 'stripPurlCredentials', 'stripUrlCredentialsInEveryText',
+    const names = ['extractTldFromBom', 'dropExcludedAndDevComponents', 'stripDocumentCredentials', 'stripPurlCredentials', 'stripUrlCredentialsInEveryText',
         'foldStripTwins', 'assignMissingBomRefs', 'rekeyUnlistedInputs',
         'carryServices', 'dedupeBomRefs', 'stripPersonalDataAndLocalPaths', 'foldReleaseRoots', 'fillReleaseNode', 'fillAttachedRoots',
         'markReleaseNode', 'extractFileFilteredBom', 'linkUnfoldedRoots', 'linkOrphanComponents', 'dropDanglingRefs',
@@ -90,21 +90,21 @@ describe('mergeBoms: the FDAW-508 per-input pass', () => {
         const bom = await mergeBoms(['one'], { name: 'merged', group: 'Example', version: '1.0.0', purl: ROOT, structure: 'FLAT', tldOnly: false, ignoreDev: false } as any, 'org');
 
         expect(passes.calls.map(c => c.name)).toStrictEqual([
-            'extractTldFromBom', 'dropExcludedAndDevComponents', 'stripPurlCredentials', 'stripUrlCredentialsInEveryText', 'foldStripTwins',
+            'extractTldFromBom', 'dropExcludedAndDevComponents', 'stripDocumentCredentials',
             'assignMissingBomRefs', 'rekeyUnlistedInputs', 'merge-boms', 'carryServices', 'dedupeBomRefs', 'stripPersonalDataAndLocalPaths',
             'foldReleaseRoots', 'fillReleaseNode', 'fillAttachedRoots', 'markReleaseNode', 'linkUnfoldedRoots',
             'linkOrphanComponents', 'dropDanglingRefs', 'declareUnknownCompositions', 'declareInferredCompositions', 'recordMergeCounts'
         ].filter(n => n !== 'extractTldFromBom'));
         const at = (name: string) => passes.calls.find(c => c.name === name)!;
         const all = (name: string) => passes.calls.filter(c => c.name === name);
-        expect(all('stripUrlCredentialsInEveryText')).toHaveLength(1);
-        expect(at('stripUrlCredentialsInEveryText').args[0]).toBe(at('stripPurlCredentials').result.bom);
-        expect(at('foldStripTwins').args[0]).toBe(at('stripUrlCredentialsInEveryText').result.bom);
-        expect([...at('foldStripTwins').args[1]].sort()).toStrictEqual(
-            [...(at('stripPurlCredentials').result.produced ?? []), ...at('stripUrlCredentialsInEveryText').result.produced].sort());
-        expect(at('assignMissingBomRefs').args[0]).toBe(at('foldStripTwins').result.bom);
+        // FDAW-583 3.9 (b): the purl strip, S10 on every text value and the twin fold are one call of
+        // stripDocumentCredentials (its inner order is pinned by stripDocumentCredentials.test.ts)
+        expect(all('stripDocumentCredentials')).toHaveLength(1);
+        expect(at('stripDocumentCredentials').args[0]).toBe(at('dropExcludedAndDevComponents').result.bom);
+        expect(at('stripDocumentCredentials').args[1]).toStrictEqual({ urlFields: false });
+        expect(at('assignMissingBomRefs').args[0]).toBe(at('stripDocumentCredentials').result.bom);
         // never with the merged document
-        expect(at('stripUrlCredentialsInEveryText').args[0].serialNumber).toBe('urn:uuid:5d0b7f6e-0a5c-4b8e-9d1e-000000000508');
+        expect(at('stripDocumentCredentials').args[0].serialNumber).toBe('urn:uuid:5d0b7f6e-0a5c-4b8e-9d1e-000000000508');
 
         expect(JSON.stringify(mergeInputs.objs)).not.toContain('u:p@');
         expect(mergeInputs.objs[0].components.map((c: any) => c['bom-ref'])).toStrictEqual(['pkg:npm/lib@1.0.0', 'https://h.example/y']);
@@ -118,9 +118,9 @@ describe('mergeBoms: the FDAW-508 per-input pass', () => {
         findBomObjectById.mockImplementation(async (id: string) => (id === 'two' ? second() : input()));
         await mergeBoms(['one', 'two'], { name: 'merged', group: 'Example', version: '1.0.0', purl: ROOT, structure: 'FLAT', tldOnly: false, ignoreDev: false } as any, 'org');
 
-        const calls = passes.calls.filter(c => c.name === 'stripUrlCredentialsInEveryText');
+        const calls = passes.calls.filter(c => c.name === 'stripDocumentCredentials');
         expect(calls).toHaveLength(2);
-        const purls = passes.calls.filter(c => c.name === 'stripPurlCredentials');
-        calls.forEach((c, i) => expect(c.args[0]).toBe(purls[i].result.bom));
+        const devs = passes.calls.filter(c => c.name === 'dropExcludedAndDevComponents');
+        calls.forEach((c, i) => expect(c.args[0]).toBe(devs[i].result.bom));
     });
 });

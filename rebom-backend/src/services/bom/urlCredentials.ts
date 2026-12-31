@@ -144,8 +144,8 @@ function stripSchemelessQualifier(key: string, encoded: string, decoded: string,
 /**
  * The per-string S10 rule of a whole-document walk (FDAW-499 a, design 3.1): a value that starts with `pkg:`
  * through the package-URL rule (stripPurlQualifierCredentials), every other value through the scheme-URL rule
- * (stripUrlCredentials). The string itself when nothing changed. stripUrlCredentialsInEveryText and
- * stripCredentialsInEveryString both read it, so the two walks cannot drift apart.
+ * (stripUrlCredentials). The string itself when nothing changed. stripUrlCredentialsInEveryText is written over
+ * stripCredentialsInEveryString, so there is one walk.
  */
 export function stripCredentialText(value: string): string {
   return value.startsWith('pkg:') ? stripPurlQualifierCredentials(value) : stripUrlCredentials(value)
@@ -157,14 +157,17 @@ export function stripCredentialText(value: string): string {
  * to strip is returned as the input itself with count 0. `count` is the number of string values edited. No
  * logging (this file imports nothing); the caller logs the count. Used on an SPDX document before it is
  * converted, so the fields the converter derives from its text (such as a component's group) carry no login the
- * S10 rule removes.
+ * S10 rule removes. `onEdited`, when given, is called once per edited string value with its new text.
  */
-export function stripCredentialsInEveryString(doc: any): { value: any, count: number } {
+export function stripCredentialsInEveryString(doc: any, onEdited?: (next: string) => void): { value: any, count: number } {
   let count = 0
   const visit = (value: any): any => {
     if (typeof value === 'string') {
       const next = stripCredentialText(value)
-      if (next !== value) count++
+      if (next !== value) {
+        count++
+        if (onEdited) onEdited(next)
+      }
       return next
     }
     if (!value || typeof value !== 'object') return value
