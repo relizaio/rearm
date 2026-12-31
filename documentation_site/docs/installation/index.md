@@ -39,6 +39,9 @@ docker compose up -d
 
 Open `http://localhost:8092` in your browser. No configuration file is needed for a localhost deployment: every setting has a working default.
 
+#### The rebom encryption key {#rebom-encryption-key-compose}
+rebom stores the integration API keys of the organizations (today the BEAR key) encrypted. The compose file generates its key: on its first start rebom writes a generated password and salt into the `rebom-encryption` volume and reuses them on every later start. Back that volume up and keep the copy apart from the database backups, in another store or another access scope (for example a secret manager): a database backup without the key cannot read the stored integration keys, and the key without a database backup is useless, while a backup set that holds both gives whoever obtains it the stored keys. `docker compose down -v` deletes the volume together with the database. To bring your own pair instead, put both `ENCRYPTION_PASSWORD` and `ENCRYPTION_SALT` in `rebom.env`, generated on the installation (for example `openssl rand -base64 32` and `openssl rand -hex 32`), never copied from a document; set both or neither, because rebom does not start with only one of them.
+
 #### Deploying on a remote host or domain
 Nothing about the compose stack is localhost-only. To serve it to other machines, point it at the host users will type in the browser and enable the TLS front.
 
@@ -163,6 +166,9 @@ helm upgrade --install --create-namespace -n rearm -f rearm-values.yaml rearm oc
 
 Unless you are deploying on the chart's default host, set the login URIs next - see [Configuring login URIs](/installation/#configuring-login-uris). Then proceed to creating your Administrative User.
 
+#### The rebom encryption key {#rebom-encryption-key-helm}
+rebom stores the integration API keys of the organizations (today the BEAR key) encrypted. The chart generates its key: on the first install it creates the Secret `<release>-rebom-encryption` (here `rearm-rebom-encryption`) with a generated password and salt, mounts it into rebom, and keeps it on every upgrade and on `helm uninstall`. Back the Secret up (`kubectl -n rearm get secret rearm-rebom-encryption -o yaml`) and keep the copy apart from the database backups, in another store or another access scope (for example a secret manager): a database backup without the key cannot read the stored integration keys, and the key without a database backup is useless, while a backup set that holds both gives whoever obtains it the stored keys. To bring your own pair instead, put both `ENCRYPTION_PASSWORD` and `ENCRYPTION_SALT` into the secret named by `rebom.backend.rebomPropsSecretName`, generated on the installation (for example `openssl rand -base64 32` and `openssl rand -hex 32`), never copied from a document; set both or neither, because rebom does not start with only one of them. If you render the chart with `helm template` (Argo CD and other GitOps tools), set `rebom.backend.encryption.generate=false` and bring your own pair: the chart cannot read the existing Secret there and would generate a new pair on every render. The chart README's section "Encryption key of rebom" has the details.
+
 
 ## Keycloak Admin Credentials
 Time it takes: 2 minutes.
@@ -237,6 +243,43 @@ Once you sign in and unseal the system, your user will automatically become the 
 Before you upgrade an installation of 26.10.52 or earlier, or one that ran a build of the main branch, run the read-only checks in [Upgrading to the release after 26.10.52](../workflows/exporting-compliance-artifacts#who-may-upload-a-new-version-of-an-sbom), at the end of that subsection. One of them is for every installation: this release's backend does not start while an agent task board has two tasks with the same number.
 
 Before you upgrade ReARM Pro to the release that introduces components of kind Document, read [Breaking change: compliance document values](../workflows/threat-models#breaking-change-compliance-document-values): the value of a Compliance document identifier must then be one of 21 listed values, and stored values are not converted.
+
+### Upgrading to the release that gives rebom its own encryption key {#rebom-encryption-key}
+
+rebom stores the integration API keys of the organizations (today the BEAR key) encrypted, with a key derived from `ENCRYPTION_PASSWORD` and `ENCRYPTION_SALT`. Before this release neither the Helm chart nor the compose file set them, and rebom then used a default password and salt that are written in its public repository: anyone with a copy of such an installation's rebom database could read the stored keys. From this release on the Helm chart (Secret `<release>-rebom-encryption`, value `rebom.backend.encryption.generate`, on by default) and the compose file (volume `rebom-encryption`) generate a key of the installation's own and give it to rebom through `ENCRYPTION_KEY_DIR`; see the rebom encryption key under [Docker Compose](#rebom-encryption-key-compose) and under [Helm](#rebom-encryption-key-helm), and back the key up apart from the database backups. This release adds no database migration.
+
+1. **What happens on the first start.** rebom of this release re-encrypts the stored keys that are still under a public key with the installation's key, one row at a time, and logs one line `Encryption service: re-encrypted stored secrets: moved=<n>, current=<n>, unreadable=<n>, changed meanwhile=<n>`; on later starts the keys count as `current`. A stored key no key can read is left as it is, counted `unreadable` and logged with a warning: set that integration's key again. During a rolling update with more than one rebom replica, an older replica cannot read a key a new one has moved until it is replaced; that only delays enrichment of the organization, no data is lost.
+2. **Before upgrading: set both or neither.** An installation that sets only one of `ENCRYPTION_PASSWORD` and `ENCRYPTION_SALT` (in the secret of `rebom.backend.rebomPropsSecretName`, in `rebom.env` or in the environment) must set both or remove both before upgrading: this release's rebom refuses to start with only one of them and names the missing variable. Before, it started on the default.
+3. **Check whether the installation ran on a public key.** Look in the rebom log for an `error` or `warn` line containing `using default values` (for example `kubectl -n rearm logs deploy/rearm-rebom-backend | grep 'using default values'`, or `docker compose logs rebom-backend | grep 'using default values'`). An earlier rebom logged it, as a warning, when either variable was missing. This release also logs it for the example password and salt that rebom's README showed in earlier releases (`rebom-backend/README.md`, under "Set environment variables:"); an earlier rebom logged nothing for that pair, so before upgrading also compare the `ENCRYPTION_PASSWORD` and `ENCRYPTION_SALT` of the installation, wherever it sets them (the secret of `rebom.backend.rebomPropsSecretName`, `rebom.env` or the environment), with that example pair, without printing either value.
+4. **An installation that uses the old README example pair** runs on a public key as well. Move off it in one of two ways; both re-encrypt the stored keys on the next start, with no `ENCRYPTION_OLD_PASSWORD` or `ENCRYPTION_OLD_SALT` needed:
+   - set a new pair of your own (both variables, generated on the installation with `openssl rand -base64 32` and `openssl rand -hex 32`, never a copied value), or
+   - where `ENCRYPTION_KEY_DIR` is set (the Helm chart with `rebom.backend.encryption.generate` on, or the compose file of this release), remove both variables, so that the generated key takes over.
+
+   Do not remove the variables where `ENCRYPTION_KEY_DIR` is not set (generation off, installs rendered with `helm template`, a deployment of your own): rebom would then run on its shipped default, which is public as well. After the move the re-encryption line shows `moved` equal to the number of BEAR integrations and no `using default values` line follows. Step 5 applies to these installations too.
+5. **If it ran on a public key, replace the BEAR key.** If the installation ran on a public key and a copy of the rebom database, or a backup of it, may have left the installation, treat the BEAR key as exposed: issue a new key with the BEAR provider and set it in ReARM. The move protects only database copies and dumps made after it that do not include the key; copies, backups and WAL or point-in-time archives from before the move still hold the stored keys under the public key, and only a new BEAR key helps there.
+6. **Rollback.** An older rebom reads only `ENCRYPTION_PASSWORD` and `ENCRYPTION_SALT`, not `ENCRYPTION_KEY_DIR`. Before rolling rebom back, put the generated pair into those two variables, or set the BEAR key again after the rollback. The commands below print no value to the terminal.
+
+   Helm, with the release and namespace `rearm`: when `rebom.backend.rebomPropsSecretName` is not set yet, create a secret and set the value to its name (`rearm-rebom-props` here):
+
+   ```bash
+   kubectl -n rearm create secret generic rearm-rebom-props \
+     --from-literal=ENCRYPTION_PASSWORD="$(kubectl -n rearm get secret rearm-rebom-encryption -o jsonpath='{.data.password}' | base64 -d)" \
+     --from-literal=ENCRYPTION_SALT="$(kubectl -n rearm get secret rearm-rebom-encryption -o jsonpath='{.data.salt}' | base64 -d)"
+   ```
+
+   When it is set already, add the two keys to that secret (replace `<props-secret>` with its name):
+
+   ```bash
+   kubectl -n rearm patch secret <props-secret> --type merge -p "{\"data\":{\"ENCRYPTION_PASSWORD\":\"$(kubectl -n rearm get secret rearm-rebom-encryption -o jsonpath='{.data.password}')\",\"ENCRYPTION_SALT\":\"$(kubectl -n rearm get secret rearm-rebom-encryption -o jsonpath='{.data.salt}')\"}}"
+   ```
+
+   Docker Compose, from the directory of `docker-compose.yml`, while the rebom of this release still runs:
+
+   ```bash
+   umask 077
+   docker compose exec -T rebom-backend sh -c 'printf "ENCRYPTION_PASSWORD=%s\nENCRYPTION_SALT=%s\n" "$(cat /var/lib/rebom/encryption/password)" "$(cat /var/lib/rebom/encryption/salt)"' >> rebom.env
+   ```
+7. **Helm installs rendered with `helm template`** (Argo CD and other GitOps tools): set `rebom.backend.encryption.generate=false` and provide both variables through the secret of `rebom.backend.rebomPropsSecretName`, or the generated pair changes on every sync and the stored keys can no longer be read.
 
 ### Upgrading to the release with wider URL credential removal and own SBOM roots {#url-credentials-own-roots-2026-12}
 

@@ -216,6 +216,10 @@ COPY --from=builder --chown=apprunner:apprunner /app/dist ./
 COPY --from=builder --chown=apprunner:apprunner /prod/node_modules ./node_modules
 COPY --chown=apprunner:apprunner migrations /app/migrations
 
+# ENCRYPTION_KEY_DIR of the compose file (FDAW-538 design 3.3): a new named volume mounted here takes
+# this owner and mode, so rebom can generate its encryption password and salt there as apprunner.
+RUN mkdir -p /var/lib/rebom/encryption && chown apprunner:apprunner /var/lib/rebom/encryption && chmod 700 /var/lib/rebom/encryption
+
 USER apprunner
 
 LABEL git_commit=$GIT_COMMIT

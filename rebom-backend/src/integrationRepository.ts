@@ -74,6 +74,29 @@ export async function updateSecret(uuid: string, encryptedValue: string): Promis
     }
 }
 
+/**
+ * Every stored secret, for the re-encryption at start (FDAW-538 design 3.2). No organization column:
+ * the move needs only the row and its value.
+ */
+export async function listSecretsForReencryption(): Promise<{ uuid: string; encrypted_value: string }[]> {
+    const queryRes = await runQuery(`SELECT uuid, encrypted_value FROM rebom.secrets`, []);
+    return queryRes.rows as { uuid: string; encrypted_value: string }[];
+}
+
+/**
+ * Compare-and-set: replaces the secret's value only while it still holds the value read before.
+ * Returns false when the row changed meanwhile (a concurrent setBearIntegration or another replica)
+ * or is gone; the newer value then stays. Errors are thrown, not logged here: the caller logs them
+ * without the row's uuid.
+ */
+export async function replaceSecretIfUnchanged(uuid: string, newEncryptedValue: string, readEncryptedValue: string): Promise<boolean> {
+    const queryRes = await runQuery(
+        `UPDATE rebom.secrets SET encrypted_value = $1, last_updated_date = now() WHERE uuid = $2 AND encrypted_value = $3`,
+        [newEncryptedValue, uuid, readEncryptedValue]
+    );
+    return queryRes.rowCount === 1;
+}
+
 export async function deleteIntegration(uuid: string): Promise<void> {
     try {
         await runQuery(`DELETE FROM rebom.integrations WHERE uuid = $1`, [uuid]);

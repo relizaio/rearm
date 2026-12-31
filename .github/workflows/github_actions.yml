@@ -211,6 +211,22 @@ jobs:
           node-version: 26
       - name: The pins of rebom are the ones the change record names
         run: node documentation_site/ci/regulated-outputs/regulated-outputs.mjs pins
+  docs-schemas:
+    needs: detect
+    # FDAW-158: each published declarative schema is a byte copy of the rearm-client-go file
+    # at the commit that SOURCE names. Compared when documentation_site/ changes, and on main always.
+    if: needs.detect.outputs.docs == 'true' || github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    name: Check Published Declarative Schemas
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Each published schema equals rearm-client-go's file at the commit in SOURCE
+        run: sh documentation_site/ci/docs-schemas/check-docs-schemas.sh
   build-ui:
     # test-ui runs whenever this job would (its condition is a superset), so no UI image is
     # built from a commit whose lint or specs fail.
