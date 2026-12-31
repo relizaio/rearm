@@ -133,19 +133,16 @@ async function runEnrichmentCycle(): Promise<void> {
     
     logger.info({ count: bomsToEnrich.length }, 'Enrichment scheduler: Found BOMs needing enrichment');
     
-    // Cache credential lookups per org to avoid redundant DB calls
-    const credentialsByOrg = new Map<string, Awaited<ReturnType<typeof getBearCredentials>>>();
     let processed = 0;
     let skippedNoCredentials = 0;
     
     for (const bom of bomsToEnrich) {
       try {
-        // Check credentials before fetching BOM content
-        if (!credentialsByOrg.has(bom.organization)) {
-          credentialsByOrg.set(bom.organization, await getBearCredentials(bom.organization));
-        }
-        
-        if (!credentialsByOrg.get(bom.organization)) {
+        // Read for each BOM and not once per org: a cycle can last for hours, and changed skip
+        // patterns, a changed key or a deleted integration count from the next BOM on. Read
+        // before the BOM content, which is not needed without credentials.
+        const credentials = await getBearCredentials(bom.organization);
+        if (!credentials) {
           skippedNoCredentials++;
           logger.debug({ bomUuid: bom.uuid, org: bom.organization }, 'Enrichment scheduler: No credentials for org, skipping');
           continue;
@@ -158,7 +155,7 @@ async function runEnrichmentCycle(): Promise<void> {
         // the race-tolerant fetch re-reads the row once on a digest mismatch.
         const bomContent = await fetchProcessedBomWithRetry(bom);
         
-        await enrichBomAsync(bom.uuid, bomContent, bom.organization, credentialsByOrg.get(bom.organization)).catch(err => {
+        await enrichBomAsync(bom.uuid, bomContent, bom.organization, credentials).catch(err => {
           logger.error({ err, bomUuid: bom.uuid }, 'Enrichment scheduler: Async enrichment failed');
         });
         
