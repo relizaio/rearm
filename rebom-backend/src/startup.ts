@@ -29,7 +29,7 @@ export async function startApolloServer() {
   const server = createGraphqlServer();
   const { url } = await startGraphqlHttp(server, 4000);
 
-  logger.info(`🚀 GraphQL Server ready at ${url}`);
+  logger.info(`GraphQL Server ready at ${url}`);
 
   // Move stored secrets off the old keys (not awaited: decrypt reads them under an old key meanwhile)
   reencryptStoredSecrets().catch((err) => logger.error({ err }, 'Re-encryption of stored secrets failed'));

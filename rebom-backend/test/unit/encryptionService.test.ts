@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
     encrypt, decrypt, initEncryption, isEncryptionConfigured, decryptWithCurrentKey, decryptWithOldKeys,
-    isCurrentKeyKnownPublic, KeyFileOps
+    isCurrentKeyKnownPublic, KeyFileOps, PUBLIC_KEY_ERROR_LINE
 } from '../../src/services/encryptionService';
 import {
     SHIPPED_DEFAULT_PASSWORD, SHIPPED_DEFAULT_SALT, README_EXAMPLE_PASSWORD, README_EXAMPLE_SALT
@@ -757,5 +757,185 @@ describe('FDAW-538 key resolution', () => {
         for (const [name, value] of values) {
             expect(readme.includes(value), `README.md contains the value of ${name}`).toBe(false);
         }
+    });
+
+    describe('FDAW-583 3.2 the error line wording', () => {
+        it('keeps the grepped substring and no longer says the variables are not set', () => {
+            expect(PUBLIC_KEY_ERROR_LINE).toContain('using default values');
+            expect(PUBLIC_KEY_ERROR_LINE).not.toContain('are not set');
+        });
+
+        it('no variables and no ENCRYPTION_KEY_DIR: the logged line starts with the constant, no value', () => {
+            initEncryption();
+            const errors = defaultLines();
+            expect(errors).toHaveLength(1);
+            expect(errors[0].startsWith(PUBLIC_KEY_ERROR_LINE)).toBe(true);
+            expectNoValue();
+        });
+
+        it.skipIf(isRoot)('key directory not writable: the logged line starts with the constant, no value', () => {
+            const dir = tempDir();
+            fs.chmodSync(dir, 0o500);
+            process.env.ENCRYPTION_KEY_DIR = dir;
+            initEncryption();
+            const errors = defaultLines();
+            expect(errors).toHaveLength(1);
+            expect(errors[0].startsWith(PUBLIC_KEY_ERROR_LINE)).toBe(true);
+            expectNoValue();
+        });
+
+        it('a known pair set in the variables: the logged line starts with the constant, no value', () => {
+            useVars(README_EXAMPLE_PASSWORD, README_EXAMPLE_SALT);
+            initEncryption();
+            const errors = defaultLines();
+            expect(errors).toHaveLength(1);
+            expect(errors[0].startsWith(PUBLIC_KEY_ERROR_LINE)).toBe(true);
+            expectNoValue();
+        });
+    });
+
+    /**
+     * FDAW-583 3.3 (amends FDAW-538 design 3.1 step 2): while another rebom process may still be writing
+     * the key files (an empty file, or password present and salt absent), the first read and the re-read
+     * after an EEXIST wait, then apply the unchanged rules. Other unusable codes refuse without waiting.
+     */
+    describe('U-22 key files being written by another process', () => {
+        const DIR = '/rebom-u22-keys';
+        const PW_FILE = path.join(DIR, 'password');
+        const SALT_FILE = path.join(DIR, 'salt');
+
+        /** One step of a scripted read: the content, or an error code thrown by readFileSync. */
+        type Step = string | { code: string };
+
+        /**
+         * KeyFileOps whose reads follow a script per file (the last step repeats) and whose writes are
+         * recorded; the exclusive create of password throws EEXIST (another process created it first).
+         */
+        function scriptedOps(pwSteps: Step[], saltSteps: Step[]) {
+            const reads = { [PW_FILE]: 0, [SALT_FILE]: 0 } as Record<string, number>;
+            const writes: string[] = [];
+            const scripts: Record<string, Step[]> = { [PW_FILE]: pwSteps, [SALT_FILE]: saltSteps };
+            const ops: KeyFileOps = {
+                readFileSync: (file) => {
+                    const script = scripts[file];
+                    if (!script) throw errnoError('ENOENT');
+                    const step = script[Math.min(reads[file], script.length - 1)];
+                    reads[file]++;
+                    if (typeof step === 'string') return step;
+                    throw errnoError(step.code);
+                },
+                writeFileSync: (file) => {
+                    writes.push(file);
+                    if (file === PW_FILE) throw errnoError('EEXIST');
+                    throw new Error('U-22: unexpected write of ' + file);
+                },
+                unlinkSync: (file) => {
+                    throw new Error('U-22: unexpected unlink of ' + file);
+                },
+            };
+            return { ops, reads, writes };
+        }
+
+        const ABSENT: Step = { code: 'ENOENT' };
+
+        function expectPairUsed(password: string, salt: string) {
+            expect(isEncryptionConfigured()).toBe(true);
+            expect(defaultLines()).toEqual([]);
+            const c = encrypt('u22');
+            useVars(password, salt);
+            initEncryption();
+            expect(decryptWithCurrentKey(c)).toBe('u22');
+        }
+
+        it('(a) first read: password empty for two reads, then the pair: that pair is used, nothing written', () => {
+            process.env.ENCRYPTION_KEY_DIR = DIR;
+            const { ops, writes } = scriptedOps(['', '', PW_B], [ABSENT, ABSENT, SALT_B]);
+            initEncryption(ops);
+            expect(writes).toEqual([]);
+            expectPairUsed(PW_B, SALT_B);
+            expectNoValue([PW_B, SALT_B]);
+        });
+
+        it('(b) first read: salt empty beside a present password for two reads, then the pair: used', () => {
+            process.env.ENCRYPTION_KEY_DIR = DIR;
+            const { ops, writes } = scriptedOps([PW_C], ['', '', SALT_C]);
+            initEncryption(ops);
+            expect(writes).toEqual([]);
+            expectPairUsed(PW_C, SALT_C);
+            expectNoValue([PW_C, SALT_C]);
+        });
+
+        it('(c) EEXIST on the password create, then password empty for three reads, then the pair: used', () => {
+            process.env.ENCRYPTION_KEY_DIR = DIR;
+            const { ops, writes } = scriptedOps([ABSENT, '', '', '', PW_A], [ABSENT, ABSENT, ABSENT, ABSENT, SALT_A]);
+            initEncryption(ops);
+            expect(writes).toEqual([PW_FILE]);
+            expectPairUsed(PW_A, SALT_A);
+            expectNoValue([PW_A, SALT_A]);
+        });
+
+        it('(d) password stays empty, salt absent: refuses with the password path and empty in under 2 s', () => {
+            process.env.ENCRYPTION_KEY_DIR = DIR;
+            const { ops, writes } = scriptedOps([''], [ABSENT]);
+            const start = Date.now();
+            const message = initThrows(ops);
+            expect(Date.now() - start).toBeLessThan(2000);
+            expect(message).toContain(PW_FILE + ': empty');
+            expect(writes).toEqual([]);
+            expect(isEncryptionConfigured()).toBe(false);
+            expect(defaultLines()).toEqual([]);
+            expectNoValue();
+        });
+
+        it('(e) password present and salt absent on every read: refuses naming the salt path in under 2 s', () => {
+            process.env.ENCRYPTION_KEY_DIR = DIR;
+            const { ops, reads, writes } = scriptedOps([PW_B], [ABSENT]);
+            const start = Date.now();
+            const message = initThrows(ops);
+            expect(Date.now() - start).toBeLessThan(2000);
+            expect(message).toContain(SALT_FILE);
+            expect(reads[PW_FILE]).toBe(11);
+            expect(writes).toEqual([]);
+            expect(defaultLines()).toEqual([]);
+            expectNoValue([PW_B]);
+        });
+
+        it('(f) EEXIST, then both files absent on every re-read: refuses with EEXIST', () => {
+            process.env.ENCRYPTION_KEY_DIR = DIR;
+            const { ops, writes } = scriptedOps([ABSENT], [ABSENT]);
+            const message = initThrows(ops);
+            expect(message).toContain(PW_FILE);
+            expect(message).toContain('EEXIST');
+            expect(writes).toEqual([PW_FILE]);
+            expect(defaultLines()).toEqual([]);
+            expectNoValue();
+        });
+
+        it('(g) password EISDIR, salt absent: refuses at once after one read of each file', () => {
+            process.env.ENCRYPTION_KEY_DIR = DIR;
+            const { ops, reads, writes } = scriptedOps([{ code: 'EISDIR' }], [ABSENT]);
+            const start = Date.now();
+            const message = initThrows(ops);
+            expect(Date.now() - start).toBeLessThan(100);
+            expect(message).toContain(PW_FILE);
+            expect(message).toContain('EISDIR');
+            expect(reads).toEqual({ [PW_FILE]: 1, [SALT_FILE]: 1 });
+            expect(writes).toEqual([]);
+            expect(defaultLines()).toEqual([]);
+        });
+
+        it('(g) salt EACCES beside a present password: refuses at once after one read of each file', () => {
+            process.env.ENCRYPTION_KEY_DIR = DIR;
+            const { ops, reads, writes } = scriptedOps([PW_B], [{ code: 'EACCES' }]);
+            const start = Date.now();
+            const message = initThrows(ops);
+            expect(Date.now() - start).toBeLessThan(100);
+            expect(message).toContain(SALT_FILE);
+            expect(message).toContain('EACCES');
+            expect(reads).toEqual({ [PW_FILE]: 1, [SALT_FILE]: 1 });
+            expect(writes).toEqual([]);
+            expect(defaultLines()).toEqual([]);
+            expectNoValue([PW_B]);
+        });
     });
 });

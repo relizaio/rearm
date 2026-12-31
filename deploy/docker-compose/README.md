@@ -172,9 +172,13 @@ instances it exits with "couldn't initialize inotify: too many open
 files" -- raise `fs.inotify.max_user_instances` (e.g.
 `sysctl -w fs.inotify.max_user_instances=512`).
 
-The legacy per-service files (`core.env`, `oci.env`, `rebom.env`) are
-still honored for backward compatibility, but new deployments should
-use `.env`.
+The per-service files `core.env` and `oci.env` are still honored for
+backward compatibility, but new deployments should use `.env`.
+`rebom.env` is not one of them: it holds rebom's own settings, among
+them an own rebom encryption password and salt (see Passwords and
+secrets). `.env` reaches rebom only through the variables mapped in
+rebom-backend's `environment` list in `docker-compose.yml`; every
+other rebom setting goes in `rebom.env`.
 
 ## Passwords and secrets
 
