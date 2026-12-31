@@ -33,10 +33,15 @@ Policies  every policy of one to three conditions, operator ANY and ALL, over: L
             NOT SAID         a value is missing in the export, or something is unknown, and the policy is called
                              TAKEN, or that is not named, or the report says that nothing was reported.
             WRONG LIMIT      the report says that such a project was not judged and it was, or the reverse.
-          All six must be 0. For a policy with a condition whose result is not known here the verdict is taken
+            COULD BE KEPT    a license is lost, and the list could have it as denied without a new report; or it
+                             is denied because an allowed one covers it, and that makes a new report; or the report
+                             says that it cannot be denied and it can, or the reverse.
+            BY UUID          the list or the report changes with the uuids of the licenses or with their order.
+                             Counted for the random exports.
+          All eight must be 0. For a policy with a condition whose result is not known here the verdict is taken
           with that condition not met under ANY and met under ALL.
-Pairs     every pair of policies of one or two LICENSE_GROUP conditions, with the same six counts.
-Random    one to three policies of one to four conditions over ten ids of GNU licenses, with the same six counts. The
+Pairs     every pair of policies of one or two LICENSE_GROUP conditions, with the same counts.
+Random    one to three policies of one to four conditions over ten ids of GNU licenses, with the same counts. The
           numbers are drawn from a fixed seed.
 """
 import functools
@@ -363,6 +368,10 @@ def check_exports(export):
     code, said = export.policies(custom)
     check('an allowed custom license is added as allowed', 'with the disposition Allowed.' in said, said)
 
+    for value, words in ((None, 'does not tell'), ('', 'does not tell'), ('LICENSE', 'is from Dependency-Track 5.')):
+        code, said = export.policies(pol('type', 'ANY', [dict(COPYLEFT, violationType=value)]))
+        check('the version of an export with the violation type %r' % value, 'The export ' + words in said, said)
+
     code, said = export.policies()
     check('no policy', code == 0 and 'No policy was read.' in said and 'Every license rule' not in said, said)
     code, said = export.policies(allow)
@@ -389,6 +398,21 @@ def check_exports(export):
     stops('a license without a uuid', 'has a license without a uuid', 'policies.json', groups=('broken.json',))
 
 
+UUID_ORDERS = ('by name', 'by name, reversed')
+
+
+def other_uuids(data, how):
+    """The same export from an installation in which the licenses have other uuids, in this order, and stand in another one."""
+    text, names = json.dumps(data), sorted(L)
+    for n, name in enumerate(reversed(names) if how.endswith('reversed') else names):
+        text = text.replace(L[name]['uuid'], '00000000-0000-4000-8000-%012d' % n)
+    data = json.loads(text)
+    for row in data:
+        if 'licenses' in row:
+            row['licenses'].reverse()
+    return data
+
+
 def check_gnu(directory):
     """Policies in which the ids of one GNU license are named in different ways."""
     ids = [f + e for f in ('GPL-2.0', 'GPL-3.0', 'LGPL-2.0', 'LGPL-2.1') for e in ('', '-only', '-or-later', '+')]
@@ -407,7 +431,15 @@ def check_gnu(directory):
     approved = pol('only one', 'ANY', [of('IS_NOT', 'MIT', 'GPL-3.0-only')])
     deny = pol('deny one', 'ANY', [of('IS', 'GPL-3.0-only')])
     other_id = pol('only one, by its other id', 'ANY', [of('IS_NOT', 'GPL-3.0')])
+    later = pol('or later', 'ANY', [of('IS_NOT', 'MIT', 'LGPL-2.1-or-later')])
+    usual = pol('only and or later', 'ANY', [of('IS_NOT', 'MIT', 'LGPL-2.1-only', 'LGPL-2.1-or-later')])
+    two_later = pol('two times or later', 'ANY', [of('IS_NOT', 'MIT', 'LGPL-2.0-or-later', 'LGPL-2.1-or-later')])
+    approved_both = pol('two versions', 'ANY', [of('IS_NOT', 'MIT', 'GPL-3.0-only', 'GPL-2.0-or-later')])
+    all_ids = pol('every id of one', 'ANY', [of('IS_NOT', 'MIT', *(i for i in ids if i.startswith('LGPL-2.1')))])
+    deny_mpl = pol('deny another', 'ANY', [of('IS', 'MPL-2.0')])
+    gone = pol('or not in a group that is gone', 'ANY', [of('IS', 'GPL-3.0-only'), NOT_IN_MISSING])
     export.write('licenseGroups.json', list(groups.values()))
+    COVERED = 'Allowed by a policy and not on the list, because the list allows it as %s: %s. Do not add it'
     twice = 'ALLOW_LISTS_LEAVE_NOTHING'
     not_told = 'because version 4 and version 5 read it in different ways and the export does not tell its version'
     lost_3 = 'GPL-3.0, GPL-3.0+, GPL-3.0-only, GPL-3.0-or-later'
@@ -426,9 +458,28 @@ def check_gnu(directory):
             (both, 4, [], [], ['NEVER_REPORTS', NOTHING, ALL_ON_LIST], [LOST]),
             (both, None, [], [], [LOST + lost_3 + '; this is the most', 'GNU_LICENSE_IDS'], ['Every license rule', NOTHING]),
             (approved, 5, [], ['GPL-3.0-only', 'MIT'], ['TAKEN: denied 0, allowed 2', ALL_ON_LIST], [LOST, 'also reports']),
-            (approved, 4, [], ['GPL-3.0-only', 'MIT'], ['PARTLY_TAKEN', LOST + 'GPL-2.0+, GPL-2.0-or-later, GPL-3.0, GPL-3.0+, '
-             'GPL-3.0-or-later. The list cannot report GPL-2.0+, GPL-2.0-or-later, GPL-3.0, GPL-3.0+, GPL-3.0-or-later, read as '
-             'GPL-3.0-only, which it allows.'], ['Every license rule', 'the most']),
+            (approved, 4, ['GPL-2.0-or-later'], ['GPL-3.0-only', 'MIT'], ['PARTLY_TAKEN: denied 1, allowed 2', LOST + 'GPL-3.0, '
+             'GPL-3.0+, GPL-3.0-or-later. The list cannot report GPL-3.0, GPL-3.0+, GPL-3.0-or-later, read as GPL-3.0-only, which it '
+             'allows.', 'Denied, because a policy reported it and the list would allow it as GPL-3.0-only: GPL-2.0-or-later.'],
+             ['Every license rule', 'the most', 'does not report']),
+            (approved, None, [], ['GPL-3.0-only', 'MIT'], ['The list cannot report GPL-3.0, GPL-3.0+, GPL-3.0-or-later, read as '
+             'GPL-3.0-only, which it allows. The list does not report GPL-2.0+, GPL-2.0-or-later, because it allows GPL-3.0-only, '
+             'which covers it. To have it reported, add it as denied: that changes nothing for the allowed one.'], ['Denied, because']),
+            (later, 4, ['LGPL-2.0-or-later', 'LGPL-3.0-only'], ['LGPL-2.1-or-later', 'MIT'], [LOST + 'LGPL-2.1, LGPL-2.1+, LGPL-2.1-only. The list '
+             'cannot report LGPL-2.1, LGPL-2.1+, LGPL-2.1-only, read as LGPL-2.1-or-later, which it allows.'], ['does not report']),
+            (later, 5, [], ['LGPL-2.1-or-later', 'MIT'], ['TAKEN: denied 0, allowed 2', ALL_ON_LIST], [LOST, 'Denied, because']),
+            (usual, 4, ['LGPL-2.0-or-later'], ['LGPL-2.1-only', 'MIT'], [LOST + 'LGPL-2.1, LGPL-2.1+. The list cannot report '
+             'LGPL-2.1, LGPL-2.1+, read as LGPL-2.1-only, LGPL-2.1-or-later, which it allows.', 'allowed 3 ', COVERED %
+             ('LGPL-2.1-only', 'LGPL-2.1-or-later')], ['LGPL-3.0']),
+            (usual, 5, [], ['LGPL-2.1-only', 'LGPL-2.1-or-later', 'MIT'], [ALL_ON_LIST], [LOST, 'not on the list, because']),
+            ((all_ids, deny_mpl), 4, ['LGPL-2.0-or-later', 'MPL-2.0'], ['LGPL-2.1-only', 'MIT'], [ALL_ON_LIST],
+             [LOST, 'because of other policies']),
+            ((deny, gone), 4, ['GPL-3.0-only'], [], ['The list also reports GPL-3.0, GPL-3.0+, GPL-3.0-or-later, which no policy '
+             'reported for every project, unless one that is not decided did: read by'], []),
+            (two_later, 4, ['LGPL-3.0-only'], ['LGPL-2.1-or-later', 'MIT'], [COVERED % ('LGPL-2.1-or-later', 'LGPL-2.0-or-later')],
+             ['does not report']),
+            (approved_both, 4, [], ['GPL-3.0-only', 'MIT'], ['The list cannot report GPL-2.0+, read as GPL-2.0-or-later, which it '
+             'allows.', COVERED % ('GPL-3.0-only', 'GPL-2.0-or-later')], ['Denied, because', 'does not report']),
             ((approved, other_id), 5, [], ['GPL-3.0', 'GPL-3.0-only'], [ALL_ON_LIST], [LOST, 'also reports', twice]),
             ((approved, other_id), 4, [], [], [twice], ['Every license rule']),
             (deny, 5, ['GPL-3.0-only'], [], [ALL_ON_LIST], ['also reports', 'GNU_LICENSE_IDS']),
@@ -436,8 +487,15 @@ def check_gnu(directory):
             (deny, None, ['GPL-3.0-only'], [], [names_3 % ('GPL-3.0, GPL-3.0+, GPL-3.0-or-later', ' if the export is from version 4')],
              ['if the export is from version 5'])):
         both_or_one = p if isinstance(p, tuple) else (p,)
-        code, said = export.policies(*[exported_by(version, x) for x in both_or_one])
+        now = [exported_by(version, x) for x in both_or_one]
+        code, said = export.policies(*now)
         lst = export.list()
+        for how in UUID_ORDERS:
+            export.write('policies-2.json', other_uuids(now, how))
+            export.write('groups-2.json', other_uuids(list(groups.values()), how))
+            export.write('licenses-2.json', other_uuids([L[i] for i in ids], how))
+            again = export.convert('policies-2.json', groups=('groups-2.json',), licenses='licenses-2.json')
+            check('the same with other uuids: ' + how, again == (code, said) and export.list() == lst, again[1])
         check('GNU ids, "%s", version %s' % ('" and "'.join(x['name'] for x in both_or_one), version), code == 0 and side(lst, 'DENIED') == expected(denied)
               and side(lst, 'ALLOWED') == expected(allowed) and all(t in said for t in texts)
               and not any(t in said for t in not_texts), said + json.dumps(lst))
@@ -510,6 +568,10 @@ def new_reports(lst, kind):
             or lst['unlistedLicenses'] == 'FLAG' and not any(version_5_reads(kind, a, True) for a in allowed))
 
 
+def new_reports_of(lst, kinds):
+    return {kind: new_reports(lst, kind) for kind in kinds}
+
+
 def is_named(reading, kind, version):
     if kind == TEXT and version == 5 and reading.lost.every_but and 'UNRESOLVED_LICENSE_RULE' in reading.reasons:
         return True                         # that reason says how version 5 reads such a text
@@ -558,15 +620,19 @@ def is_limit_right(r, holds_rearm):
 
 
 def faults(policies, export_of, kinds=KINDS, licenses=LICENSES):
-    """The six counts, each 0 or 1, for policies that are converted together. export_of: the version, or None."""
+    """The counts, each 0 or 1, for policies that are converted together. export_of: the version, or None."""
     api = [exported_by(export_of, pol('p%d' % i, op, [api_condition(c) for c in conds], **how))
            for i, (op, conds, how, _) in enumerate(policies)]
     values = {c['value'] for p in api for c in p['policyConditions']}
-    lst, readings, _, also = conv.convert(api, [g for g in GROUP_OF.values() if g['uuid'] in values], licenses)
+    groups = [g for g in GROUP_OF.values() if g['uuid'] in values]
+    lst, readings, _, about = conv.convert(api, groups, licenses)
     # The script takes for one version what the fields say; here it must come to the same.
     versions = {v for r in readings for v in r.by_version} or {4, 5}
-    new = {kind: new_reports(lst, kind) for kind in kinds}
-    more = {u: vs or tuple(versions) for u, vs, _ in also}
+    new = new_reports_of(lst, kinds)
+    more, more_perhaps = {}, set()
+    for u, vs, perhaps, _ in about['also']:
+        more[u] = more.get(u, ()) + (vs or tuple(versions))
+        more_perhaps |= {u} if perhaps else set()
     is_all_taken = all(r.outcome() == 'TAKEN' for r in readings)
     lost = over = inexact = False
     olds, reported = [], {}
@@ -582,22 +648,78 @@ def faults(policies, export_of, kinds=KINDS, licenses=LICENSES):
     decided = [i for i, r in enumerate(readings) if not r.is_undecided() and not any(c[0] in CANNOT_TELL for c in policies[i][1])]
     not_certain = any(is_named(readings[i], k, 4) and not readings[i].at_most and not all(old[i][k] for old in olds)
                       for i in decided for k in kinds if k != TEXT)
-    not_more = len(decided) == len(readings) and any(
-        L[k]['uuid'] in more and (not new[k] or any(reported[v][k] for v in more[L[k]['uuid']] if v in reported)) for k in kinds if k in L)
+    not_more = not any(c[0] in CANNOT_TELL for p in policies for c in p[1]) and all(p[3] is not None for p in policies) and any(
+        L[k]['uuid'] in more and (not new[k] or L[k]['uuid'] not in more_perhaps and any(
+            reported[v][k] for v in more[L[k]['uuid']] if v in reported)) for k in kinds if k in L)
     return (lost or any(not is_expression_named(p[0], p[1], r, versions) for p, r in zip(policies, readings)), over, inexact,
             any(new[k] and is_named(r, k, 4) for k in kinds for r in readings) or not_certain or not_more,
             any(not is_undecided_said(p[0], p[1], p[2], r) for p, r in zip(policies, readings)),
-            any(not is_limit_right(r, p[3]) for p, r in zip(policies, readings)))
+            any(not is_limit_right(r, p[3]) for p, r in zip(policies, readings)),
+            is_wrongly_denied(lst, about, new, olds, policies, kinds) or can_be_kept(lst, readings, new, olds, policies, kinds, versions == {export_of} or export_of is None and len(versions) == 2)) + (
+                (is_order_seen(api, groups, licenses, lst, readings, about),) if kinds is not KINDS else ())
+
+
+def with_denied(lst, name):
+    return dict(lst, entries=lst['entries'] + [{'kind': 'SPDX', 'value': name, 'disposition': 'DENIED'}])
+
+
+def is_wrongly_denied(lst, about, new, olds, policies, kinds):
+    """Whether a license that is denied only because an allowed one covers it makes the list report something new."""
+    names = {L[k]['uuid']: k for k in kinds if k in L}
+    for u, _ in about['added']:
+        without = new_reports_of(dict(lst, entries=[e for e in lst['entries'] if e['value'] != names[u] or e['disposition'] != 'DENIED']), kinds)
+        if not all(any(o[q] for o, p in zip(old, policies) if p[3]) for old in olds for q in kinds if new[q] and not without[q]):
+            return True
+    return False
+
+
+def can_be_kept(lst, readings, new, olds, policies, kinds, is_version_right):
+    """Whether a license that is lost could be on the list as denied without a report that is new, or the report says so of
+    one that cannot, or says of one that can that it cannot."""
+    if lst['unlistedLicenses'] != 'FLAG' or not is_version_right:
+        return False
+    names = {L[k]['uuid']: k for k in kinds if k in L}
+    allowed = {e['value'] for e in lst['entries'] if e['disposition'] == 'ALLOWED'}
+    is_undecided = any(x.is_undecided() for x in readings)
+    for i, r in enumerate(readings):
+        for k in {names[u] for u in r.lost.ids if u in names} if not r.lost.every_but else ():
+            if not any(version_5_reads(k, a, True) for a in allowed):
+                continue
+            then = new_reports_of(with_denied(lst, k), kinds)
+            added = [q for q in kinds if then[q] and not new[q]]
+            in_rearm = [{q: any(o[q] for o, p in zip(old, policies) if p[3]) for q in added} for old in olds]
+            if r.is_taken() and not is_undecided and not allowed & set(added) and all(old[i][k] for old in olds) and all(
+                    o[q] for o in in_rearm for q in added):
+                return True
+            u = L[k]['uuid']
+            if (u in r.cannot_report) == (u in r.can_be_denied):
+                return True
+            harms = [q for q in added if q in allowed or not any(o[q] for o in in_rearm) and not any(old[i][q] for old in olds)]
+            if not is_undecided and (u in r.cannot_report) != bool(harms):
+                return True
+            if u in r.can_be_denied and any(then[names[a]] and not new[names[a]] for a in r.can_be_denied[u]):
+                return True
+    return False
+
+
+def is_order_seen(api, groups, licenses, lst, readings, about):
+    """Whether the list or the report changes with the uuids of the licenses."""
+    def said(result, rows):
+        ids = {x['uuid']: x['licenseId'] for x in rows}
+        return result[0], conv.report_of(result[1], result[2], [], ids.get, result[3])
+    first = said((lst, readings, [], about), licenses)
+    return any(said(conv.convert(*(other_uuids(x, how) for x in (api, groups)), rows), rows) != first
+               for how in UUID_ORDERS for rows in [other_uuids(licenses, how)])
 
 
 def check_all(what, cases):
-    n, totals, first = 0, [0] * 6, None
+    n, totals, first = 0, [0] * 8, None
     for case in cases:
         n += 1
         found = faults(*case)
         totals = [t + f for t, f in zip(totals, found)]
         first = first or (case if any(found) else None)
-    counts = ', '.join('%s %d' % c for c in zip(('LOST AND SILENT', 'OVER', 'INEXACT', 'TOO MUCH', 'NOT SAID', 'WRONG LIMIT'), totals))
+    counts = ', '.join('%s %d' % c for c in zip(('LOST AND SILENT', 'OVER', 'INEXACT', 'TOO MUCH', 'NOT SAID', 'WRONG LIMIT', 'COULD BE KEPT', 'BY UUID'), totals))
     check('%d %s: %s' % (n, what, counts), not any(totals), 'first: %s' % (first,))
 
 
@@ -630,13 +752,16 @@ def random_policies(number):
     kinds = GNU_10 + ('GPL-1.0-or-later', 'MIT', 'BSD-3-Clause', TEXT, None)
     licenses = [L[k] for k in kinds if k in L]
     for _ in range(number):
-        policies = []
+        policies, export_of = [], draw.choice((4, 5, None))
         for _ in range(draw.choice((1, 1, 2, 3))):
             conds = [(s, draw.choice(('IS', 'IS_NOT')), draw.choice(GNU_10 + ('unresolved',)) if s == 'LICENSE'
-                      else frozenset(draw.sample(GNU_10 + ('MIT',), draw.choice((1, 2, 3)))))
+                      else frozenset(draw.sample(GNU_10 + ('MIT',), draw.choice((1, 2, 3)))) if draw.random() < 0.97 else None)
                      for s in draw.choices(('LICENSE', 'LICENSE_GROUP'), k=draw.choice((1, 2, 2, 3, 4)))]
-            policies.append((draw.choice(('ANY', 'ALL')), conds, {}, True))
-        yield policies, draw.choice((4, 5, None)), kinds, licenses
+            scope = draw.choice(SCOPES[:8]) if draw.random() < 0.2 else SCOPES[0]
+            if 'invertTagMatch' in scope[0] and export_of == 4:
+                scope = SCOPES[0]
+            policies.append((draw.choice(('ANY', 'ALL')), conds) + scope)
+        yield policies, export_of, kinds, licenses
 
 
 with tempfile.TemporaryDirectory() as directory:
