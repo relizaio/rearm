@@ -326,6 +326,9 @@ class Reading:
     def is_undecided(self):
         return bool(self.missing or self.unknown)
 
+    def is_left_out(self):
+        return 'STATE_SKIPPED' in self.reasons
+
     def is_lost(self):
         return bool(self.expressions) or not self.lost.nothing()
 
@@ -522,24 +525,20 @@ def allowed_side(readings, denied, known):
     return frozenset(out) or wanted, (wanted & named) - out if out else frozenset()
 
 
-def judged_every_project(r):
-    return not r.only_when and (r.is_taken() or not r.unknown)
-
-
 def denied_besides(readings, denied, allowed, known, versions):
     """Licenses to deny because the policies reported them for certain and the list allows them only by an id of another
-    version, as LGPL-3.0-only by LGPL-2.1-or-later. Denied is a license with all its ids, so not if one was not reported."""
+    version, as LGPL-3.0-only by LGPL-2.1-or-later. Denied is a license with all its ids, so not if one was not reported.
+    A policy that is not on the list has no say in this: not one that is left out, limited or not decided."""
     on_list = known.list_reports(denied, allowed)
-    lost = [u for u in known.read_as(allowed, True) - allowed
-            if not on_list.has(u) and any(r.is_taken() and r.certain.has(u) for r in readings)]
+    taken = [r for r in readings if r.is_taken()]
+    lost = [u for u in known.read_as(allowed, True) - allowed if not on_list.has(u) and any(r.certain.has(u) for r in taken)]
     if not lost:
         return frozenset()
     certain = EVERYBODY
     for v in versions:
         before = NOBODY
-        for r in readings:
-            if v in r.by_version and judged_every_project(r):
-                before = before.union(r.by_version[v])
+        for r in taken:
+            before = before.union(r.by_version[v])
         certain = certain.intersection(before)
     return known.least(frozenset(u for u in lost if all(
         on_list.has(q) or certain.has(q) and q not in allowed for q in known.read_as([u], False))), frozenset())
@@ -551,15 +550,17 @@ def list_alone(r, known, versions):
     return known.list_reports(r.denied | denied_besides([r], r.denied, allowed, known, versions), allowed)
 
 
-def explain_lost(r, readings, on_list, allowed, known):
-    """Says of each license that is lost, and that the list allows, whether it can be denied by hand."""
+def explain_lost(r, readings, on_list, allowed, covered, known):
+    """Says of each license that is lost, and that the list allows, whether it can be denied by hand. It cannot if that reports
+    an id that the policies on the list approve, or one that neither they nor this policy reported."""
     if r.lost.every_but:
         return
     for u in r.lost.ids & known.read_as(allowed, True):
-        same = {q for q in known.read_as([u], False) if not on_list.has(q) and (q in allowed or not r.reported.has(q) and not any(
-            before.has(q) for o in readings if judged_every_project(o) for before in o.by_version.values()))}
+        same = {q for q in known.read_as([u], False) if not on_list.has(q) and (
+            q in allowed or q in covered or not r.reported.has(q) and not any(
+                before.has(q) for o in readings if o.is_taken() for before in o.by_version.values()))}
         if same:
-            r.cannot_report[u] = same
+            r.cannot_report[u] = {u} if u in same else same
         else:
             r.can_be_denied[u] = {a for a in allowed if u in known.read_as([a], True)}
 
@@ -568,8 +569,9 @@ def convert(policies, groups, licenses, skip_states=()):
     """Returns (list, readings, custom, about). list: {'unlistedLicenses', 'entries'}, as ReARM reads it. readings: one
     Reading for each policy. custom: (name, id, disposition) of custom licenses that are on the list by their name.
     about, on the whole list:
-      also     (license, versions, whether a policy that is not decided can have reported it, denied licenses it is read as)
-               for each license that the list reports and no policy did
+      also     (license, versions, who, denied licenses it is read as) for each license that the list reports and no policy
+               did, but for those that are left out or not decided. who: 'left out', 'not decided' or '', the one that
+               reported it, or that can have
       added    (license, allowed licenses that cover it) for each that is denied for that reason
       covered  the same for each that is allowed and has no entry for that reason"""
     known = Licenses(groups, licenses)
@@ -595,7 +597,7 @@ def convert(policies, groups, licenses, skip_states=()):
         r.lost = r.reported.but_not(on_list)
         certain = r.certain.but_not(on_list)
         r.at_most = not r.lost.but_not(certain).nothing()
-        explain_lost(r, readings, on_list, allowed, known)
+        explain_lost(r, readings, on_list, allowed, covered, known)
         alone = list_alone(r, known, versions) if len(readings) > 1 else on_list
         r.on_list_anyway = not r.is_lost() and not r.reported.but_not(alone).nothing()
         if r.uses_unresolved and not r.lost.nothing() and 'UNRESOLVED_LICENSE_RULE' not in r.reasons:
@@ -610,16 +612,20 @@ def convert(policies, groups, licenses, skip_states=()):
 
     also = {}
     for v in versions:
-        before, most = NOBODY, NOBODY
+        before, left_out, most = NOBODY, NOBODY, NOBODY
         for r in readings:
-            if v in r.by_version and not r.only_when:
+            if v in r.by_version and not r.only_when:           # it judged every project
                 most = most.union(r.most_by_version[v])
-                if judged_every_project(r):
+                if r.unknown and not r.is_taken():
+                    continue                                    # perhaps not every project
+                if r.is_left_out():
+                    left_out = left_out.union(r.by_version[v])
+                else:
                     before = before.union(r.by_version[v])
         for u in on_list.but_not(before).ids:
-            also.setdefault((u, most.has(u)), []).append(v)
-    about = {'also': [(u, tuple(vs) if len(versions) > 1 else (), perhaps, [d for d in denied if u in known.read_as([d], False)])
-                      for (u, perhaps), vs in sorted(also.items())]}
+            also.setdefault((u, 'left out' if left_out.has(u) else 'not decided' if most.has(u) else ''), []).append(v)
+    about = {'also': [(u, tuple(vs) if len(versions) > 1 else (), who, [d for d in denied if u in known.read_as([d], False)])
+                      for (u, who), vs in sorted(also.items())]}
     for what, uuids in (('added', added), ('covered', covered)):
         about[what] = [(u, [a for a in allowed if u in known.read_as([a], True)]) for u in sorted(uuids, key=known.order)]
 
@@ -656,7 +662,11 @@ def describe(r, label):
             'version 4 and version 5 read it in different ways and the export does not tell its version')
     if already:
         s += '. Of these the list already reports ' + ', '.join(sorted(label(u) for u in already))
-    for u_and_sides, text in ((r.cannot_report, 'The list cannot report %s, read as %s, which it allows'),
+    own = ', '.join(sorted(label(u) for u, same in r.cannot_report.items() if same == {u}))
+    if own:
+        s += '. The list cannot report %s, which it allows' % own
+    other = {u: same for u, same in r.cannot_report.items() if same != {u}}
+    for u_and_sides, text in ((other, 'The list cannot report %s, read as %s, which it allows'),
                               (r.can_be_denied, 'The list does not report %s, because it allows %s, which covers it. To have '
                                                 'it reported, add it as denied: that changes nothing for the allowed one')):
         for side, names in by_side(u_and_sides.items(), label):
@@ -679,14 +689,15 @@ def lines_about(about, label):
     lines += ['Allowed by a policy and not on the list, because the list allows it as %s: %s. Do not add it: that can allow '
               'other versions too.' % row for row in by_side(about['covered'], label)]
     by_cause = {}
-    for u, versions, perhaps, sides in about['also']:
-        by_cause.setdefault((versions, perhaps, ', '.join(sorted(label(d) for d in sides))), []).append(label(u))
-    return lines + ['The list also reports %s, which no policy reported for every project%s%s: %s.' % (
-        ', '.join(sorted(us)), ' if the export is from version %d' % versions[0] if len(versions) == 1 else '',
-        ', unless one that is not decided did' if perhaps else '',
+    for u, versions, who, sides in about['also']:
+        by_cause.setdefault((versions, who, ', '.join(sorted(label(d) for d in sides))), []).append(label(u))
+    return lines + ['The list also reports %s, which %s reported for every project%s%s: %s.' % (
+        ', '.join(sorted(us)), 'only a policy that you left out' if who == 'left out' else 'no policy',
+        ' if the export is from version %d' % versions[0] if len(versions) == 1 else '',
+        ', unless one that is not decided did' if who == 'not decided' else '',
         'read by the internal Dependency-Track as ' + sides if sides else
         'not to be told apart in the list from licenses that are reported')
-        for (versions, perhaps, sides), us in sorted(by_cause.items())]
+        for (versions, who, sides), us in sorted(by_cause.items())]
 
 
 def report_of(readings, custom, empty_groups, label, about=None):
