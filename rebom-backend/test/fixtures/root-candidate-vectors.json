@@ -1,5 +1,5 @@
 {
-  "about": "FDAW-583: root candidates of one document (FDAW-513 3.2 step 3), read by rebom bomCrudService rootCandidatesOf and by rearm-saas ArtifactSbomComponentRepository.findRootCandidatesByOrgAndCanonicalArtifactUuidIn. Keep the two copies byte-equal.",
+  "about": "FDAW-583: root candidates of one document (FDAW-513 3.2 step 3), read by rebom bomCrudService rootCandidatesOf and by the ReARM backend's root-candidate query. Keep the two copies byte-equal.",
   "cases": [
     {
       "name": "one root, no dependencies",
