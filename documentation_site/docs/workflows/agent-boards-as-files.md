@@ -94,5 +94,20 @@ Presets are copied onto new boards; applying a presets file does not change exis
   leave its directory.
 - **API:** `applyBoardProgrammatic` and `applyRolePresetsProgrammatic` on the programmatic endpoint.
 
-Applying needs the organization's admin, or a permission with the `CONFIGURATION_WRITE` function;
-exporting needs read access.
+Applying a board file needs the organization's admin, or the `BOARD_WRITE` and `CONFIGURATION_WRITE`
+functions with `Read & Write`, on the board, on one of its perspectives or for the whole
+organization. Every perspective the file adds or removes needs them too, and a new board in no
+perspective needs them for the whole organization. *Apply spec* in the UI also needs read access to
+the whole organization. Exporting a board needs read access with `BOARD_READ` and
+`CONFIGURATION_READ`; the two write functions include them.
+
+Applying a presets file needs the organization's admin, or `CONFIGURATION_WRITE` with `Read & Write`
+for the whole organization. Exporting one needs read access to the whole organization, and a key
+needs `CONFIGURATION_READ` with it.
+
+Setting or changing `target` also needs at least `Read Only` on that component or product. Give it
+under Per-Component or Per-Product Permissions; no function is needed. Read access to the whole
+organization, or to a perspective that holds the component, covers it too. Without it the answer is
+the same as for a component that does not exist. A file that repeats the target the board already
+has does not need this access. An archived target is kept too, also when a new component has its
+name; to move the board to that one, use *Edit board* in the UI.
