@@ -7,33 +7,45 @@ Rows      one export for each row of the table on the documentation page "Moving
 Samples   all rows in one export of two pages. Export, list and report are in samples/ and must be what this
           test makes of them; --write-samples writes them again.
 Exports   files that are not a whole export: the script stops, or says what is missing.
+Versions  the rows are run three times: with the fields of version 4, with those of version 5, and as an export
+          that does not tell its version.
 Policies  every policy of one to three conditions, operator ANY and ALL, over: LICENSE with one of three
           licenses, "unresolved" or a license that does not exist, LICENSE_GROUP with each subset of the three
           licenses or a group that does not exist, each with IS, IS_NOT and MATCHES; a condition on another
           subject; an EXPRESSION of the type LICENSE and one of the type SECURITY; a subject and an operator that
           no version has; each in nine scopes (none, projects, tags, projects or tags, every project without the
           tags, the same or projects, latest version only, the latest of the projects without the tags, a limit
-          that no version has), the three violation states in turn. For each policy alone the verdict of
-          Dependency-Track is computed by old_reports below, once as version 4 and once as version 5 reads it,
-          for six kinds of component: one per license, one with a recognized license that no condition names, one
-          with a license text that is not recognized, one without a license.
+          that no version has), the three violation states and the three kinds of export in turn. Two of the
+          three licenses are GNU licenses, which version 5 does not read by their id alone. For each policy alone
+          the verdict of Dependency-Track is computed by old_reports below, as the version of the export reads
+          it, or as both do if the export does not tell, for these kinds of component: one per license, those with
+          other ids of the GNU licenses, one with another recognized license, one with a license text that is not
+          recognized, one without a license. The list is judged as version 5 does it.
             LOST AND SILENT  Dependency-Track reported a kind, or by an expression, the list does not, and the
                              report does not say so.
             OVER             the list reports a kind that Dependency-Track did not, in a project as ReARM
-                             creates it: with no tag, not the latest version, and not named by a policy.
-            INEXACT          a policy that the report calls TAKEN, and the list differs for some kind.
-            TOO MUCH         the report calls a kind lost that the list reports.
+                             creates it, with no tag, not the latest version and not named by a policy, and the
+                             report does not say so.
+            INEXACT          a policy that the report calls TAKEN, and the list reports some kind less, or more
+                             without saying so.
+            TOO MUCH         the report calls a kind lost that the list reports, or lost for certain when it was
+                             not, or says that the list reports more when it does not.
             NOT SAID         a value is missing in the export, or something is unknown, and the policy is called
                              TAKEN, or that is not named, or the report says that nothing was reported.
             WRONG LIMIT      the report says that such a project was not judged and it was, or the reverse.
           All six must be 0. For a policy with a condition whose result is not known here the verdict is taken
           with that condition not met under ANY and met under ALL.
 Pairs     every pair of policies of one or two LICENSE_GROUP conditions, with the same six counts.
+Random    one to three policies of one to four conditions over ten ids of GNU licenses, with the same six counts. The
+          numbers are drawn from a fixed seed.
 """
+import functools
 import importlib.util
 import itertools
 import json
 import os
+import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -71,6 +83,7 @@ def lic(i, custom=False, name=None, lid=None):
 L = {i: lic(i) for i in ('MIT', 'Apache-2.0', 'GPL-3.0-only', 'AGPL-3.0-only', 'BSD-3-Clause', 'SSPL-1.0')}
 L['custom'] = lic('custom', True, 'Example Internal License', 'LicenseRef-example')
 L['badname'] = lic('badname', True, 'Bad\u0007Name')
+LICENSES_OF_ROWS = list(L.values())
 
 
 def group(name, ids):
@@ -99,6 +112,20 @@ def pol(name, op, conds, state='FAIL', projects=(), tags=(), latest=False, **mor
     return {'uuid': uid('policy/' + name), 'name': name, 'operator': op, 'violationState': state,
             'policyConditions': list(conds), 'projects': list(projects), 'tags': list(tags), 'includeChildren': False,
             'onlyLatestProjectVersion': latest, **more}
+
+
+TYPES = {'LICENSE': 'LICENSE', 'LICENSE_GROUP': 'LICENSE', 'SEVERITY': 'SECURITY'}
+
+
+def exported_by(version, policy):
+    """The policy with the fields that version 4 or 5 exports; without a version, with half of them."""
+    conditions = policy['policyConditions']
+    if version == 5:
+        policy = dict({'invertTagMatch': False}, **policy)
+        conditions = [dict({'violationType': TYPES[c['subject']]}, **c) if c['subject'] in TYPES else c for c in conditions]
+    elif version is None:
+        policy = dict({'invertTagMatch': False}, **policy)
+    return dict(policy, policyConditions=conditions)
 
 
 COPYLEFT = of_group('IS', 'Copyleft')
@@ -214,7 +241,7 @@ class Export:
     def __init__(self, directory):
         self.directory = directory
         self.write('licenseGroups.json', list(G.values()))
-        self.write('licenses.json', list(L.values()))
+        self.write('licenses.json', LICENSES_OF_ROWS)
 
     def path(self, name):
         return os.path.join(self.directory, name)
@@ -250,12 +277,14 @@ def expected(ids):
 
 
 def check_rows(export):
-    for p, outcome, reason, denied, allowed, text in ROWS:
-        code, said = export.policies(p)
+    for (p, outcome, reason, denied, allowed, text), version in itertools.product(ROWS, (4, 5, None)):
+        if version == 4 and (p.get('invertTagMatch') or any(c['subject'] == 'EXPRESSION' for c in p['policyConditions'])):
+            continue                            # version 4 has neither
+        code, said = export.policies(exported_by(version, p))
         lst = export.list()
         texts = (text or ALL_ON_LIST,) if not isinstance(text, tuple) else text
         lost, undecided = (any(t.startswith(w) for t in texts) for w in (LOST, 'NOT DECIDED'))
-        check('row "%s": %s' % (p['name'], outcome), code == 0 and '] %s: ' % outcome in said and (reason or '') in said
+        check('row "%s", version %s: %s' % (p['name'], version, outcome), code == 0 and '] %s: ' % outcome in said and (reason or '') in said
               and side(lst, 'DENIED') == expected(denied) and side(lst, 'ALLOWED') == expected(allowed)
               and lst['unlistedLicenses'] == ('FLAG' if allowed else 'IGNORE') and all(t in said for t in texts)
               and ('NOT ON THE LIST' in said) == lost and ('NOT DECIDED: ' in said) == undecided
@@ -267,8 +296,8 @@ def check_rows(export):
 def check_samples(export):
     half = len(ROWS) // 2
     files = ['policies-1.json', 'policies-2.json', 'licenseGroups.json', 'licenses.json', 'rearm-license-list.json', 'report.txt']
-    export.write(files[0], [r[0] for r in ROWS[:half]])
-    export.write(files[1], [r[0] for r in ROWS[half:]])
+    export.write(files[0], [exported_by(5, r[0]) for r in ROWS[:half]])
+    export.write(files[1], [exported_by(5, r[0]) for r in ROWS[half:]])
     code, said = export.convert(files[0], files[1], out=files[4])
     with open(export.path(files[5]), 'w', encoding='utf-8') as f:
         f.write(said)
@@ -305,6 +334,11 @@ def check_exports(export):
         'GPL-3.0', 'gpl-3.0-or-later', 'GPL-2.0-or-later', 'GPL-2.0', 'LGPL-3.0', 'AGPL-3.0')) == [yes, yes, no, no, no, yes])
     check('--would-report: old ids and "or later", allowed', asked(of_license('IS_NOT', 'GPL-3.0-only'), licenses=(
         'GPL-3.0', 'GPL-3.0-or-later', 'GPL-2.0-or-later', 'GPL-2.0', 'LGPL-3.0')) == [no, no, no, yes, yes])
+    check('--would-report: ids with a plus', asked(COPYLEFT, licenses=('GPL-3.0+', 'GPL-2.0+', 'AGPL-3.0', 'Apache-2.0+')) == [
+        yes, no, yes, 'cannot be judged here'])
+    check('and denied themselves', [conv.verdict({'entries': [{'kind': 'SPDX', 'value': 'GPL-3.0+', 'disposition': d}],
+                                                  'unlistedLicenses': u}, 'GPL-3.0-only').split(',')[0].split(':')[0]
+                                    for d, u in (('DENIED', 'IGNORE'), ('ALLOWED', 'FLAG'))] == [yes, no])
 
     hostile = pol('x', 'AN\u001bY\n', [COPYLEFT], state='FA\u001bIL\n')
     code, said = export.policies(hostile)
@@ -355,14 +389,71 @@ def check_exports(export):
     stops('a license without a uuid', 'has a license without a uuid', 'policies.json', groups=('broken.json',))
 
 
+def check_gnu(directory):
+    """Policies in which the ids of one GNU license are named in different ways."""
+    ids = [f + e for f in ('GPL-2.0', 'GPL-3.0', 'LGPL-2.0', 'LGPL-2.1') for e in ('', '-only', '-or-later', '+')]
+    ids += ['LGPL-3.0-only', 'MPL-2.0', 'MIT']
+    L.update((i, lic(i)) for i in ids)
+
+    def of(op, *names):
+        g = group('ids ' + ' '.join(names), names)
+        groups[g['uuid']] = g
+        return cond('LICENSE_GROUP', op, g['uuid'])
+    groups, export = {}, Export(directory)
+    export.write('licenses.json', [L[i] for i in ids])
+    weak = [i for i in ids if i.startswith('LGPL')] + ['MPL-2.0']
+    unless = pol('weak copyleft unless approved', 'ALL', [of('IS', *weak), of('IS_NOT', 'LGPL-2.1-or-later', 'MPL-2.0')])
+    both = pol('in both groups', 'ALL', [of('IS', 'GPL-3.0-only'), of('IS', 'GPL-3.0')])
+    approved = pol('only one', 'ANY', [of('IS_NOT', 'MIT', 'GPL-3.0-only')])
+    deny = pol('deny one', 'ANY', [of('IS', 'GPL-3.0-only')])
+    other_id = pol('only one, by its other id', 'ANY', [of('IS_NOT', 'GPL-3.0')])
+    export.write('licenseGroups.json', list(groups.values()))
+    twice = 'ALLOW_LISTS_LEAVE_NOTHING'
+    not_told = 'because version 4 and version 5 read it in different ways and the export does not tell its version'
+    lost_3 = 'GPL-3.0, GPL-3.0+, GPL-3.0-only, GPL-3.0-or-later'
+    names_3 = '%s, which no policy reported for every project%s: read by the internal Dependency-Track as GPL-3.0-only.'
+    # policy, version, denied, allowed, texts of the report, texts that it must not have
+    for p, version, denied, allowed, texts, not_texts in (
+            (unless, 5, ['LGPL-2.0', 'LGPL-2.0-only'], [], ['TAKEN: denied 2; GNU_LICENSE_IDS', 'The list also reports LGPL-2.0+, '
+             'LGPL-2.0-or-later, which no policy reported for every project: read by the internal Dependency-Track as LGPL-2.0, '
+             'LGPL-2.0-only.', ALL_ON_LIST, 'The export is from Dependency-Track 5.'], [LOST, 'LGPL-2.1']),
+            (unless, 4, [i for i in weak if i not in ('LGPL-2.1-or-later', 'MPL-2.0')], [], ['The list also reports LGPL-2.1-or-later, '
+             'which no policy reported for every project: read by the internal Dependency-Track as LGPL-2.1, LGPL-2.1+, LGPL-2.1-only.',
+             'The export is from Dependency-Track 4.'], [LOST]),
+            (unless, None, ['LGPL-2.0', 'LGPL-2.0-only'], [], ['PARTLY_TAKEN', LOST + 'LGPL-2.1, LGPL-2.1+, LGPL-2.1-only, LGPL-3.0-only; '
+             'this is the most it can have reported, ' + not_told, 'The export does not tell'], ['Every license rule']),
+            (both, 5, ['GPL-3.0', 'GPL-3.0-only'], [], ['TAKEN: denied 2', ALL_ON_LIST], [LOST, NOTHING, 'also reports']),
+            (both, 4, [], [], ['NEVER_REPORTS', NOTHING, ALL_ON_LIST], [LOST]),
+            (both, None, [], [], [LOST + lost_3 + '; this is the most', 'GNU_LICENSE_IDS'], ['Every license rule', NOTHING]),
+            (approved, 5, [], ['GPL-3.0-only', 'MIT'], ['TAKEN: denied 0, allowed 2', ALL_ON_LIST], [LOST, 'also reports']),
+            (approved, 4, [], ['GPL-3.0-only', 'MIT'], ['PARTLY_TAKEN', LOST + 'GPL-2.0+, GPL-2.0-or-later, GPL-3.0, GPL-3.0+, '
+             'GPL-3.0-or-later. The list cannot report GPL-2.0+, GPL-2.0-or-later, GPL-3.0, GPL-3.0+, GPL-3.0-or-later, read as '
+             'GPL-3.0-only, which it allows.'], ['Every license rule', 'the most']),
+            ((approved, other_id), 5, [], ['GPL-3.0', 'GPL-3.0-only'], [ALL_ON_LIST], [LOST, 'also reports', twice]),
+            ((approved, other_id), 4, [], [], [twice], ['Every license rule']),
+            (deny, 5, ['GPL-3.0-only'], [], [ALL_ON_LIST], ['also reports', 'GNU_LICENSE_IDS']),
+            (deny, 4, ['GPL-3.0-only'], [], [names_3 % ('GPL-3.0, GPL-3.0+, GPL-3.0-or-later', ''), 'GNU_LICENSE_IDS'], [LOST]),
+            (deny, None, ['GPL-3.0-only'], [], [names_3 % ('GPL-3.0, GPL-3.0+, GPL-3.0-or-later', ' if the export is from version 4')],
+             ['if the export is from version 5'])):
+        both_or_one = p if isinstance(p, tuple) else (p,)
+        code, said = export.policies(*[exported_by(version, x) for x in both_or_one])
+        lst = export.list()
+        check('GNU ids, "%s", version %s' % ('" and "'.join(x['name'] for x in both_or_one), version), code == 0 and side(lst, 'DENIED') == expected(denied)
+              and side(lst, 'ALLOWED') == expected(allowed) and all(t in said for t in texts)
+              and not any(t in said for t in not_texts), said + json.dumps(lst))
+
+
 # ---- the verdict of Dependency-Track, and the list's
 
-NAMES = ('MIT', 'Apache-2.0', 'GPL-3.0-only')
+NAMES = ('MIT', 'GPL-3.0-only', 'GPL-2.0-or-later')
+GNU = ('GPL-2.0-only', 'GPL-3.0', 'GPL-3.0-or-later', 'LGPL-3.0-only')      # that only version 5 reads as one of these
+GNU_10 = tuple(f + e for f in ('GPL-2.0', 'GPL-3.0') for e in ('', '-only', '-or-later', '+')) + ('LGPL-2.1-only', 'LGPL-2.1+')
+L.update((i, lic(i)) for i in NAMES + GNU + GNU_10 + ('GPL-1.0-or-later',))
 TEXT = 'a license text that is not recognized'
-KINDS = NAMES + ('BSD-3-Clause', TEXT, None)    # one that no condition names, a text, and no license
+KINDS = NAMES + GNU + ('BSD-3-Clause', TEXT, None)      # the last: one that no condition names, a text, no license
 SUBSETS = [frozenset(c) for n in range(0, 4) for c in itertools.combinations(NAMES, n)]
 GROUP_OF = {s: group('g' + '-'.join(sorted(s)), sorted(s)) for s in SUBSETS}
-GROUPS, LICENSES = list(GROUP_OF.values()), [L[u] for u in NAMES + ('BSD-3-Clause',)]
+GROUPS, LICENSES = list(GROUP_OF.values()), [L[u] for u in KINDS if u in L]
 OF_PROJECTS = {'projects': [{'uuid': uid('p'), 'name': 'some-project', 'version': '1'}]}
 OF_TAGS = {'tags': PROD}
 # Each scope, and whether it holds a project as ReARM creates it: not named, no tag, not the latest version.
@@ -370,6 +461,23 @@ SCOPES = [({}, True), (OF_PROJECTS, False), (OF_TAGS, False), (dict(OF_PROJECTS,
           (dict(OF_TAGS, invertTagMatch=True), True), (dict(OF_PROJECTS, tags=PROD, invertTagMatch=True), True),
           ({'latest': True}, False), (dict(OF_TAGS, invertTagMatch=True, latest=True), False), ({'newLimit': 'x'}, None)]
 CANNOT_TELL = {'OTHER': SEVERITY, 'EXPRESSION': EXPRESSION, 'SECURITY': SECURITY, 'NEW': NEW_SUBJECT, 'NEW_OPERATOR': NEW_OPERATOR}
+
+
+def spdx_parts(name):
+    m = re.match('(AGPL|LGPL|GPL)-([0-9.]+)(-only|-or-later|[+])?$', name or '')
+    return m and (m.group(1), float(m.group(2)), m.group(3) in ('-or-later', '+'))
+
+
+@functools.lru_cache(None)
+def version_5_reads(kind, name, allowed):
+    """Whether version 5 takes the license of a component for one of a condition, with IS_NOT (allowed) or with IS."""
+    k, n = spdx_parts(kind), spdx_parts(name)
+    if kind == name or not k or not n:
+        return kind == name
+    if k[0] != n[0] or not allowed:
+        return k[:2] == n[:2]
+    highest = 99                                # "or later" is a range; the ranges must have a version in common
+    return max(k[1], n[1]) <= min(highest if k[2] else k[1], highest if n[2] else n[1])
 
 
 def old_met(c, kind, other_met, version):
@@ -385,6 +493,8 @@ def old_met(c, kind, other_met, version):
     if value is None:                       # version 4 fails for a recognized license, version 5 skips the condition
         return version == 4 and op == 'IS_NOT' and kind in (TEXT, None)
     members = {value} if subject == 'LICENSE' else value
+    if version == 5:
+        return any(version_5_reads(kind, m, op == 'IS_NOT') for m in members) == (op == 'IS')
     return kind in members if op == 'IS' else kind not in members
 
 
@@ -395,9 +505,9 @@ def old_reports(op, conds, kind, version):
 
 
 def new_reports(lst, kind):
-    if kind not in (None, TEXT) and ('SPDX', kind) in side(lst, 'DENIED'):
-        return True
-    return lst['unlistedLicenses'] == 'FLAG' and (kind in (None, TEXT) or ('SPDX', kind) not in side(lst, 'ALLOWED'))
+    denied, allowed = ([e['value'] for e in lst['entries'] if e['disposition'] == d] for d in ('DENIED', 'ALLOWED'))
+    return (any(version_5_reads(kind, d, False) for d in denied)
+            or lst['unlistedLicenses'] == 'FLAG' and not any(version_5_reads(kind, a, True) for a in allowed))
 
 
 def is_named(reading, kind, version):
@@ -408,22 +518,28 @@ def is_named(reading, kind, version):
     return (L[kind]['uuid'] in reading.lost.ids) != reading.lost.every_but
 
 
+def group_of(names):
+    if names not in GROUP_OF:
+        GROUP_OF[names] = group('g' + '-'.join(sorted(names)), sorted(names))
+    return GROUP_OF[names]
+
+
 def api_condition(c):
     subject, op, value = c
     if subject in CANNOT_TELL:
         return CANNOT_TELL[subject]
     if subject == 'LICENSE':
         return cond('LICENSE', op, uid('license/nowhere') if value is None else value if value == 'unresolved' else L[value]['uuid'])
-    return cond('LICENSE_GROUP', op, uid('group/nowhere') if value is None else GROUP_OF[value]['uuid'])
+    return cond('LICENSE_GROUP', op, uid('group/nowhere') if value is None else group_of(value)['uuid'])
 
 
-def is_expression_named(op, conds, reading):
+def is_expression_named(op, conds, reading, versions):
     """Whether the report has what an expression of the type LICENSE reported."""
     if not any(c[0] == 'EXPRESSION' for c in conds):
         return not reading.expressions
     if op == 'ANY' or all(c[0] in CANNOT_TELL and c[0] != 'NEW_OPERATOR' for c in conds):
         return reading.is_lost() and IS_GPL in reading.expressions[0]
-    met = any(old_reports(op, conds, k, version) for k in KINDS for version in (4, 5))
+    met = any(old_reports(op, conds, k, version) for k in KINDS for version in versions)
     return not met or reading.lost.nothing() or any(IS_GPL in w for w in reading.only_when)
 
 
@@ -441,21 +557,35 @@ def is_limit_right(r, holds_rearm):
     return holds_rearm is None or limited != holds_rearm
 
 
-def faults(policies):
-    """The six counts, each 0 or 1, for policies that are converted together."""
-    lst, readings, _ = conv.convert([pol('p%d' % i, op, [api_condition(c) for c in conds], **how)
-                                     for i, (op, conds, how, _) in enumerate(policies)], GROUPS, LICENSES)
-    new = {kind: new_reports(lst, kind) for kind in KINDS}
+def faults(policies, export_of, kinds=KINDS, licenses=LICENSES):
+    """The six counts, each 0 or 1, for policies that are converted together. export_of: the version, or None."""
+    api = [exported_by(export_of, pol('p%d' % i, op, [api_condition(c) for c in conds], **how))
+           for i, (op, conds, how, _) in enumerate(policies)]
+    values = {c['value'] for p in api for c in p['policyConditions']}
+    lst, readings, _, also = conv.convert(api, [g for g in GROUP_OF.values() if g['uuid'] in values], licenses)
+    # The script takes for one version what the fields say; here it must come to the same.
+    versions = {v for r in readings for v in r.by_version} or {4, 5}
+    new = {kind: new_reports(lst, kind) for kind in kinds}
+    more = {u: vs or tuple(versions) for u, vs, _ in also}
     is_all_taken = all(r.outcome() == 'TAKEN' for r in readings)
     lost = over = inexact = False
-    for version in (4, 5):
-        old = [{kind: old_reports(op, conds, kind, version) for kind in KINDS} for op, conds, _, _ in policies]
-        in_rearm = {k: any(o[k] for o, p in zip(old, policies) if p[3]) for k in KINDS}
-        lost |= any(o[k] and not new[k] and not is_named(r, k, version) for k in KINDS for o, r in zip(old, readings))
-        over |= any(new[k] and not in_rearm[k] for k in KINDS)
-        inexact |= is_all_taken and any(new[k] != in_rearm[k] for k in KINDS)
-    return (lost or any(not is_expression_named(p[0], p[1], r) for p, r in zip(policies, readings)), over, inexact,
-            any(new[k] and is_named(r, k, 4) for k in KINDS for r in readings),
+    olds, reported = [], {}
+    for version in versions if export_of is None else (export_of,):
+        old = [{kind: old_reports(op, conds, kind, version) for kind in kinds} for op, conds, _, _ in policies]
+        olds.append(old)
+        in_rearm = {k: any(o[k] for o, p in zip(old, policies) if p[3]) for k in kinds}
+        reported[version] = in_rearm
+        lost |= any(o[k] and not new[k] and not is_named(r, k, version) for k in kinds for o, r in zip(old, readings))
+        said = {k for k in kinds if k in L and version in more.get(L[k]['uuid'], ())}
+        over |= any(new[k] and not in_rearm[k] and k not in said for k in kinds)
+        inexact |= is_all_taken and any(new[k] != in_rearm[k] and k not in said for k in kinds)
+    decided = [i for i, r in enumerate(readings) if not r.is_undecided() and not any(c[0] in CANNOT_TELL for c in policies[i][1])]
+    not_certain = any(is_named(readings[i], k, 4) and not readings[i].at_most and not all(old[i][k] for old in olds)
+                      for i in decided for k in kinds if k != TEXT)
+    not_more = len(decided) == len(readings) and any(
+        L[k]['uuid'] in more and (not new[k] or any(reported[v][k] for v in more[L[k]['uuid']] if v in reported)) for k in kinds if k in L)
+    return (lost or any(not is_expression_named(p[0], p[1], r, versions) for p, r in zip(policies, readings)), over, inexact,
+            any(new[k] and is_named(r, k, 4) for k in kinds for r in readings) or not_certain or not_more,
             any(not is_undecided_said(p[0], p[1], p[2], r) for p, r in zip(policies, readings)),
             any(not is_limit_right(r, p[3]) for p, r in zip(policies, readings)))
 
@@ -464,7 +594,7 @@ def check_all(what, cases):
     n, totals, first = 0, [0] * 6, None
     for case in cases:
         n += 1
-        found = faults(case)
+        found = faults(*case)
         totals = [t + f for t, f in zip(totals, found)]
         first = first or (case if any(found) else None)
     counts = ', '.join('%s %d' % c for c in zip(('LOST AND SILENT', 'OVER', 'INEXACT', 'TOO MUCH', 'NOT SAID', 'WRONG LIMIT'), totals))
@@ -476,11 +606,13 @@ def every_policy():
     conditions = [('LICENSE', o, v) for v in NAMES + ('unresolved', None) for o in operators]
     conditions += [('LICENSE_GROUP', o, s) for s in SUBSETS + [None] for o in operators]
     conditions += [(s, 'IS', None) for s in CANNOT_TELL]
-    states = itertools.cycle(('INFO', 'WARN', 'FAIL'))
+    states, exports = itertools.cycle(('INFO', 'WARN', 'FAIL')), itertools.cycle((4, 5, None))
     for op, size in itertools.product(('ANY', 'ALL'), (1, 2, 3)):
         for conds in itertools.combinations_with_replacement(conditions, size):
             for scope, holds_rearm in SCOPES:
-                yield [(op, conds, dict(scope, state=next(states)), holds_rearm)]
+                for export_of in (4, 5, None) if not scope else (next(exports),):
+                    is_of_5 = scope.get('invertTagMatch') or any(c[0] in ('EXPRESSION', 'SECURITY') for c in conds)
+                    yield [(op, conds, dict(scope, state=next(states)), holds_rearm)], 5 if is_of_5 and export_of == 4 else export_of
             next(states)
 
 
@@ -488,7 +620,23 @@ def every_pair():
     conditions = [('LICENSE_GROUP', o, s) for o in ('IS', 'IS_NOT') for s in SUBSETS]
     policies = [('ANY', (c,), {}, True) for c in conditions]
     policies += [(op, pair, {}, True) for op in ('ANY', 'ALL') for pair in itertools.combinations_with_replacement(conditions, 2)]
-    return itertools.combinations_with_replacement(policies, 2)
+    exports = itertools.cycle((4, 5, None))
+    for pair in itertools.combinations_with_replacement(policies, 2):
+        yield pair, next(exports)
+
+
+def random_policies(number):
+    draw = random.Random(69)
+    kinds = GNU_10 + ('GPL-1.0-or-later', 'MIT', 'BSD-3-Clause', TEXT, None)
+    licenses = [L[k] for k in kinds if k in L]
+    for _ in range(number):
+        policies = []
+        for _ in range(draw.choice((1, 1, 2, 3))):
+            conds = [(s, draw.choice(('IS', 'IS_NOT')), draw.choice(GNU_10 + ('unresolved',)) if s == 'LICENSE'
+                      else frozenset(draw.sample(GNU_10 + ('MIT',), draw.choice((1, 2, 3)))))
+                     for s in draw.choices(('LICENSE', 'LICENSE_GROUP'), k=draw.choice((1, 2, 2, 3, 4)))]
+            policies.append((draw.choice(('ANY', 'ALL')), conds, {}, True))
+        yield policies, draw.choice((4, 5, None)), kinds, licenses
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -496,6 +644,8 @@ with tempfile.TemporaryDirectory() as directory:
     check_rows(files)
     check_samples(files)
     check_exports(files)
+    check_gnu(directory)
 check_all('policies', every_policy())
 check_all('pairs of policies', every_pair())
+check_all('random exports', random_policies(12000))
 sys.exit(1 if fails else 0)

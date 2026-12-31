@@ -1,4 +1,5 @@
 Policies read: 44. Taken into the list: 8. Partly taken: 6. Not taken: 22. Not decided: 8.
+The export is from Dependency-Track 5.
 - "limited to a project" [ANY, FAIL] NOT_TAKEN: LIMITED_TO_PROJECTS (1 projects; a ReARM project among them: yes)
     It judged only the projects named. If none of them is a ReARM project, nothing changes for ReARM. If one is, decide whether the rule shall hold for all packages and add the licenses named below by hand.
     The finished list reports the same components, because of other policies. Nothing of it is lost.
@@ -130,4 +131,4 @@ NOT DECIDED: 5 policies hold something that this script does not know. Read thei
 Conditions that are not about licenses are in 5 policies; none of them is on the list.
 The custom license "Example Internal License" is on the list by its name. Components that declare its id "LicenseRef-example" instead are not matched: add the id by hand as a name entry too, with the disposition Denied. License expressions that hold it are not covered.
 List written to rearm-license-list.json: 5 denied, 0 allowed. Licenses that are not on the list: ignore them.
-The list has licenses of the GNU family. The internal Dependency-Track reads an id without an ending, with "-only" and with "-or-later" as the same license, for example GPL-3.0, GPL-3.0-only and GPL-3.0-or-later. Version 4 told them apart, so such components can be judged differently. Ask with --would-report.
+The list has licenses of the GNU family. The internal Dependency-Track reads an id without an ending, with "-only", with "-or-later" and with "+" as the same license, for example GPL-3.0, GPL-3.0-only, GPL-3.0-or-later and GPL-3.0+, so the list cannot tell them apart. What this changes is named above. Ask for a license with --would-report.

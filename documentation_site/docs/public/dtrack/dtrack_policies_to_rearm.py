@@ -13,9 +13,16 @@ How a policy is read (from the source of Dependency-Track 4.13.6, 4.14.2 and 5.2
 not for a component; operator ANY reports when one condition is met, ALL when every condition is met. A license
 condition with IS is met by a license of the group (or by the license named), with IS_NOT by every other license
 and by a component without a recognized license; the value "unresolved" stands for such a component; any other
-operator is never met. The export does not say which version it is from. Where the versions differ, only what
-holds for both goes on the list, and the report names the most that one of them reported. Whatever the script does
-not know in a policy is named in the report, and the policy is not called taken.
+operator is never met.
+
+The GNU licenses have several ids. Version 4 reads each by itself. Version 5 reads GPL-3.0, GPL-3.0-only,
+GPL-3.0-or-later and GPL-3.0+ as one license, and with IS_NOT "or later" covers later versions too. The internal
+Dependency-Track is a version 5 and reads the finished list in this way. In an export of version 5 every condition has
+a "violationType", in one of version 4 none has. If the export does not tell its version, every policy is read both
+ways: only what holds for both goes on the list, and the report names the most that one of them reported.
+
+What the list reports less than a policy, or more than all of them, is named in the report. So is whatever the script
+does not know in a policy, and the policy is not called taken.
 
 Python 3.8 or later, standard library only.
 """
@@ -37,7 +44,8 @@ POLICY_FIELDS = ('uuid', 'name', 'operator', 'violationState', 'policyConditions
                  'includeChildren', 'invertTagMatch', 'onlyLatestProjectVersion')
 CONDITION_FIELDS = ('uuid', 'subject', 'operator', 'value', 'violationType')
 # Licenses of which Dependency-Track 5 reads several ids as one
-GNU_ID = re.compile(r'^(AGPL|GPL|LGPL|GFDL)-(\d+\.\d+)(-only|-or-later)?$', re.IGNORECASE)
+GNU_ID = re.compile(r'^(?:(AGPL)-(1\.0|3\.0)|(GPL)-([123]\.0)|(LGPL)-(2\.0|2\.1|3\.0)|(GFDL)-(1\.[123]))'
+                    r'(-only|-or-later|\+)?$', re.IGNORECASE)
 MAX_NAME = 255
 MAX_ENTRIES = 2000
 # ReARM's own projects in a Dependency-Track
@@ -75,6 +83,10 @@ WHAT_TO_DO = {
     'VALUE_NOT_FOUND': 'Export again. If a license group is still missing, it was deleted in Dependency-Track. With IS '
                        'that condition was never met. With IS_NOT it was met by every component in Dependency-Track 5, '
                        'and by none in version 4.',
+    'GNU_LICENSE_IDS': 'It is about GNU licenses, which have several ids. Dependency-Track 5 reads GPL-3.0, GPL-3.0-only, '
+                       'GPL-3.0-or-later and GPL-3.0+ as one license, and so does the internal one with the list; '
+                       'version 4 reads each id by itself. The licenses that the list reports more or less because of '
+                       'this are named in this report.',
     'NEVER_REPORTS': 'Its conditions leave no component that it would report.',
     'WOULD_REPORT_EVERY_COMPONENT': 'It reports every component (an allowed side without any license). ReARM refuses '
                                     'such a list. Decide which licenses are allowed and add them by hand.',
@@ -196,9 +208,75 @@ class Reported:
         return not self.every_but and not self.ids and not self.unrecognized
 
 
+    def has(self, uuid):
+        return (uuid in self.ids) != self.every_but
+
+
 NOBODY = Reported()
 UNRECOGNIZED = Reported(unrecognized=True)
 EVERYBODY = Reported(True, (), True)
+
+
+def gnu_id(value):
+    """(family, version, whether it says "or later") for a license of which Dependency-Track 5 reads several ids."""
+    m = GNU_ID.match(value)
+    if not m:
+        return None
+    family, version = [g for g in m.groups()[:-1] if g]
+    return family.upper(), [int(n) for n in version.split('.')], (m.groups()[-1] or '').lower() in ('-or-later', '+')
+
+
+def is_covered(license_, entry, allowed):
+    """Whether Dependency-Track 5 takes one GNU license, as gnu_id gives it, for another that is allowed or denied."""
+    (family, version, later), (entry_family, entry_version, entry_later) = license_, entry
+    if family != entry_family:
+        return False
+    if version == entry_version:
+        return True
+    if not allowed:
+        return False
+    return (later or version > entry_version) if entry_later else (later and entry_version > version)
+
+
+class Licenses:
+    """The licenses of the export, and which of them stand for each other."""
+
+    def __init__(self, groups, licenses):
+        self.by_uuid = {lic['uuid']: lic for g in groups for lic in g.get('licenses') or []}
+        self.by_uuid.update((lic['uuid'], lic) for lic in licenses)
+        self.gnu = {u: gnu_id(str(lic.get('licenseId') or '')) for u, lic in self.by_uuid.items()}
+        self.gnu = {u: g for u, g in self.gnu.items() if g}
+        self.covered = {allowed: {e: frozenset(q for q in self.gnu if is_covered(self.gnu[q], self.gnu[e], allowed))
+                                  for e in self.gnu} for allowed in (False, True)}
+
+    def read_as(self, uuids, allowed):
+        """These licenses, and those that version 5 takes for one of them on the allowed or on the denied side."""
+        out = set(uuids)
+        for u in uuids:
+            out |= self.covered[allowed].get(u, frozenset())
+        return frozenset(out)
+
+    def met(self, uuids, op, version):
+        """What a condition on these licenses is met by."""
+        if version == 5:
+            uuids = self.read_as(uuids, op == 'IS_NOT')
+        return Reported(True, uuids, True) if op == 'IS_NOT' else Reported(False, uuids)
+
+    def list_reports(self, denied, allowed):
+        """What the internal Dependency-Track reports with such a list."""
+        out = self.met(denied, 'IS', 5)
+        return out.union(self.met(allowed, 'IS_NOT', 5)) if allowed else out
+
+    def gnu_of(self, reported):
+        return frozenset(u for u in self.gnu if reported.has(u))
+
+    def least(self, uuids, named):
+        """Of these licenses those that the policy names, and of the others only what these do not cover."""
+        out = set(uuids & named)
+        for u in sorted(uuids - named):
+            if u not in self.read_as(out, False):
+                out.add(u)
+        return frozenset(out)
 
 
 class Reading:
@@ -212,11 +290,15 @@ class Reading:
         self.reasons = []
         self.reported = NOBODY          # by license; the most it can have reported, if a part is not decided
         self.at_most = False            # whether it can have reported less than that
+        self.certain = NOBODY           # what it reported in every version it can be from
+        self.by_version = {}            # version -> what it reported there, for certain
+        self.named = frozenset()        # the licenses of its conditions with IS_NOT
         self.expressions = []           # license rules written as an expression
         self.unknown = []               # what the script does not know in it
         self.uses_unresolved = False
         self.denied = frozenset()       # what of it goes on the list
         self.allowed = None             # the licenses of its allowed side, when it has one that can go on the list
+        self.read_as_allowed = {}       # of what is lost: license -> the allowed licenses it is read as
         self.lost = NOBODY              # by license, and not on the finished list
         self.only_when = []             # limits under which it reported at all
         self.subjects = []              # of conditions that are not about licenses
@@ -293,7 +375,16 @@ def read_limits(r, policy):
     return limits
 
 
-def read_policy(policy, by_uuid, group_by_uuid, skip_states):
+def versions_of(policies):
+    """The versions of Dependency-Track the export can be from. Every condition of version 5 has a violation type."""
+    conditions = [c for p in policies for c in p.get('policyConditions') or []]
+    is_5 = (any('invertTagMatch' in p for p in policies)
+            or any(c.get('violationType') or c.get('subject') == 'EXPRESSION' for c in conditions))
+    is_4 = any(not c.get('violationType') and c.get('subject') in LICENSE_SUBJECTS + OTHER_SUBJECTS for c in conditions)
+    return (4, 5) if is_4 == is_5 else (4,) if is_4 else (5,)
+
+
+def read_policy(policy, known, group_by_uuid, skip_states, versions=(4, 5)):
     """The part of the conversion that looks at one policy alone."""
     r = Reading(policy)
     r.unknown = unknown_fields(policy, POLICY_FIELDS)
@@ -307,8 +398,9 @@ def read_policy(policy, by_uuid, group_by_uuid, skip_states):
         r.reasons = limits + ['NO_CONDITION']
         return r
     is_any = policy.get('operator') != 'ALL'
-    # For each license condition: who met it for certain, and who can have met it at most.
-    certain, at_most, denied_side, notes = [], [], frozenset(), set()
+    by_uuid = known.by_uuid
+    # For each license condition: who met it for certain, and who can have met it at most, in each version.
+    conditions_read, denied_side, notes = [], frozenset(), set()
     expressions, not_read = [], []
     for c in conditions:
         subject, op, value = c.get('subject'), c.get('operator'), c.get('value')
@@ -317,8 +409,7 @@ def read_policy(policy, by_uuid, group_by_uuid, skip_states):
             r.unknown += unknown
             notes.add('NOT_UNDERSTOOD')
             if subject in LICENSE_SUBJECTS:
-                certain.append(NOBODY)
-                at_most.append(EVERYBODY)
+                conditions_read.append({v: (NOBODY, EVERYBODY) for v in versions})
             else:
                 not_read.append(printable(subject))
             continue
@@ -331,13 +422,12 @@ def read_policy(policy, by_uuid, group_by_uuid, skip_states):
             continue
         if op not in ('IS', 'IS_NOT'):
             notes.add('OPERATOR_WITHOUT_EFFECT')
-            certain.append(NOBODY)
-            at_most.append(NOBODY)
+            conditions_read.append({v: (NOBODY, NOBODY) for v in versions})
             continue
         if subject == 'LICENSE' and value == 'unresolved':
             r.uses_unresolved = True
-            certain.append(UNRECOGNIZED if op == 'IS' else Reported(True))
-            at_most.append(certain[-1])
+            met = UNRECOGNIZED if op == 'IS' else Reported(True)
+            conditions_read.append({v: (met, met) for v in versions})
             continue
         if subject == 'LICENSE':
             members = [value] if value in by_uuid else None
@@ -351,13 +441,13 @@ def read_policy(policy, by_uuid, group_by_uuid, skip_states):
             notes.add('VALUE_NOT_FOUND')
             r.missing.append(printable(value))
             # Version 4 skips the condition; for version 5 a group that is gone is one without a license.
-            certain.append(NOBODY)
-            at_most.append(EVERYBODY if op == 'IS_NOT' else NOBODY)
+            conditions_read.append({v: (NOBODY, EVERYBODY if op == 'IS_NOT' else NOBODY) for v in versions})
             continue
-        certain.append(Reported(False, members) if op == 'IS' else Reported(True, members, True))
-        at_most.append(certain[-1])
+        conditions_read.append({v: (known.met(members, op, v),) * 2 for v in versions})
         if op == 'IS':
             denied_side |= frozenset(members)
+        else:
+            r.named |= frozenset(members)
     r.subjects = sorted(set(r.subjects))
     r.unknown = sorted(set(r.unknown))
     others = ['OTHER_SUBJECT'] if r.subjects else []
@@ -367,20 +457,24 @@ def read_policy(policy, by_uuid, group_by_uuid, skip_states):
     beside = r.subjects + sorted(set(not_read))
     if beside and not is_any:
         r.only_when.append('its other conditions (%s) are met too' % ', '.join(beside))
-    if expressions and certain and not is_any:
+    if expressions and conditions_read and not is_any:
         r.only_when.append('this expression is true too: ' + all_of(expressions))
     limits += read_limits(r, policy)
     said = r.reasons                                    # what read_limits says of a policy that can be taken
 
-    if not certain:                                     # no license condition that can be read
+    if not conditions_read:                                     # no license condition that can be read
         r.reasons = limits + said + others + notes
         r.expressions = [all_of(expressions)] if expressions and not is_any else expressions
         return r
-    x, most = certain[0], at_most[0]
-    for a, b in zip(certain[1:], at_most[1:]):
-        x, most = (x.union(a), most.union(b)) if is_any else (x.intersection(a), most.intersection(b))
+    x, most = EVERYBODY, NOBODY
+    for v in versions:
+        low, high = conditions_read[0][v]
+        for a, b in (c[v] for c in conditions_read[1:]):
+            low, high = (low.union(a), high.union(b)) if is_any else (low.intersection(a), high.intersection(b))
+        x, most = x.intersection(low), most.union(high)
+        r.by_version[v] = low
     r.reported = r.lost = most
-    r.at_most = any(a is not b for a, b in zip(certain, at_most))
+    r.certain = x
     r.expressions = expressions if is_any else []       # with ALL they are a limit of the license conditions
     if most.nothing():
         if not is_any:
@@ -396,41 +490,75 @@ def read_policy(policy, by_uuid, group_by_uuid, skip_states):
         r.reasons = ['WOULD_REPORT_EVERY_COMPONENT'] + said + others + notes
     else:
         r.reasons = (['UNRESOLVED_LICENSE_RULE'] if not x.every_but and x.unrecognized else []) + said + others + notes
-        r.denied = (denied_side if is_any else frozenset()) if x.every_but else x.ids
-        r.allowed = x.ids if x.every_but else None
+        r.denied = (denied_side if is_any else frozenset()) if x.every_but else known.least(x.ids, denied_side)
+        r.allowed = (x.ids & r.named or x.ids) if x.every_but else None
     return r
 
 
-def licenses_by_uuid(groups, licenses):
-    by_uuid = {lic['uuid']: lic for g in groups for lic in g.get('licenses') or []}
-    by_uuid.update((lic['uuid'], lic) for lic in licenses)
-    return by_uuid
+def allowed_side(readings, denied, known):
+    """The licenses to allow, so that the list allows what every policy with an allowed side allowed, and little else."""
+    sides = [r for r in readings if r.allowed is not None]
+    if not sides:
+        return frozenset()
+    wanted = frozenset.intersection(*[r.certain.ids for r in sides]) - denied
+    wanted -= frozenset().union(*[r.certain.ids for r in readings if r.denied and r.allowed is None])
+    named = frozenset().union(*[r.named for r in sides])
+    exact = [u for u in sorted(wanted) if known.read_as([u], True) <= wanted]
+    out = set()
+    # First what the policies name and what covers nothing else; what they name is allowed in any case.
+    for u in [u for u in exact if u in named] + [u for u in sorted(wanted & named) if u not in exact] + exact:
+        if u in exact and u in named or u not in known.read_as(out, True):
+            out.add(u)
+    return frozenset(out) or wanted
 
 
 def convert(policies, groups, licenses, skip_states=()):
-    """Returns (list, readings, custom). list: {'unlistedLicenses', 'entries'}, as ReARM reads it. readings: one
-    Reading for each policy. custom: (name, id, disposition) of custom licenses that are on the list by their name."""
-    by_uuid = licenses_by_uuid(groups, licenses)
+    """Returns (list, readings, custom, also). list: {'unlistedLicenses', 'entries'}, as ReARM reads it. readings: one
+    Reading for each policy. custom: (name, id, disposition) of custom licenses that are on the list by their name.
+    also: (license, versions, denied licenses it is read as) for each that the list reports and no policy did."""
+    known = Licenses(groups, licenses)
+    by_uuid = known.by_uuid
     group_by_uuid = {g['uuid']: g for g in groups}
-    readings = [read_policy(p, by_uuid, group_by_uuid, skip_states) for p in policies]
+    versions = versions_of(policies)
+    readings = [read_policy(p, known, group_by_uuid, skip_states, versions) for p in policies]
 
     denied = frozenset().union(*[r.denied for r in readings])
-    allowed_sides = [r.allowed for r in readings if r.allowed is not None]
-    allowed = (frozenset.intersection(*allowed_sides) - denied) if allowed_sides else frozenset()
-    if allowed_sides and not allowed:
+    allowed = allowed_side(readings, denied, known)
+    if not allowed:
         for r in readings:
             if r.allowed is not None:
                 r.allowed = None
                 r.reasons.insert(0, 'ALLOW_LISTS_LEAVE_NOTHING')
-    on_list = Reported(False, denied)
-    if allowed:
-        on_list = on_list.union(Reported(True, allowed, True))
+    # The finished list as the internal Dependency-Track reads it.
+    on_list = known.list_reports(denied, allowed)
+    allowed_read = known.read_as(allowed, True)
     for r in readings:
         # Compared with the finished list: what another policy put on it is not lost.
         r.lost = r.reported.but_not(on_list)
-        r.on_list_anyway = not r.is_lost() and not r.reported.but_not(taken_alone(r)).nothing()
+        certain = r.certain.but_not(on_list)
+        r.at_most = not r.lost.but_not(certain).nothing()
+        if not r.lost.every_but:
+            r.read_as_allowed = {u: [a for a in allowed if u in known.read_as([a], True)]
+                                 for u in r.lost.ids & allowed_read}
+        alone = known.list_reports(r.denied, r.allowed)
+        r.on_list_anyway = not r.is_lost() and not r.reported.but_not(alone).nothing()
         if r.uses_unresolved and not r.lost.nothing() and 'UNRESOLVED_LICENSE_RULE' not in r.reasons:
             r.reasons.append('UNRESOLVED_LICENSE_RULE')
+        gnu = {known.gnu_of(m) for m in r.by_version.values()} | (
+            {known.gnu_of(alone)} if r.is_taken() and 'ALLOW_LISTS_LEAVE_NOTHING' not in r.reasons else set())
+        if len(gnu) > 1 and not r.is_undecided():
+            r.reasons.append('GNU_LICENSE_IDS')
+
+    also = {}
+    for v in versions:
+        before = NOBODY
+        for r in readings:
+            if v in r.by_version and not r.only_when and (r.is_taken() or not r.unknown):
+                before = before.union(r.by_version[v])
+        for u in on_list.but_not(before).ids:
+            also.setdefault(u, []).append(v)
+    also = [(u, tuple(vs) if len(versions) > 1 else (), [d for d in denied if u in known.read_as([d], False)])
+            for u, vs in sorted(also.items())]
 
     entries = []
     for disposition, side in (('DENIED', denied), ('ALLOWED', allowed)):
@@ -439,13 +567,7 @@ def convert(policies, groups, licenses, skip_states=()):
     custom = sorted({(by_uuid[u]['name'], by_uuid[u]['licenseId'], disposition)
                      for disposition, side in (('Denied', denied), ('Allowed', allowed)) for u in side
                      if entry_of(by_uuid[u])[0] == 'NAME' and by_uuid[u].get('licenseId')})
-    return {'unlistedLicenses': 'FLAG' if allowed else 'IGNORE', 'entries': entries}, readings, custom
-
-
-def taken_alone(r):
-    """What the part of the policy that goes on the list reports."""
-    denied = Reported(False, r.denied)
-    return denied if r.allowed is None else denied.union(Reported(True, r.allowed, True))
+    return {'unlistedLicenses': 'FLAG' if allowed else 'IGNORE', 'entries': entries}, readings, custom, also
 
 
 def limits_of(r):
@@ -466,18 +588,43 @@ def describe(r, label):
                          + (['components without a recognized license'] if lost.unrecognized else []))
     s += limits_of(r)
     if r.at_most:
-        s += '; this is the most it can have reported, because a part of it is not decided'
+        s += '; this is the most it can have reported, because ' + (
+            'a part of it is not decided' if r.is_undecided() else
+            'version 4 and version 5 read it in different ways and the export does not tell its version')
     if already:
         s += '. Of these the list already reports ' + ', '.join(sorted(label(u) for u in already))
+    if r.read_as_allowed:
+        by_side = {}
+        for u, sides in r.read_as_allowed.items():
+            by_side.setdefault(', '.join(sorted(label(a) for a in sides)), []).append(label(u))
+        s += '. The list cannot report ' + ', nor '.join(
+            '%s, read as %s, which it allows' % (', '.join(sorted(us)), side) for side, us in sorted(by_side.items()))
     return s
 
 
-def report_of(readings, custom, empty_groups, label):
+def also_lines(also, label):
+    """What the finished list reports more than the policies."""
+    by_cause = {}
+    for u, versions, sides in also:
+        by_cause.setdefault((versions, ', '.join(sorted(label(d) for d in sides))), []).append(label(u))
+    return ['The list also reports %s, which no policy reported for every project%s: %s.' % (
+        ', '.join(sorted(us)), ' if the export is from version %d' % versions[0] if len(versions) == 1 else '',
+        'read by the internal Dependency-Track as ' + sides if sides else
+        'not to be told apart in the list from licenses that are reported') for (versions, sides), us in sorted(by_cause.items())]
+
+
+def report_of(readings, custom, empty_groups, label, also=()):
     """The lines about the policies."""
     def count(outcome):
         return sum(1 for r in readings if r.outcome() == outcome)
     lines = ['Policies read: %d. Taken into the list: %d. Partly taken: %d. Not taken: %d. Not decided: %d.' % (
         len(readings), count('TAKEN'), count('PARTLY_TAKEN'), count('NOT_TAKEN'), count('NOT_DECIDED'))]
+    versions = {v for r in readings for v in r.by_version}
+    if len(versions) == 1:
+        lines.append('The export is from Dependency-Track %d.' % max(versions))
+    elif versions:
+        lines.append('The export does not tell whether it is from Dependency-Track 4 or 5. Every policy is read both ways, '
+                     'and only what both reported goes on the list.')
     for r in readings:
         said = []
         if r.is_taken():
@@ -508,7 +655,7 @@ def report_of(readings, custom, empty_groups, label):
     for name in empty_groups:
         lines.append('The license group %s has no license in the export. If it has some in Dependency-Track, the export '
                      'was cut off: export again.' % json.dumps(name))
-    return lines + summary_of(readings) + [
+    return lines + summary_of(readings) + also_lines(also, label) + [
         'The custom license %s is on the list by its name. Components that declare its id %s instead are not matched: '
         'add the id by hand as a name entry too, with the disposition %s. License expressions that hold it are not '
         'covered.' % (json.dumps(name), json.dumps(lid), disposition) for name, lid, disposition in custom]
@@ -537,31 +684,18 @@ def summary_of(readings):
     return lines
 
 
-def gnu_id(value):
-    """(family, version, whether it says "or later") for a license of which Dependency-Track 5 reads several ids."""
-    m = GNU_ID.match(value)
-    if not m:
-        return None
-    return m.group(1).upper(), [int(n) for n in m.group(2).split('.')], (m.group(3) or '').lower() == '-or-later'
-
-
 def is_read_as(query, entry):
     """Whether the internal Dependency-Track takes the license of a component for this entry of the list."""
     if query.lower() == entry['value'].lower():
         return True
     q, e = gnu_id(query), gnu_id(entry['value'])
-    if entry['kind'] != 'SPDX' or not q or not e or q[0] != e[0]:
-        return False
-    if q[1] == e[1]:
-        return True
-    if entry['disposition'] == 'DENIED':
-        return False
-    return (q[2] or q[1] > e[1]) if e[2] else (q[2] and e[1] > q[1])
+    return bool(entry['kind'] == 'SPDX' and q and e and is_covered(q, e, entry['disposition'] == 'ALLOWED'))
 
 
 def verdict(lst, query):
     """What the list says of one SPDX id or license name."""
-    if any(w in query.upper().split() for w in ('AND', 'OR', 'WITH')) or '(' in query or query.strip().endswith('+'):
+    if (any(w in query.upper().split() for w in ('AND', 'OR', 'WITH')) or '(' in query
+            or (query.strip().endswith('+') and not gnu_id(query.strip()))):
         return 'cannot be judged here: this is an expression, not a single license id or name'
     for disposition, said in (('DENIED', 'reported: it is denied'), ('ALLOWED', 'not reported: it is allowed')):
         hits = [e['value'] for e in lst['entries'] if e['disposition'] == disposition and is_read_as(query, e)]
@@ -586,11 +720,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     policies, groups, licenses = load(a.policies), load(a.license_groups), load(a.licenses)
     check_export(policies, groups, licenses)
-    lst, readings, custom = convert(policies, groups, licenses, a.skip_state)
+    lst, readings, custom, also = convert(policies, groups, licenses, a.skip_state)
 
-    by_uuid = licenses_by_uuid(groups, licenses)
+    by_uuid = Licenses(groups, licenses).by_uuid
     lines = report_of(readings, custom, [g.get('name') for g in groups if not g.get('licenses')],
-                      lambda u: printable(by_uuid.get(u, {}).get('licenseId') or by_uuid.get(u, {}).get('name') or 'license %s' % u))
+                      lambda u: printable(by_uuid.get(u, {}).get('licenseId') or by_uuid.get(u, {}).get('name') or 'license %s' % u), also)
     with open(a.output, 'w', encoding='utf-8') as f:
         json.dump(lst, f, indent=1, sort_keys=True)
         f.write('\n')
@@ -604,9 +738,9 @@ def main(argv=None):
         lines.append('WARNING: more than %d entries; ReARM refuses such a list.' % MAX_ENTRIES)
     if any(e['kind'] == 'SPDX' and gnu_id(e['value']) for e in lst['entries']):
         lines.append('The list has licenses of the GNU family. The internal Dependency-Track reads an id without an ending, '
-                     'with "-only" and with "-or-later" as the same license, for example GPL-3.0, GPL-3.0-only and '
-                     'GPL-3.0-or-later. Version 4 told them apart, so such components can be judged differently. Ask with '
-                     '--would-report.')
+                     'with "-only", with "-or-later" and with "+" as the same license, for example GPL-3.0, GPL-3.0-only, '
+                     'GPL-3.0-or-later and GPL-3.0+, so the list cannot tell them apart. What this changes is named above. '
+                     'Ask for a license with --would-report.')
     lines += ['%s: %s' % (json.dumps(q), verdict(lst, q)) for q in a.would_report]
     print('\n'.join(lines))
     return 0
