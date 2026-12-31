@@ -18,13 +18,13 @@ export interface DtrackKeyState {
     scanMessage?: string | null
 }
 
+/** FDAW-583: the label of a scan blocked by a stored key refusal (release badges and artifact pills). */
+export const SCAN_BLOCKED_LABEL = 'Scan blocked'
+
 /**
  * FDAW-526: what a release page says about a stored refusal (the Explain scan status panel, the Scan blocked
  * pills): the release-page sentence, else the card's, else a fixed line; null when no refusal is stored.
  */
-/** FDAW-583: the label of a scan blocked by a stored key refusal (release badges and artifact pills). */
-export const SCAN_BLOCKED_LABEL = 'Scan blocked'
-
 export function scanBlockedText (state: DtrackKeyState | null | undefined): string | null {
     if (state?.rejected) {
         return state.scanMessage || state.message || 'Dependency-Track refused the organization\'s API key.'
