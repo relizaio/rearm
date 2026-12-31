@@ -5,10 +5,10 @@ import { join } from 'path';
 import { rootCandidatesOf } from '../../src/services/bom/bomCrudService';
 import type { ParsedBom, ParsedBomComponent, ParsedBomDependency } from '../../src/services/bom/bomComponentExtractor';
 
-// FDAW-583 3.10 (FDAW-541 R-3): the root-candidate vectors shared with rearm-saas
-// (backend/src/test/resources/root-candidate-vectors.json, read by ArtifactSbomComponentRootVectorsTest).
+// FDAW-583 3.10 (FDAW-541 R-3): the root-candidate vectors shared with the ReARM backend,
+// which runs its own copy of this file through its root-candidate query.
 // The two copies are byte-equal: both tests pin the same sha256, so a one-sided edit fails here or there.
-const ROOT_CANDIDATE_VECTORS_SHA256 = '0a33a21cd92e9537cdb1ef6c9637db445b4e81ee23db300eadb92d0ea594222c';
+const ROOT_CANDIDATE_VECTORS_SHA256 = 'bfeedb9ff99085f205f3e176b12805f2c6ca688e90c98a1aa2b21039fb576279';
 
 type VectorCase = {
     name: string;
@@ -33,7 +33,7 @@ function parsedOf(c: VectorCase): ParsedBom {
     return { components, dependencies };
 }
 
-describe('FDAW-583 root-candidate vectors (shared with rearm-saas)', () => {
+describe('FDAW-583 root-candidate vectors (shared with the ReARM backend)', () => {
     it('the file is the pinned copy, with at least 10 cases', () => {
         expect(createHash('sha256').update(raw).digest('hex')).toBe(ROOT_CANDIDATE_VECTORS_SHA256);
         expect(vectors.cases.length).toBeGreaterThanOrEqual(10);
