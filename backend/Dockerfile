@@ -66,7 +66,8 @@ RUN mkdir /workdir
 WORKDIR /workdir
 
 COPY ./pom.xml .
-RUN mvn -B dependency:go-offline -T1C 
+# --strict-checksums: by default Maven only warns about a wrong checksum and uses the file.
+RUN mvn --strict-checksums -B dependency:go-offline -T1C 
 
 FROM maven:3.9.16-eclipse-temurin-25-alpine@sha256:781f1da87cd3d142e66e47cc149c4582a652fb7f574648206d1e956170c0dc90 AS build-stage
 # October 2026 eMudhra CA compromise: remove emSign ECC Root CA - G3 and AAA Certificate
@@ -103,7 +104,7 @@ RUN VERSION_SAFE="$(echo $VERSION | tr '/' '-')" && \
 
 RUN SKIP="$SKIP_TESTS" && if [ "$SKIP" = "auto" ]; then case "$GIT_BRANCH" in main|master|git_branch_undefined) SKIP=false ;; *) SKIP=true ;; esac; fi && \
     echo "SKIP_TESTS=$SKIP_TESTS GIT_BRANCH=$GIT_BRANCH -> skipTests=$SKIP" && \
-    su - postgres -c "pg_ctl -D /var/lib/postgresql/data start" && mvn -B -T1C clean package spring-boot:repackage -DskipTests=$SKIP && cp target/*.jar application.jar && java -Djarmode=tools -jar application.jar extract --layers --launcher --destination extracted
+    su - postgres -c "pg_ctl -D /var/lib/postgresql/data start" && mvn --strict-checksums -B -T1C clean package spring-boot:repackage -DskipTests=$SKIP && cp target/*.jar application.jar && java -Djarmode=tools -jar application.jar extract --layers --launcher --destination extracted
 
 FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime-base
 # Upgrade every package, not only ca-certificates: alpine:3.24.4 still ships zlib 1.3.2-r1 (CVE-2026-4738) and
