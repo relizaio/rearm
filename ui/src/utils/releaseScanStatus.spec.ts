@@ -12,6 +12,7 @@ import {
 } from './releaseScanStatus'
 import { notScannableTitle, notScannableReleaseTitle, reasonLabel } from './artifactScanStatus'
 import { BOM_SCAN_STATES } from './celConditionBuilder'
+import { BEAR_HOLD_TITLE } from './bearEnrichmentHold'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -352,5 +353,43 @@ describe('the BOM scan state names have one source (TPF-133)', () => {
     it.each([...BOM_SCAN_STATES])('a served %s is read as the server state', (state) => {
         const served = { metrics: { bomScan: { state, scannableBoms: 0, notScannableBoms: 0, reasons: [] } } }
         expect(releaseBomScanState(served)).toMatchObject({ state, source: 'server' })
+    })
+})
+
+// FDAW-540 architecture test 5: the fourth argument names the BEAR wait on the enrichment-pending answer only.
+describe('FDAW-540 BEAR hold', () => {
+    const enriching = () => ({ componentDetails: { uuid: OWN_COMPONENT, kind: 'GENERIC' }, metrics: {},
+        artifactDetails: [{ type: 'BOM', enrichmentStatus: 'PENDING', metrics: {} }] })
+
+    it('(a) a PENDING artifact told true reads Waiting for BEAR, same kind', () => {
+        const s = getReleaseScanStatus(enriching(), true, null, true)
+        expect(s.kind).toBe('enrichment-pending')
+        expect(s.label).toBe('Waiting for BEAR')
+        expect(s.title).toBe(BEAR_HOLD_TITLE)
+    })
+
+    it('(b) false, null or no fourth argument reads Enriching… as today', () => {
+        for (const s of [getReleaseScanStatus(enriching(), true, null, false), getReleaseScanStatus(enriching(), true, null, null),
+            getReleaseScanStatus(enriching(), true, null)]) {
+            expect(s).toEqual({ kind: 'enrichment-pending', label: 'Enriching…', title: 'BOM enrichment in progress for at least one artifact' })
+        }
+    })
+
+    it('(c) without a PENDING artifact the fourth argument changes nothing', () => {
+        const scanned = { componentDetails: { kind: 'GENERIC' }, metrics: { firstScanned: '2026-12-29T00:00:00Z' }, artifactDetails: [] }
+        expect(getReleaseScanStatus(scanned, true, null, true).kind).toBe('ready')
+        const unscanned = { componentDetails: { kind: 'GENERIC' }, metrics: {}, artifactDetails: [] }
+        expect(getReleaseScanStatus(unscanned, true, null, true)).toEqual(getReleaseScanStatus(unscanned, true, null))
+        expect(getReleaseScanStatus(unscanned, true, null, true)).toMatchObject({ kind: 'scan-pending', label: 'Scan pending' })
+    })
+
+    it('(d) a not-applicable document release stays not-applicable', () => {
+        const doc = { componentDetails: { uuid: OWN_COMPONENT, kind: 'BOARD_DOCUMENT' }, metrics: null,
+            artifactDetails: [{ type: 'BOM', enrichmentStatus: 'PENDING', metrics: {} }] }
+        expect(getReleaseScanStatus(doc, true, null, true).kind).toBe('not-applicable')
+    })
+
+    it('(e) the badge keeps the orange of enrichment-pending', () => {
+        expect(scanBadgeBackground(getReleaseScanStatus(enriching(), true, null, true))).toBe('#fd8c00')
     })
 })

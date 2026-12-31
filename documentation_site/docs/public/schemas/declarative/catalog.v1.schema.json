@@ -1,0 +1,274 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.rearmhq.com/schemas/declarative/catalog.v1.schema.json",
+  "title": "ReARM CATALOG spec file, version 1",
+  "description": "A kind: CATALOG declarative spec file: components and products of one organization, as rearm catalog apply and the Terraform provider send it (applyCatalogProgrammatic). Generated from the programmatic SDL by rearm-client-go cmd/specschema; do not edit.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "components"
+  ],
+  "properties": {
+    "kind": {
+      "description": "Must be CATALOG; the file's kind is validated against the operation.",
+      "const": "CATALOG"
+    },
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "default": 1
+    },
+    "authoritative": {
+      "description": "When true the file claims every active component / product of the org: with\nSettings.declarativePrune = ARCHIVE, components not listed are archived. Partial\nfiles (per team) leave this false. A component not listed that holds a package version\nwithout a recorded zip download that lists all its acts is not archived: it is reported\nas ERROR with the number of such versions (also on a dry run), and the other entries apply.",
+      "type": "boolean"
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CatalogComponentInput"
+      }
+    }
+  },
+  "$defs": {
+    "CatalogComponentInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ComponentType"
+        },
+        "kind": {
+          "$ref": "#/$defs/ComponentKind"
+        },
+        "versionSchema": {
+          "type": "string"
+        },
+        "marketingVersionSchema": {
+          "type": "string"
+        },
+        "versionType": {
+          "$ref": "#/$defs/VersionType"
+        },
+        "featureBranchVersioning": {
+          "type": "string"
+        },
+        "defaultBranch": {
+          "description": "Base branch name on create only (main by default).",
+          "type": "string"
+        },
+        "vcsUri": {
+          "description": "VCS repository by URI; created in the org when missing.",
+          "type": "string"
+        },
+        "vcsType": {
+          "type": "string"
+        },
+        "repoPath": {
+          "type": "string"
+        },
+        "nature": {
+          "$ref": "#/$defs/ComponentNature"
+        },
+        "deviceClass": {
+          "$ref": "#/$defs/DeviceClass"
+        },
+        "branchSuffixMode": {
+          "$ref": "#/$defs/BranchSuffixMode"
+        },
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IdentifierInput"
+          }
+        },
+        "medicalDevice": {
+          "description": "The Medical device setup of this entry (FDAW-158); omit to leave it alone. Needs deviceClass MEDICAL_UNTRACKED or MEDICAL_TRACKED.",
+          "$ref": "#/$defs/CatalogMedicalDeviceInput"
+        }
+      }
+    },
+    "ComponentType": {
+      "type": "string",
+      "enum": [
+        "COMPONENT",
+        "PRODUCT",
+        "ANY"
+      ]
+    },
+    "ComponentKind": {
+      "type": "string",
+      "enum": [
+        "HELM",
+        "GENERIC",
+        "BOARD_DOCUMENT",
+        "DOCUMENT"
+      ]
+    },
+    "VersionType": {
+      "type": "string",
+      "enum": [
+        "DEV",
+        "MARKETING"
+      ]
+    },
+    "ComponentNature": {
+      "description": "Physical-ness axis of a component (Distribution module).",
+      "type": "string",
+      "enum": [
+        "SOFTWARE",
+        "HARDWARE"
+      ]
+    },
+    "DeviceClass": {
+      "description": "Regulatory classification of a component / device (Distribution module).",
+      "type": "string",
+      "enum": [
+        "NONE",
+        "MEDICAL_UNTRACKED",
+        "MEDICAL_TRACKED"
+      ]
+    },
+    "BranchSuffixMode": {
+      "description": "Controls whether non-base branches append a branch-derived suffix to\nsemver, four-part, and calver versions.\n- APPEND: append branch namespace (e.g., 1.2.3-feat_x)\n- NO_APPEND: do not append; conflicts resolved via -0, -1, ... suffix\n- APPEND_EXCEPT_FOLLOW_VERSION: append for all branches and feature sets,\n  except those with at least one follow-version dependency (treated as NO_APPEND for such branches)\n- INHERIT: component-level only; defer to organization setting. Not valid at organization level.",
+      "type": "string",
+      "enum": [
+        "APPEND",
+        "NO_APPEND",
+        "APPEND_EXCEPT_FOLLOW_VERSION",
+        "INHERIT"
+      ]
+    },
+    "IdentifierInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "idType": {
+          "$ref": "#/$defs/IdentifierType"
+        },
+        "idValue": {
+          "type": "string"
+        }
+      }
+    },
+    "IdentifierType": {
+      "type": "string",
+      "enum": [
+        "PURL",
+        "CPE",
+        "TEI",
+        "COMPLIANCE_DOCUMENT",
+        "SPECIFICATION",
+        "UDI",
+        "UDI_DI",
+        "UDI_PI",
+        "SERIAL",
+        "LOT",
+        "SWID",
+        "SWHID",
+        "OMNIBORID",
+        "GTIN",
+        "GMN",
+        "MPN",
+        "PART_NUMBER",
+        "MODEL_NUMBER",
+        "SKU",
+        "ASSET_TAG",
+        "FCC_ID",
+        "IMEI",
+        "MAC_ADDRESS"
+      ]
+    },
+    "CatalogMedicalDeviceInput": {
+      "type": "object",
+      "description": "The Medical device setup of one catalog entry, as the Settings > Medical device tab saves it (FDAW-158).",
+      "additionalProperties": false,
+      "properties": {
+        "issuingAgency": {
+          "description": "Declared whole with udiBearing and gudidDefaults when the block is present: a key left out is null or false.",
+          "$ref": "#/$defs/IssuingAgency"
+        },
+        "udiBearing": {
+          "type": "boolean"
+        },
+        "gudidDefaults": {
+          "$ref": "#/$defs/GudidDefaultsInput"
+        },
+        "deviceSupportWindow": {
+          "description": "Omit to leave the stored window alone. Dates are YYYY-MM-DD; a date left out keeps the stored one.",
+          "$ref": "#/$defs/CatalogDeviceSupportWindowInput"
+        },
+        "clearDeviceSupportWindow": {
+          "description": "true retracts the stored window. Refused together with deviceSupportWindow.",
+          "type": "boolean"
+        },
+        "fdaPremarket": {
+          "description": "ReARM Pro, PRODUCT entries only. Question 2: ENABLED or DISABLED; omit to leave the FDA package settings alone.",
+          "$ref": "#/$defs/PackageKindState"
+        },
+        "sbomRecipe": {
+          "description": "ReARM Pro, PRODUCT entries only. Customize: the SBOM recipe (an SBOM profile name) the product's FDA package names; omit for the organization's.",
+          "type": "string"
+        }
+      }
+    },
+    "IssuingAgency": {
+      "description": "UDI issuing agency (Distribution module).",
+      "type": "string",
+      "enum": [
+        "GS1",
+        "HIBCC",
+        "ICCBBA"
+      ]
+    },
+    "GudidDefaultsInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "brandName": {
+          "type": "string"
+        },
+        "companyName": {
+          "type": "string"
+        },
+        "gmdnCode": {
+          "type": "string"
+        }
+      }
+    },
+    "CatalogDeviceSupportWindowInput": {
+      "type": "object",
+      "description": "The section 524B device support window of a catalog entry; the server stamps who asserted it and when.",
+      "additionalProperties": false,
+      "properties": {
+        "eos": {
+          "description": "End of support (last security update), YYYY-MM-DD.",
+          "type": "string",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "eol": {
+          "description": "End of life (last sale date), YYYY-MM-DD.",
+          "type": "string",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        }
+      }
+    },
+    "PackageKindState": {
+      "description": "Whether a package kind is switched on at a scope (FDAW-18); a kind is never on until someone says so.",
+      "type": "string",
+      "enum": [
+        "ENABLED",
+        "DISABLED"
+      ]
+    }
+  }
+}

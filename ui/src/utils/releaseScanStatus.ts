@@ -4,6 +4,7 @@ import { holdsDocuments, isDocumentComponent } from './agentDocumentsView'
 import { notScannableReleaseTitle, notScannableCountLabel, type ArtifactNotScannable } from './artifactScanStatus'
 import { BOM_SCAN_STATES, type BomScanState } from './celConditionBuilder'
 import { scanBlockedText, type DtrackKeyState } from './dtrackKeyState'
+import { BEAR_HOLD_LABEL, BEAR_HOLD_TITLE } from './bearEnrichmentHold'
 
 /**
  * Per-org cache of configuredBaseIntegrations. The list is keyed by org uuid;
@@ -111,6 +112,8 @@ export function releaseBomScanState (release: any): ReleaseBomScan | null {
  * vulnerability/violation circles for a release row in a list view.
  *
  *  enrichment-pending  any BOM artifact still being enriched in rebom
+ *                      (FDAW-540: labelled Waiting for BEAR when the page was told the org's SBOMs
+ *                      wait for BEAR that is not set up)
  *  dtrack-pending      DTrack is configured but at least one BOM artifact
  *                      hasn't been submitted yet (no project UUID, no failure)
  *  scan-pending        no firstScanned on the release yet — initial scan has
@@ -136,7 +139,7 @@ export function releaseBomScanState (release: any): ReleaseBomScan | null {
  * submitted, so the dtrack-pending stage, which is derived from them, is skipped for a component that
  * holds documents (holdsDocuments).
  */
-export function getReleaseScanStatus (release: any, dtrackConfigured: boolean, dtrackKey?: DtrackKeyState | null): ReleaseScanStatus {
+export function getReleaseScanStatus (release: any, dtrackConfigured: boolean, dtrackKey?: DtrackKeyState | null, bearHold?: boolean | null): ReleaseScanStatus {
     // FDAW-526: while the org's Dependency-Track key refusal is stored, the two pending answers name it (same kind).
     const blocked = scanBlockedText(dtrackKey)
     if (isScanNotApplicable(release)) {
@@ -145,6 +148,10 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean, d
     const artifacts: any[] = collectArtifactsForStatus(release)
     const hasEnrichmentPending = artifacts.some((a) => a?.enrichmentStatus === 'PENDING')
     if (hasEnrichmentPending) {
+        // FDAW-540: the org's SBOMs are held for BEAR that is not set up (same kind, same badge).
+        if (bearHold === true) {
+            return { kind: 'enrichment-pending', label: BEAR_HOLD_LABEL, title: BEAR_HOLD_TITLE }
+        }
         return {
             kind: 'enrichment-pending',
             label: 'Enriching…',

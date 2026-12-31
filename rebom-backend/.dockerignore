@@ -8,7 +8,9 @@ reliza_command
 dist
 # Don't ignore dist - it's built during Docker build
 # Don't ignore test files - needed for test execution in Docker build
+# The builder stage's npm test reads README.md (FDAW-538 U-21); the deliverable stage does not copy it.
 *.md
+!README.md
 .vscode
 .idea
 coverage

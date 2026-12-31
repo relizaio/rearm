@@ -679,6 +679,16 @@
               "description": "Existing secret with extra settings of rebom.",
               "type": ["string", "number", "boolean", "null"]
             },
+            "encryption": {
+              "type": ["object", "boolean", "string", "null"],
+              "maxLength": 0,
+              "properties": {
+                "generate": {
+                  "description": "Generate and mount a password and salt for rebom (Secret <release>-rebom-encryption). Kept on upgrade.",
+                  "type": ["boolean", "string", "null"]
+                }
+              }
+            },
             "childEnvPassthrough": {
               "description": "Names of extra environment variables passed to the tools rebom runs. Checked by the chart."
             }

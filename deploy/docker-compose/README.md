@@ -186,6 +186,15 @@ use `.env`.
 - The main PostgreSQL convenience port (5440) binds to loopback by
   default; `REARM_PG_BIND=0.0.0.0` exposes it, which you should only do
   after changing `REARM_PG_PASS`.
+- rebom stores the integration API keys of the organizations (today the
+  BEAR key) encrypted. Its password and salt are generated into the
+  `rebom-encryption` volume (`ENCRYPTION_KEY_DIR=/var/lib/rebom/encryption`)
+  on the first start of rebom and reused after; there is nothing to set.
+  To use your own pair, put both `ENCRYPTION_PASSWORD` and
+  `ENCRYPTION_SALT` in `rebom.env` (generate them, for example with
+  `openssl rand -base64 32` and `openssl rand -hex 32`; never copy a value
+  from a document). Set both or neither: rebom does not start with only
+  one of them. Do not put them in the `environment` of the compose file.
 
 ## Things to know
 
@@ -200,8 +209,25 @@ use `.env`.
   adds `REARM_TLS_PORT`/`REARM_TLS_HTTP_PORT` (443/80 by default).
 - **Data lives in named volumes** (`rearm-postgres-data`,
   `rearm-keycloak-compose-postgres-data`, `rebom-postgres-data`,
-  `traefik-data`). `docker compose down` keeps them; `down -v` deletes
-  them.
+  `rebom-encryption`, `traefik-data`). `docker compose down` keeps them;
+  `down -v` deletes them, the rebom encryption key together with the
+  database.
+- **Back up the `rebom-encryption` volume on its own**, kept
+  apart from the database backups. It holds rebom's encryption key. A backup of
+  `rebom-postgres-data` without this volume cannot read the stored
+  integration keys, and the key without a database backup is useless.
+  Keep the copy in another store or another access scope (for example a
+  secret manager), not where the database backups go: a backup set that
+  holds both gives whoever obtains it the stored keys. If the volume is
+  lost, rebom generates a new key, counts the stored keys as
+  `unreadable`, and each organization sets its integration keys again.
+- **The first start of a rebom with the key moves the stored keys.**
+  Stored keys still under the public default key of earlier releases are
+  re-encrypted and rebom logs one line
+  `Encryption service: re-encrypted stored secrets: moved=<n>, current=<n>, unreadable=<n>, changed meanwhile=<n>`.
+  A log line containing `using default values` means rebom still runs on
+  a public key; see
+  [Upgrading to the release that gives rebom its own encryption key](https://docs.rearmhq.com/installation/#rebom-encryption-key).
 - **Upgrades**: pull a compose file tagged to a newer ReARM release
   (image digests are pinned per release), then `docker compose up -d`.
   A database first created on a Debian-based `rearm-postgres` (0.1.0 to
