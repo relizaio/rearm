@@ -152,13 +152,13 @@ If you want every component bound to a given Approval Policy to post check-runs 
 `VcsRepository.outputTriggers` is a per-repo override that **wins over the matching Global PR Validation rule for that one repo**. Use it sparingly — usually only when:
 
 - One repo legitimately needs a different integration or installation id from the rest of the org (e.g. a contractor's repo under a different GitHub App).
-- You want to roll out a new check-name or output template on a single repo before flipping it for the whole org.
+- You want to roll out a new check name on a single repo before flipping it for the whole org.
 
 Resolution priority is **per-VCS override → Global PR Validation rule list (first regex match wins) → no PR-aggregated check-run** for repos none of the above covers (per-release `EXTERNAL_VALIDATION` still works for those).
 
 1. Open the VCS repository under the **VCS** menu item.
-2. Open the **Output Triggers** section. Click the plus-circle icon (Add Output Trigger).
-3. Fill in **Name**, **Type: External Validation**, **Choose Validation Integration**, **Installation ID**, optional **Output JSON** / **Dynamic output (CEL)**.
+2. Under **Pull-request validation**, click **Add validation trigger**.
+3. Fill in **Name**, **Choose Validation Integration** and **GitHub Installation ID**. **Check name override** is optional.
 4. Click **Save**.
 
 The repo's `effectivePrValidationTrigger` resolver immediately switches to this override; no change needed to the org-wide rule list.
@@ -180,7 +180,7 @@ The comment is independent of the check-run. You can use one, the other, or both
 3. **Type**: choose **Pull Request Comment**.
 4. **Choose Validation Integration**: select the GitHub Validate integration you registered.
 5. **Installation ID**: paste the Installation ID from step 4 of the GitHub part. If you leave it empty, ReARM uses the one of the per-VCS override or the Global PR Validation rule for this repository, but only when that one uses the same integration.
-6. **Dynamic Comment Suffix (CEL string expression)**: optional. See [Add your own text](#add-your-own-text).
+6. **Optional Comment Suffix (markdown)** or **Dynamic Comment Suffix (CEL string expression)**: optional. See [Add your own text](#add-your-own-text).
 7. Click **Save**. On a component, also click **Save Changes** on the tab: until then nothing is stored. A policy-wide action is stored at once.
 8. Add the action to a rule: on the **Rules** tab of the component, or under **Policy-Wide Rules**. A common condition is `release.firstScanned == true`, so that the comment appears when the first scan is done.
 
@@ -244,30 +244,31 @@ A very long comment is shortened, and a line in it says what is left out.
 
 #### Add your own text
 
-With **Dynamic Comment Suffix (CEL string expression)** (`celClientPayload`) an action adds its own text at the end of the comment. The result of the expression is markdown. It is not JSON, unlike the output of a check-run, and it replaces nothing.
+An action can add its own text at the end of the comment. The text is markdown. It is not JSON, unlike the output of a check-run, and it replaces nothing.
 
-For a fixed text, write a constant in quotes. Use this field for it, not **Optional Comment Suffix (markdown)**:
+For a fixed text, use **Optional Comment Suffix (markdown)** (`clientPayload`):
 
-```cel
-"See the [runbook](https://wiki.example.com/runbooks/rearm) for blocked pull requests."
+```markdown
+See the [runbook](https://wiki.example.com/runbooks/rearm) for blocked pull requests.
 ```
 
-For live values, use the [bindings on `release`](#cel-bindings-available-on-release):
+For a text with live values, use **Dynamic Comment Suffix (CEL string expression)** (`celClientPayload`) with the [bindings on `release`](#cel-bindings-available-on-release):
 
 ```cel
 "Release " + release.version + " has " + string(release.criticalVulns) + " critical findings."
 ```
 
+- If both fields are filled in, only the expression is used.
 - The text can have at most 8,000 characters. A longer one is cut and ends with `(cut by ReARM)`.
-- ReARM evaluates the expression again at every update, with the action and the release as they are then.
-- If the expression fails, the comment is written without this text.
+- ReARM takes the text from the action at every update, as it is then, and evaluates the expression again with the release as it is then.
+- If the expression fails, the comment is written without a text from this action, even if the fixed text is filled in.
 
 #### Take back a text or a result
 
 Do it in this order. If you delete the comment first, the next update can post the old content again.
 
 1. **Change the action in ReARM.**
-   - To take back a text, correct or empty it in every action that adds it.
+   - To take back a text, correct or empty it in every action that adds it. Look at both fields: without an expression, the fixed text is used.
    - To take a component out of the comment, remove the action from the rules that use it, then delete the action. A rule cannot be saved without an action, so delete a rule that has no other action. It is not enough to switch the rule off: the action has fired already, so the component stays in the comment.
    - On a component, click **Save Changes**.
 2. **Delete the comment on GitHub.** Do not only edit it: everybody who can read the PR can open the edit history of the comment, and the old text stays there. The same is true for an update by ReARM. With the next change ReARM posts a new comment without the old content. If no action for it is left, there is no comment until one fires again.
@@ -283,6 +284,8 @@ Things to know:
 
 ::: info Updating from an earlier version of ReARM
 Earlier versions posted a new comment every time the action fired. These comments stay on the PR and are not updated any more. On an open PR, the first firing after the update creates the new comment. It also lists the components whose action fired before the update. To take back something from the old comments, delete each of them.
+
+Earlier versions did not store a text entered in **Optional Comment Suffix (markdown)**. Enter it again and save the action.
 :::
 
 ### INVALIDATE_PR and VALIDATE_PR - feeding the aggregator
@@ -421,7 +424,7 @@ default output    (computed server-side at fire time)
 
 Either field, when set, **replaces the entire default output** for `EXTERNAL_VALIDATION` — there is no field-level merge. To customise just one field, copy the full default JSON into the form (use the **Use template** button next to each field) and edit from there.
 
-For `PR_COMMENT` the semantics are different: the result of `celClientPayload` is markdown text of at most 8,000 characters, not JSON. It is **added** at the end of the comment, replaces nothing, and is evaluated again at every update. See [Add your own text](#add-your-own-text).
+For `PR_COMMENT` the semantics are different: `clientPayload`, or the result of `celClientPayload`, is markdown text of at most 8,000 characters, not JSON. It is **added** at the end of the comment, replaces nothing, and is taken again at every update. See [Add your own text](#add-your-own-text).
 
 ### Default output
 

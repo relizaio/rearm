@@ -1326,7 +1326,7 @@
                                                                     <template #trigger>
                                                                         <n-icon size="16" class="clickable"><InfoCircle /></n-icon>
                                                                     </template>
-                                                                    Static markdown appended to ReARM's auto-generated PR comment body (header / metrics / PR conditions are kept). Use this for organisation-wide footers — links to runbooks, escalation contacts, etc. Leave empty to use the default body unchanged.
+                                                                    Static markdown appended to ReARM's auto-generated PR comment body (header / metrics / PR conditions are kept). Use this for organisation-wide footers — links to runbooks, escalation contacts, etc. Leave empty to use the default body unchanged. If the dynamic suffix is filled in too, only that one is used.
                                                                 </n-tooltip>
                                                             </span>
                                                         </template>
@@ -1340,7 +1340,7 @@
                                                                     <template #trigger>
                                                                         <n-icon size="16" class="clickable"><InfoCircle /></n-icon>
                                                                     </template>
-                                                                    CEL expression evaluated at fire time. Result must be a markdown string. Appended to the auto-generated body — additive, not a replacement (contrast with External Validation, which substitutes). Available bindings: release.version, release.lifecycle, release.criticalVulns, release.highVulns, release.mediumVulns, release.lowVulns, release.securityViolations, release.licenseViolations, release.operationalViolations.
+                                                                    CEL expression, evaluated again at each update of the comment. Result must be a markdown string. Appended to the auto-generated body — additive, not a replacement (contrast with External Validation, which substitutes). Available bindings: release.version, release.lifecycle, release.criticalVulns, release.highVulns, release.mediumVulns, release.lowVulns, release.securityViolations, release.licenseViolations, release.operationalViolations.
                                                                 </n-tooltip>
                                                             </span>
                                                         </template>
