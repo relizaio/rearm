@@ -209,12 +209,14 @@ If a new release has not fired the action yet, only its result is shown, without
 
 | Result | Meaning |
 |---|---|
-| **Failed** | `INVALIDATE_PR` has fired for the release, or its lifecycle is `CANCELLED` / `REJECTED`. |
-| **No verdict** | Neither `VALIDATE_PR` nor `INVALIDATE_PR` has fired for the release, and ReARM is not waiting for a scan of it. |
-| **Passed** | `VALIDATE_PR` has fired for the release. This is possible before its first scan is done; the comment then says that the scan has not finished. |
+| **Failed** | `INVALIDATE_PR` has fired for the release on this PR, or its lifecycle is `CANCELLED` / `REJECTED`. |
+| **No verdict** | Neither `VALIDATE_PR` nor `INVALIDATE_PR` has fired for the release on this PR, and ReARM is not waiting for a scan of it. |
+| **Passed** | `VALIDATE_PR` has fired for the release on this PR. This is possible before its first scan is done; the comment then says that the scan has not finished. |
 | **Waiting** | The release has no verdict yet and its first scan is still to come. |
 
 When both `VALIDATE_PR` and `INVALIDATE_PR` have fired for a release, the later one counts.
+
+A firing counts for a PR only if, at that moment, the PR is open in ReARM and contains the commit of the release. If the action fired earlier, for example before the PR was opened, it does not change the result: the comment can say **No verdict** although the PR condition is shown as passed.
 
 Next to a version, `(earlier commit 1a2b3c4)` means that this release was built from an earlier commit of the PR and not from its head. ReARM has no release of this component for the head commit: for example because its build is still running, or because the last push did not build it.
 
@@ -266,7 +268,7 @@ Do it in this order. If you delete the comment first, the next update can post t
 
 1. **Change the action in ReARM.**
    - To take back a text, correct or empty it in every action that adds it.
-   - To take a component out of the comment, remove the action from the rules that use it, then delete the action. It is not enough to switch the rule off: the action has fired already, so the component stays in the comment.
+   - To take a component out of the comment, remove the action from the rules that use it, then delete the action. A rule cannot be saved without an action, so delete a rule that has no other action. It is not enough to switch the rule off: the action has fired already, so the component stays in the comment.
    - On a component, click **Save Changes**.
 2. **Delete the comment on GitHub.** Do not only edit it: everybody who can read the PR can open the edit history of the comment, and the old text stays there. The same is true for an update by ReARM. With the next change ReARM posts a new comment without the old content. If no action for it is left, there is no comment until one fires again.
 3. **Look at the PR again a few minutes later.** An update that was already on its way can post the old content once more. If there is a new comment that you did not expect, delete it too, even if it reads right by then.
@@ -274,7 +276,7 @@ Do it in this order. If you delete the comment first, the next update can post t
 Things to know:
 
 - If the text contained a secret, replace the secret. It may have been read, and GitHub has sent the comment by mail.
-- A policy-wide action serves every component under the policy. If you delete it, all of them leave the comment. To take out only one component, assign another approval policy to it. Before you delete a policy-wide action, remove it from every rule that uses it, also from the rules of components.
+- A policy-wide action serves every component under the policy. If you delete it, all of them leave the comment. To take out only one component, assign another approval policy to it. Before you delete a policy-wide action, remove it from every rule that uses it, also from the rules of components. Delete a rule that has no other action.
 - Names of components, and names and expressions of rules, are read again at every update, so correct them in the same way. A version cannot be changed. It leaves the comment with the next release of its component on the PR, or when you delete the action.
 - A check-run that is already posted keeps its names and versions.
 - If you delete the action but not the comment, the entry goes with the next change of another listed component. If no other component is listed, ReARM does not touch the comment any more. It stays as it was, even if it says **Passed** and the release is rejected later.
@@ -457,7 +459,7 @@ Notes:
 
 ### Sample `celClientPayload` (CEL expression)
 
-CEL expression evaluated server-side at fire time. For `EXTERNAL_VALIDATION` the result must be a string that itself parses as JSON with `title` / `summary` / `text` keys. For `PR_COMMENT` the result is plain markdown text, see [Add your own text](#add-your-own-text). Useful when you want live release values in the output:
+CEL expression evaluated server-side. For `EXTERNAL_VALIDATION` it is evaluated at fire time, and the result must be a string that itself parses as JSON with `title` / `summary` / `text` keys. For `PR_COMMENT` it is evaluated again at every update of the comment, and the result is plain markdown text, see [Add your own text](#add-your-own-text). Useful when you want live release values in the output:
 
 ```cel
 '{"title":"ReARM verdict: ' + release.lifecycle + '","summary":"Release ' + release.version + ' — ' + string(release.criticalVulns) + ' critical, ' + string(release.highVulns) + ' high","text":"Edit this CEL to customise per-release output. See bindings table below."}'
