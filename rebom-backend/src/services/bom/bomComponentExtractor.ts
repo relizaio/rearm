@@ -3,9 +3,9 @@
  *
  * Parses a CycloneDX BOM into two structures consumed by ReARM backend:
  *
- *   - components: one entry per component (including the BOM's root from
- *     metadata.component when it has a purl of its own) that carries a
- *     purl. Each entry splits the purl into a canonical form (scheme +
+ *   - components: one entry per component, at every level of nesting
+ *     (including the BOM's root from metadata.component when it has a purl of
+ *     its own), that carries a purl. Each entry splits the purl into a canonical form (scheme +
  *     type + namespace + name + version, qualifiers and subpath stripped)
  *     and the original full purl (qualifiers preserved). Components
  *     synthesised from metadata.component carry `isRoot: true` so that
@@ -30,6 +30,7 @@ import { createHash } from 'crypto';
 import { PackageURL, type PurlTypeEntry } from 'packageurl-js';
 import type { Serialize } from '@cyclonedx/cyclonedx-library';
 import { logger } from '../../logger';
+import { BomNestingError } from '../../types/errors';
 
 // The CycloneDX JSON license shape (one array element): a union of
 // { license: { id, ... } } | { license: { name, ... } } | { expression }.
@@ -380,8 +381,98 @@ function toParsedComponentOrFallback(component: RawComponent, isRoot: boolean): 
 		: toUnreadablePurlComponent(component, isRoot);
 }
 
+// ===== The walk over the components of a document =====
+
 /**
- * Parse components + dependencies out of a CycloneDX BOM in one pass.
+ * The number of the rule by which components are listed, digested and merged. The answer of parseBomById and the
+ * stored meta of a merge carry it as `componentRuleVersion`. Raise it when a change of the rule gives another
+ * component list or another merged document for the same SBOM.
+ */
+export const COMPONENT_RULE_VERSION = 1;
+
+/** Levels of components inside one another that an uploaded SBOM may have. */
+export const UPLOAD_NESTING_LEVELS = 32;
+/** Levels a stored document may have: a hierarchical merge adds one for each product above an SBOM. */
+export const STORED_NESTING_LEVELS = 64;
+
+/** One component of a document as {@link walkComponents} meets it. */
+export interface ComponentEntry {
+	component: any;
+	// 0 for the root; 1 for an entry of `components` of the document or of the root; one more for each holder.
+	level: number;
+	// The entry this one is nested in; null for the root and the top level.
+	holder: ComponentEntry | null;
+	isRoot: boolean;
+}
+
+/** What a document or a component holds in `components`; nothing when that is no array. */
+function heldBy(component: any): any[] {
+	return Array.isArray(component?.components) ? component.components : [];
+}
+
+/**
+ * Every component of a document at every level: the root, then the top level in the order of the document, then
+ * everything nested in the order of the document (what the root holds first, a holder before what it holds). So a
+ * reader that keeps the first of several copies keeps the one of the top level. What is not an object is skipped.
+ * Works with a stack of its own, so the depth of a document costs no call stack, and refuses a component above
+ * `maxLevel`.
+ */
+export function walkComponents(bom: any, maxLevel: number = STORED_NESTING_LEVELS): ComponentEntry[] {
+	const entries: ComponentEntry[] = [];
+	const enter = (component: any, level: number, holder: ComponentEntry | null, isRoot: boolean): ComponentEntry => {
+		if (level > maxLevel) throw nestingRefusal(maxLevel);
+		const entry = { component, level, holder, isRoot };
+		entries.push(entry);
+		return entry;
+	};
+
+	const holders: ComponentEntry[] = [];
+	const root = bom?.metadata?.component;
+	if (root && typeof root === 'object') holders.push(enter(root, 0, null, true));
+	for (const component of heldBy(bom)) {
+		if (component && typeof component === 'object') holders.push(enter(component, 1, null, false));
+	}
+
+	// The next component is the last of the stack, so children go on it in reverse; one by one, since a call
+	// with one argument for each child fails for a wide holder.
+	const stack: { component: any; holder: ComponentEntry }[] = [];
+	const stackHeld = (holder: ComponentEntry) => {
+		const held = heldBy(holder.component);
+		for (let i = held.length - 1; i >= 0; i--) {
+			if (held[i] && typeof held[i] === 'object') stack.push({ component: held[i], holder });
+		}
+	};
+	for (const topHolder of holders) {
+		stackHeld(topHolder);
+		while (stack.length > 0) {
+			const { component, holder } = stack.pop()!;
+			stackHeld(enter(component, holder.level + 1, holder, false));
+		}
+	}
+	return entries;
+}
+
+function nestingRefusal(maxLevel: number): BomNestingError {
+	const message = maxLevel === UPLOAD_NESTING_LEVELS
+		? `The SBOM nests components more than ${maxLevel} levels deep. ReARM reads up to ${maxLevel} levels.`
+		: `The stored SBOM nests components more than ${maxLevel} levels deep, which ReARM does not read. `
+			+ `Make the SBOM again with at most ${UPLOAD_NESTING_LEVELS} levels and upload it.`;
+	return new BomNestingError(message, maxLevel);
+}
+
+/** Whether a component of the document lies inside another one, the root included. */
+export function hasNestedComponents(entries: ComponentEntry[]): boolean {
+	return entries.some((entry) => entry.holder !== null);
+}
+
+/**
+ * Parse components + dependencies out of a CycloneDX BOM. Components are listed at every level of nesting, a package
+ * at several places once; nesting itself gives no dependency.
+ *
+ * Of several copies of a package the first in the order of {@link walkComponents} is listed. When the document nests
+ * components, a later copy adds what the first lacks: a CPE not yet listed for the package comes as one more entry with
+ * the same purls, and a first copy without licenses takes the first list that is not empty.
+ *
  * Safe to call with anything non-object / missing fields — always returns
  * the two arrays (possibly empty).
  */
@@ -391,15 +482,27 @@ export function parseBom(bom: any): ParsedBom {
 
 	// bom-ref → { canonicalPurl, fullPurl } index used for resolving edges.
 	const refMap = new Map<string, { canonicalPurl: string; fullPurl: string }>();
-	const seenCanonicalFull = new Set<string>();
+	const listed = new Map<string, ParsedBomComponent>();
+	const listedCpes = new Set<string>();
+	const licensed = new Set<string>();
+
+	const entries = walkComponents(bom);
+	const nested = hasNestedComponents(entries);
 
 	const pushComponent = (pc: ParsedBomComponent | null, ref: string | undefined) => {
 		if (!pc) return;
 		const dedupeKey = `${pc.canonicalPurl}\u0000${pc.fullPurl}`;
-		if (!seenCanonicalFull.has(dedupeKey)) {
-			seenCanonicalFull.add(dedupeKey);
+		const cpeKey = pc.cpe ? `${pc.canonicalPurl}\u0000${pc.cpe}` : null;
+		const first = listed.get(dedupeKey);
+		if (!first) {
+			listed.set(dedupeKey, pc);
 			out.components.push(pc);
+		} else if (nested) {
+			if (!licensed.has(pc.canonicalPurl)) first.licenses = pc.licenses;
+			if (cpeKey && !listedCpes.has(cpeKey)) out.components.push(pc);
 		}
+		if (cpeKey) listedCpes.add(cpeKey);
+		if (pc.licenses.length > 0) licensed.add(pc.canonicalPurl);
 		// Index by bom-ref (if present) and by the purl itself so that
 		// `dependencies[]` entries can resolve whichever ref flavour they use.
 		const record = { canonicalPurl: pc.canonicalPurl, fullPurl: pc.fullPurl };
@@ -407,23 +510,11 @@ export function parseBom(bom: any): ParsedBom {
 		if (!refMap.has(pc.fullPurl)) refMap.set(pc.fullPurl, record);
 	};
 
-	// Root from metadata.component: a first-class node, by the same rule as any
-	// component (purl > cpe).
-	const rootMeta: any = bom?.metadata?.component;
-	// `type: device` roots are hardware — parseHbom owns them (see the
-	// components loop below for the same rule).
-	if (rootMeta && typeof rootMeta === 'object' && rootMeta.type !== 'device') {
-		pushComponent(toParsedComponentOrFallback(rootMeta, true), rootMeta['bom-ref']);
-	}
-
-	if (Array.isArray(bom.components)) {
-		for (const component of bom.components) {
-			if (!component || typeof component !== 'object') continue;
-			// `type: device` nodes are hardware — parseHbom owns them. Excluded here
-			// so a device that also carries a purl never double-counts into the SBOM.
-			if (component.type === 'device') continue;
-			pushComponent(toParsedComponentOrFallback(component, false), component['bom-ref']);
-		}
+	for (const { component, isRoot } of entries) {
+		// `type: device` nodes are hardware: parseHbom owns them. Excluded here so a device that also carries a purl
+		// never double-counts into the SBOM; what it holds is listed.
+		if (component.type === 'device') continue;
+		pushComponent(toParsedComponentOrFallback(component, isRoot), component['bom-ref']);
 	}
 
 	if (!Array.isArray(bom.dependencies)) return out;

@@ -1,10 +1,10 @@
 import * as BomRepository from '../../bomRepository';
 import { BomDto, BomMetaDto, BomRecord, BomSearch, SearchObject, RebomOptions } from '../../types';
-import { BomNotFoundError, BomDataIntegrityError } from '../../types/errors';
+import { BomNotFoundError, BomDataIntegrityError, BomNestingError } from '../../types/errors';
 import { BomMapper } from './bomMapper';
 import { logger } from '../../logger';
 import { fetchFromOci, extractRepositoryNameFromBom, extractRepositoryNameFromSpdxOciResponse, resolveAndFetchRawBom, fetchProcessedBomWithRetry } from '../oci';
-import { parseBom, ParsedBom, ParsedBomComponent, parseHbom, ParsedHbom } from './bomComponentExtractor';
+import { COMPONENT_RULE_VERSION, parseBom, ParsedBom, ParsedBomComponent, parseHbom, ParsedHbom } from './bomComponentExtractor';
 import { repairDoubleEncodedRoot, fillRootFromRecordMeta } from './bomProcessingService';
 
 export async function findAllBoms(): Promise<BomDto[]> {
@@ -21,7 +21,7 @@ export async function findBomObjectById(id: string, org: string): Promise<Object
  * row's kind (mod, rootComponentMergeMode), its recorded serial and its merge records from the meta
  * rebom stored, never from the document. `bom` is exactly what findBomObjectById returns.
  */
-export async function findBomObjectWithMetaById(id: string, org: string): Promise<{ bom: any, meta: RebomOptions }> {
+export async function findBomObjectWithMetaById(id: string, org: string): Promise<{ uuid: string, bom: any, meta: RebomOptions }> {
     logger.debug({ id, org }, "findBomObjectById called");
     
     // Try to find by UUID first
@@ -69,18 +69,49 @@ export async function findBomObjectWithMetaById(id: string, org: string): Promis
     // Rows stored before SCORE-30 carry no supplier or hash on their root: filled from the
     // attachment facts stored with the row, as an upload today is (ADR-4). A no-op on a row
     // that has them.
-    return { bom: fillRootFromRecordMeta(repaired, bomRecord.meta), meta: bomRecord.meta };
+    return { uuid: bomRecord.uuid, bom: fillRootFromRecordMeta(repaired, bomRecord.meta), meta: bomRecord.meta };
 }
 
 /**
  * Return parsed SBOM components + dependencies for a BOM identified by its UUID
  * or serialNumber. The BOM is fetched from OCI (same path as `findBomObjectById`)
  * and run through the combined parser. Returns an object with both arrays
- * (possibly empty); throws BomNotFoundError if the identifier does not resolve.
+ * (possibly empty) and the number of the rule they were read by; throws
+ * BomNotFoundError if the identifier does not resolve.
  */
-export async function parseBomById(id: string, org: string): Promise<ParsedBom> {
-    const bom: any = await findBomObjectById(id, org);
-    return parseBom(bom);
+export async function parseBomById(id: string, org: string): Promise<ParsedBom & { componentRuleVersion: number }> {
+    const parsed = await readStoredBom(id, org, parseBom);
+    return { ...parsed, componentRuleVersion: COMPONENT_RULE_VERSION };
+}
+
+/**
+ * What `read` makes of the stored document of a BOM. When the document nests components too deep to be read, one line
+ * of the log names the row: the message for the caller names no BOM.
+ */
+export async function readStoredBom<T>(id: string, org: string, read: (bom: any) => T | Promise<T>): Promise<T> {
+    const { uuid, bom } = await findBomObjectWithMetaById(id, org);
+    return logRefusedNesting(uuid, () => read(bom));
+}
+
+/** The same for the document as uploaded, found by serialNumber. */
+export async function readRawStoredBom<T>(id: string, org: string, format: string | undefined, read: (bom: any) => T | Promise<T>): Promise<T> {
+    const bom = await findRawBomObjectById(id, org, format);
+    try {
+        return await read(bom);
+    } catch (e) {
+        if (!(e instanceof BomNestingError)) throw e;
+        const row = (await BomRepository.bomBySerialNumber(id, org))[0];
+        return logRefusedNesting(row?.uuid, () => { throw e; });
+    }
+}
+
+async function logRefusedNesting<T>(bomUuid: string | undefined, read: () => T | Promise<T>): Promise<T> {
+    try {
+        return await read();
+    } catch (e) {
+        if (e instanceof BomNestingError) logger.error({ bomUuid, maxLevel: e.maxLevel }, 'stored BOM nests components too deep to be read');
+        throw e;
+    }
 }
 
 /**

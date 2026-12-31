@@ -19,6 +19,14 @@ export class BomValidationError extends Error {
     }
 }
 
+/** A document nests components deeper than the reader takes. The message holds numbers only, no text of the document. */
+export class BomNestingError extends BomValidationError {
+    constructor(message: string, public maxLevel: number) {
+        super(message, { field: 'components', constraint: `at most ${maxLevel} levels of nested components` });
+        this.name = 'BomNestingError';
+    }
+}
+
 export class BomStorageError extends Error {
     constructor(
         message: string,

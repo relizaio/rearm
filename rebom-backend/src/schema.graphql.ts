@@ -478,6 +478,11 @@ const typeDefs = gql`
     merges stored before rebom de-duplicated bom-refs.
     """
     mergeVersion: Int
+    """
+    The number of the rule by which rebom read and merged the components of a merged BOM; null
+    on uploads and on merges stored by a rebom without the number.
+    """
+    componentRuleVersion: Int
     enrichmentStatus: EnrichmentStatus
     enrichmentTimestamp: String
     enrichmentError: String
@@ -548,6 +553,11 @@ const typeDefs = gql`
   type ParsedBom {
     components: [BomComponent]!
     dependencies: [BomDependency]!
+    """
+    The number of the rule by which rebom made this list. It rises when a rebom lists other
+    components for the same BOM.
+    """
+    componentRuleVersion: Int!
   }
 
   type HbomParty {
