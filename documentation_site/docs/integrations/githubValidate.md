@@ -274,7 +274,7 @@ Do it in this order. If you delete the comment first, the next update can post t
 Things to know:
 
 - If the text contained a secret, replace the secret. It may have been read, and GitHub has sent the comment by mail.
-- A policy-wide action serves every component under the policy. If you delete it, all of them leave the comment. To take out only one component, assign another approval policy to it. ReARM does not let you delete a policy-wide action while a rule still uses it.
+- A policy-wide action serves every component under the policy. If you delete it, all of them leave the comment. To take out only one component, assign another approval policy to it. Before you delete a policy-wide action, remove it from every rule that uses it, also from the rules of components.
 - Names of components, and names and expressions of rules, are read again at every update, so correct them in the same way. A version cannot be changed. It leaves the comment with the next release of its component on the PR, or when you delete the action.
 - A check-run that is already posted keeps its names and versions.
 - If you delete the action but not the comment, the entry goes with the next change of another listed component. If no other component is listed, ReARM does not touch the comment any more. It stays as it was, even if it says **Passed** and the release is rejected later.
