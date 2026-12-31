@@ -57,7 +57,8 @@ const CASES: Case[] = [
     { id: '13', signature: 'case-12', key: 'case-01', payload: 'changed', answers: [BAD, NO_SIGNATURE] },
     { id: '14', signature: 'case-14', key: 'case-01', payload: 'changed', answers: [NO_SIGNATURE] },
     // gpg ends with 2 here.
-    { id: '16', signature: 'case-16', key: 'case-01', payload: 'signed', answers: [good('6676BDD2F48CB42F')] }
+    { id: '16', signature: 'case-16', key: 'case-01', payload: 'signed', answers: [good('6676BDD2F48CB42F')] },
+    { id: '17', signature: 'case-17', key: 'case-17', payload: 'signed', answers: [good('5EC350575890DEA8')] }
 ];
 const WEAK_DIGEST_CASES: Case[] = [
     { id: '15', signature: 'case-15', key: 'case-15', payload: 'signed', answers: [{ words: ['ERRSIG'], verdict: 'ERRORED' }] }

@@ -58,6 +58,8 @@ const LINE: Record<string, string> = {
     ERRSIG: `[GNUPG:] ERRSIG ${KEY_ID} 22 10 00 1735689600 9 ${FINGERPRINT}`,
     VALIDSIG: `[GNUPG:] VALIDSIG ${FINGERPRINT} 2025-01-01 1735689600 0 4 0 22 10 00 ${FINGERPRINT}`,
     KEYREVOKED: '[GNUPG:] KEYREVOKED',
+    KEYEXPIRED: '[GNUPG:] KEYEXPIRED 1735689600',
+    SIGEXPIRED: '[GNUPG:] SIGEXPIRED deprecated-use-keyexpired-instead',
     NO_PUBKEY: `[GNUPG:] NO_PUBKEY ${KEY_ID}`,
     NODATA: '[GNUPG:] NODATA 4',
     UNEXPECTED: '[GNUPG:] UNEXPECTED 0',
@@ -106,7 +108,17 @@ describe('T-6790 the verdict for each status text of gpg', () => {
         { words: 'NODATA GOODSIG VALIDSIG FAILURE', code: 2, verdict: 'VERIFIED' },
         { words: 'GOODSIG VALIDSIG', code: 1, verdict: 'ERRORED' },
         { words: 'GOODSIG VALIDSIG', code: 3, verdict: 'ERRORED' },
-        { words: 'GOODSIG VALIDSIG', code: null, verdict: 'ERRORED' }
+        { words: 'GOODSIG VALIDSIG', code: null, verdict: 'ERRORED' },
+        { words: 'BADSIG FAILURE', code: 2, verdict: 'INVALID_SIGNATURE' },
+        { words: 'BADSIG FAILURE', code: null, verdict: 'INVALID_SIGNATURE' },
+        { words: 'NO_PUBKEY ERRSIG FAILURE', code: 2, verdict: 'UNKNOWN_KEY' },
+        { words: 'ERRSIG NO_PUBKEY FAILURE', code: 1, verdict: 'UNKNOWN_KEY' },
+        { words: 'NO_PUBKEY GOODSIG VALIDSIG', code: 0, verdict: 'VERIFIED' },
+        { words: 'EXPSIG VALIDSIG', code: 0, verdict: 'INVALID_SIGNATURE', reason: EXPIRED },
+        { words: 'EXPKEYSIG VALIDSIG', code: 1, verdict: 'KEY_EXPIRED' },
+        { words: 'REVKEYSIG VALIDSIG KEYREVOKED', code: 1, verdict: 'KEY_REVOKED' },
+        { words: 'KEYEXPIRED SIGEXPIRED GOODSIG VALIDSIG', code: 0, verdict: 'VERIFIED' },
+        { words: 'KEYREVOKED GOODSIG VALIDSIG', code: 0, verdict: 'VERIFIED' }
     ];
     const rows = cases.map((c, i) => ({ ...c, name: `case ${String(i + 1).padStart(2, '0')}: ${c.words || 'no status'}, exit code ${c.code ?? 'none'}` }));
 
@@ -145,6 +157,21 @@ describe('T-6790 the verdict for each status text of gpg', () => {
         expect((await verifyGpg()).verdict).toBe('ERRORED');
     });
 
+    it.each([
+        { name: 'other text in front of the prefix', stdout: `gpg: ${LINE.GOODSIG}\n` },
+        { name: 'the prefix further on in the line', stdout: `comment: GOODSIG ${KEY_ID} [GNUPG:] \n` }
+    ])('a status line begins with the prefix: $name', async ({ stdout }) => {
+        fake.verifyAnswer = { stdout, code: 0 };
+
+        expect((await verifyGpg()).verdict).toBe('ERRORED');
+    });
+
+    it('a status line ends at a line feed only', async () => {
+        fake.verifyAnswer = { stdout: `${LINE.NEWSIG}\r${LINE.GOODSIG}\n`, code: 0 };
+
+        expect((await verifyGpg()).verdict).toBe('ERRORED');
+    });
+
     it('matchedFingerprint is in capitals', async () => {
         fake.verifyAnswer = { stdout: `[GNUPG:] GOODSIG ${KEY_ID.toLowerCase()} case\n`, code: 0 };
 
@@ -168,6 +195,26 @@ describe('T-6792 the end of the import does not decide', () => {
         expect(result.verdict).toBe(verdict);
         expect(result.matchedFingerprint).toBe(fingerprint);
         expect(result.details).toBe(`${reason}${IMPORT_TEXT}\n${statusText(words).trim()}`);
+    });
+
+    it('status lines in the output of the import are not read', async () => {
+        fake.importAnswer = { stdout: statusText('BADSIG'), code: 0 };
+        fake.verifyAnswer = { stdout: statusText('GOODSIG'), code: 0 };
+
+        const result = await verifyGpg();
+
+        expect(result.verdict).toBe('VERIFIED');
+        expect(result.details).toBe(LINE.GOODSIG);
+    });
+
+    it.each([
+        { words: 'GOODSIG', details: LINE.GOODSIG },
+        { words: '', details: NOT_ONE }
+    ])('import exit code 2 without a text: no empty line in the details, status "$words"', async ({ words, details }) => {
+        fake.importAnswer = { code: 2 };
+        fake.verifyAnswer = { stdout: statusText(words), code: 0 };
+
+        expect((await verifyGpg()).details).toBe(details);
     });
 
     it('import exit code 0: the text of the import is not in the details', async () => {
