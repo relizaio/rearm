@@ -1,5 +1,5 @@
 import { logger } from '../../logger';
-import { CREDENTIAL_URL_PATTERN, credentialUserinfo, stripUrlCredentials, stripPurlQualifierCredentials, stripCredentialText } from './urlCredentials';
+import { CREDENTIAL_URL_PATTERN, credentialUserinfo, stripUrlCredentials, stripPurlQualifierCredentials, stripCredentialsInEveryString } from './urlCredentials';
 // FDAW-472 B: the S10 functions live in urlCredentials.ts; re-exported so every caller keeps its import
 export { CREDENTIAL_URL_PATTERN, stripUrlCredentials, stripPurlQualifierCredentials } from './urlCredentials';
 import { RebomOptions, RootComponentMergeMode, HIERARCHICHAL, BomStructure, normalizeBomStructure, EnrichmentStatus, BomRecord, MissingSbomComponent, BomHash, ReleaseNodeFacts, ArtifactBelongsTo, normalizeArtifactBelongsTo, RemovedComponent, RemovedNames, RemovedComponentList } from '../../types';
@@ -2633,11 +2633,26 @@ export type IngestStripResult = {
  * of the three credential counts; each pass counts only what the passes before it left. Pure: the input itself when nothing changed.
  */
 export function stripCredentialsForIngest(bom: any): IngestStripResult {
+  const r = stripDocumentCredentials(bom, { urlFields: true })
+  return { bom: r.bom, removed: r.credentials }
+}
+
+/**
+ * FDAW-583 3.9 (b): the one credential strip sequence of a whole document, shared by ingest
+ * (stripCredentialsForIngest) and each merge input (bomMergeService prepareMergeInput):
+ * stripPurlCredentials; when `opts.urlFields`, S10 over the URL fields (stripPersonalDataAndLocalPaths
+ * with personal data and local paths off); stripUrlCredentialsInEveryText; then foldStripTwins over the
+ * values the purl and every-text passes produced. `credentials` is the sum of the counts of the passes
+ * that ran. Pure: the input itself with 0 when nothing changed.
+ */
+export function stripDocumentCredentials(bom: any, opts: { urlFields: boolean }): { bom: any, credentials: number } {
   const purls = stripPurlCredentials(bom)
-  const fields = stripPersonalDataAndLocalPaths(purls.bom, { personalData: false, localPaths: false })
+  const fields = opts.urlFields
+    ? stripPersonalDataAndLocalPaths(purls.bom, { personalData: false, localPaths: false })
+    : { bom: purls.bom, credentials: 0 }
   const texts = stripUrlCredentialsInEveryText(fields.bom)
   const twins = foldStripTwins(texts.bom, unionOf(purls.produced, texts.produced))
-  return { bom: twins.bom, removed: purls.credentials + fields.credentials + texts.credentials }
+  return { bom: twins.bom, credentials: purls.credentials + fields.credentials + texts.credentials }
 }
 
 /** The union of the produced sets of the strip passes (FDAW-508 3.4); a set given alone is returned as it is. */
@@ -2663,37 +2678,15 @@ export type EveryTextStripResult = {
  * by a pure function of itself, so a bom-ref and every reference to it get the same text with no rename
  * map. One count per text value
  * edited; `produced` holds each edited value. Copy on change: an unchanged subtree is the same instance,
- * and a document with nothing to strip is returned as the input itself. Logs the count only.
+ * and a document with nothing to strip is returned as the input itself. Logs the count only. The walk is
+ * the one of stripCredentialsInEveryString (urlCredentials.ts, FDAW-583 3.9 a).
  */
 export function stripUrlCredentialsInEveryText(bom: any): EveryTextStripResult {
-  let credentials = 0
   const produced = new Set<string>()
-  const visit = (value: any): any => {
-    if (typeof value === 'string') {
-      const next = stripCredentialText(value)
-      if (next !== value) {
-        credentials++
-        produced.add(next)
-      }
-      return next
-    }
-    if (!value || typeof value !== 'object') return value
-    if (Array.isArray(value)) return mapIfChanged(value, visit)
-    let copy: any = null
-    for (const key of Object.keys(value)) {
-      const child = value[key]
-      const next = visit(child)
-      if (next !== child) {
-        copy = copy ?? { ...value }
-        copy[key] = next
-      }
-    }
-    return copy ?? value
-  }
-  const out = visit(bom)
-  if (!credentials) return { bom, credentials: 0, produced }
-  logger.info(`URL credential strip, whole document: ${credentials} text values edited`)
-  return { bom: out, credentials, produced }
+  const { value, count } = stripCredentialsInEveryString(bom, (next) => produced.add(next))
+  if (!count) return { bom, credentials: 0, produced }
+  logger.info(`URL credential strip, whole document: ${count} text values edited`)
+  return { bom: value, credentials: count, produced }
 }
 
 /** FDAW-508 3.4 (b): the string lists in which a later copy of a value the strip made is dropped. */

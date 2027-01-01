@@ -319,6 +319,27 @@ describe('scanBadgeBackground (TPF-127)', () => {
     })
 })
 
+describe('scanBadgeBackground for a blocked scan (FDAW-583)', () => {
+    const refusedKey = { rejected: true, httpStatus: 403, rejectedAt: '2026-12-25T15:30:00Z', during: 'SUBMIT' as const, message: 'card', scanMessage: 'blocked' }
+
+    it('a blocked dtrack-pending or scan-pending status is red; without blocked they stay yellow', () => {
+        expect(scanBadgeBackground({ kind: 'dtrack-pending', label: '', title: '', blocked: true })).toBe('#d03050')
+        expect(scanBadgeBackground({ kind: 'scan-pending', label: '', title: '', blocked: true })).toBe('#d03050')
+        expect(scanBadgeBackground({ kind: 'dtrack-pending', label: '', title: '' })).toBe('#ffc107')
+        expect(scanBadgeBackground({ kind: 'scan-pending', label: '', title: '' })).toBe('#ffc107')
+    })
+
+    it('a release whose scan the refused key blocks reads red through getReleaseScanStatus', () => {
+        const dtrackPending = releaseWithSceArts([pendingBom(OWN_COMPONENT)])
+        const scanPending = { ...releaseWithSceArts([scannedBom(OWN_COMPONENT)]), metrics: {} }
+        expect(getReleaseScanStatus(dtrackPending, true, refusedKey).kind).toBe('dtrack-pending')
+        expect(scanBadgeBackground(getReleaseScanStatus(dtrackPending, true, refusedKey))).toBe('#d03050')
+        expect(getReleaseScanStatus(scanPending, true, refusedKey).kind).toBe('scan-pending')
+        expect(scanBadgeBackground(getReleaseScanStatus(scanPending, true, refusedKey))).toBe('#d03050')
+        expect(scanBadgeBackground(getReleaseScanStatus(dtrackPending, true))).toBe('#ffc107')
+    })
+})
+
 describe('ownNotScannableNote (TPF-127, round 5)', () => {
     it('counts the own typed BOMs that carry the marker', () => {
         expect(ownNotScannableNote(listRow([markedBom(M1)]))).toEqual({ count: 1, label: '1 BOM not scannable', title: notScannableTitle(M1) })

@@ -72,7 +72,10 @@ describe('ReleaseView says when a scan waits for BEAR that is not set up (FDAW-5
     it('(b) the artifact pill reads Waiting for BEAR when told so, and keeps its labels', () => {
         const pill = fn('renderEnrichmentPill')
         expect(pill).not.toBe('')
-        for (const s of ['bearHold.value === true', 'BEAR_HOLD_LABEL', 'BEAR_HOLD_TITLE',
+        // FDAW-583 (H-6): the one rule, waitsForBear, decides the pill too
+        expect(pill).toContain('waitsForBear([row], bearHold.value)')
+        expect(pill).not.toContain('bearHold.value === true')
+        for (const s of ['BEAR_HOLD_LABEL', 'BEAR_HOLD_TITLE',
             "'data-testid': 'artifact-enrichment-waits-for-bear'", "'Enriching…'", "'Enriched'", "'Enrichment failed'", "'Enrichment skipped'"]) {
             expect(pill, s).toContain(s)
         }

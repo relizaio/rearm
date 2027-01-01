@@ -101,6 +101,39 @@ describe('FDAW-499 a test 1: stripCredentialsInEveryString', () => {
     });
 });
 
+describe('FDAW-583 3.9 (a): the onEdited callback of stripCredentialsInEveryString', () => {
+    it('is called once per edited value with its new text, never for an unchanged value', () => {
+        const doc = { a: ['https://u:s3cretH@h1/x', 'clean', 'https://h3/z'], b: { c: 'see https://u:s3cretH@h2/y' }, d: 7 };
+        const seen: string[] = [];
+
+        const { value, count } = stripCredentialsInEveryString(doc, (next) => seen.push(next));
+
+        expect(count).toBe(2);
+        expect(seen).toStrictEqual(['https://h1/x', 'see https://h2/y']);
+        expect(value).toStrictEqual(stripCredentialsInEveryString(doc).value);
+    });
+
+    it('is never called when nothing changes, and the input comes back as it is', () => {
+        const doc = { a: ['clean', 'https://h/x'], b: { c: 'pkg:npm/lib@1.0.0' } };
+        const seen: string[] = [];
+
+        const result = stripCredentialsInEveryString(doc, (next) => seen.push(next));
+
+        expect(seen).toStrictEqual([]);
+        expect(result).toStrictEqual({ value: doc, count: 0 });
+        expect(result.value).toBe(doc);
+    });
+
+    it('gives the same result with and without the callback', () => {
+        const doc = { packages: [{ downloadLocation: 'https://u:s3cretH@host/x' }], c: 'pkg:generic/f@1?download_url=s3cretH@host:8080/f' };
+
+        const withCallback = stripCredentialsInEveryString(doc, () => undefined);
+        const without = stripCredentialsInEveryString(doc);
+
+        expect(withCallback).toStrictEqual(without);
+    });
+});
+
 describe('FDAW-499 a test 2: stripCredentialText is the per-string rule stripUrlCredentialsInEveryText applied inline', () => {
     type Row = { in: string, out: string };
     const vectors: { purl: Row[], url: Row[] } = JSON.parse(readFileSync(join(FIXTURES, 's10-vectors.json'), 'utf8'));

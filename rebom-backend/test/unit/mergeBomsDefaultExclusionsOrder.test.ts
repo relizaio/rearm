@@ -31,7 +31,7 @@ vi.mock('../../src/services/bom/bomProcessingService', async (importOriginal) =>
         call.result = actual[name](...args);
         return call.result;
     };
-    const names = ['extractTldFromBom', 'dropExcludedAndDevComponents', 'stripPurlCredentials', 'assignMissingBomRefs', 'rekeyUnlistedInputs',
+    const names = ['extractTldFromBom', 'dropExcludedAndDevComponents', 'stripDocumentCredentials', 'stripPurlCredentials', 'assignMissingBomRefs', 'rekeyUnlistedInputs',
         'carryServices', 'dedupeBomRefs', 'stripPersonalDataAndLocalPaths', 'foldReleaseRoots', 'fillReleaseNode', 'fillAttachedRoots',
         'markReleaseNode', 'extractFileFilteredBom', 'linkUnfoldedRoots', 'linkOrphanComponents', 'dropDanglingRefs',
         'declareUnknownCompositions', 'declareInferredCompositions', 'recordMergeCounts'];
@@ -103,7 +103,7 @@ describe('mergeBoms: the FDAW-6 passes in the pipeline', () => {
         const bom = await mergeBoms(['one'], { name: 'merged', group: 'Example', version: '1.0.0', purl: ROOT, structure: 'FLAT', tldOnly: true, ignoreDev: false } as any, 'org');
 
         expect(passes.calls.map(c => c.name)).toStrictEqual([
-            'extractTldFromBom', 'dropExcludedAndDevComponents', 'stripPurlCredentials', 'assignMissingBomRefs',
+            'extractTldFromBom', 'dropExcludedAndDevComponents', 'stripDocumentCredentials', 'assignMissingBomRefs',
             'rekeyUnlistedInputs', 'merge-boms', 'carryServices', 'dedupeBomRefs', 'stripPersonalDataAndLocalPaths',
             'foldReleaseRoots', 'fillReleaseNode', 'fillAttachedRoots', 'markReleaseNode', 'linkUnfoldedRoots',
             'linkOrphanComponents', 'dropDanglingRefs', 'declareUnknownCompositions', 'declareInferredCompositions', 'recordMergeCounts'
@@ -112,8 +112,9 @@ describe('mergeBoms: the FDAW-6 passes in the pipeline', () => {
         // each per-input pass is handed what the one before it returned
         expect(at('dropExcludedAndDevComponents').args[0]).toBe(at('extractTldFromBom').result);
         expect(at('dropExcludedAndDevComponents').args[1]).toStrictEqual({ dropOptional: false, dropExcluded: true });
-        expect(at('stripPurlCredentials').args[0]).toBe(at('dropExcludedAndDevComponents').result.bom);
-        expect(at('assignMissingBomRefs').args[0]).toBe(at('stripPurlCredentials').result.bom);
+        expect(at('stripDocumentCredentials').args[0]).toBe(at('dropExcludedAndDevComponents').result.bom);
+        expect(at('stripDocumentCredentials').args[1]).toStrictEqual({ urlFields: false });
+        expect(at('assignMissingBomRefs').args[0]).toBe(at('stripDocumentCredentials').result.bom);
         expect(at('rekeyUnlistedInputs').args[1][0]).toBe(at('assignMissingBomRefs').result);
         expect(at('stripPersonalDataAndLocalPaths').args[0]).toBe(at('dedupeBomRefs').result.bom);
         expect(at('foldReleaseRoots').args[0]).toBe(at('stripPersonalDataAndLocalPaths').result.bom);
@@ -159,7 +160,7 @@ describe('mergeBoms: the FDAW-6 passes in the pipeline', () => {
             { dropOptional: true, dropExcluded: false }, { dropOptional: true, dropExcluded: false }
         ]);
         expect(all('stripPersonalDataAndLocalPaths').map(c => c.args[1])).toStrictEqual([{ personalData: false, localPaths: false }]);
-        expect(all('stripPurlCredentials')).toHaveLength(2);
+        expect(all('stripDocumentCredentials')).toHaveLength(2);
         const record = all('recordMergeCounts')[0];
         expect(Object.keys(record.args[1]).sort()).toStrictEqual([
             DEV_COMPONENTS_EXCLUDED_PROPERTY, CREDENTIALS_STRIPPED_PROPERTY, ORPHAN_COMPONENTS_LINKED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY

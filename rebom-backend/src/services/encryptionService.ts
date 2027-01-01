@@ -15,7 +15,7 @@ const PBKDF2_DIGEST = 'sha256';
 export const KEY_FILE_PASSWORD = 'password';
 export const KEY_FILE_SALT = 'salt';
 
-/** Re-reads after an EEXIST while the other process may still be writing the salt file (design 3.1 step 2). */
+/** Re-reads while another process may still be writing the key files (FDAW-538 design 3.1 step 2, as amended by FDAW-583 3.3). */
 const RACE_REREADS = 10;
 const RACE_REREAD_WAIT_MS = 100;
 
@@ -24,7 +24,7 @@ const RACE_REREAD_WAIT_MS = 100;
  * known public pair. Keep `using default values`: the operator's log check greps for it (FDAW-538 3.1).
  * Never add a value to it.
  */
-export const PUBLIC_KEY_ERROR_LINE = 'Encryption service: ENCRYPTION_PASSWORD and ENCRYPTION_SALT are not set — using default values. The default is public: anyone with a copy of this database can read the integration keys stored in it. Set both variables, or ENCRYPTION_KEY_DIR (see the installation docs).';
+export const PUBLIC_KEY_ERROR_LINE = 'Encryption service: the encryption key in use is publicly known -- using default values or another published password and salt. Anyone with a copy of this database can read the integration keys stored in it. Set both ENCRYPTION_PASSWORD and ENCRYPTION_SALT, or ENCRYPTION_KEY_DIR (see the installation docs).';
 
 /** The file operations initEncryption uses on ENCRYPTION_KEY_DIR; a parameter so the tests can make them fail. */
 export interface KeyFileOps {
@@ -120,15 +120,36 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** Another process created a key file first: read both again, waiting a little for its salt file. */
-function rereadAfterRace(ops: KeyFileOps, pwFile: string, saltFile: string): KeyDirResult {
+function isEmpty(s: KeyFileState): boolean {
+  return s.kind === 'unusable' && s.code === 'empty';
+}
+
+/**
+ * Whether another rebom process may still be writing the key files: either file is empty (created by
+ * an exclusive create, not yet written), or the password is there and the salt not yet.
+ */
+function beingWritten(pw: KeyFileState, salt: KeyFileState): boolean {
+  return isEmpty(pw) || isEmpty(salt) || (pw.kind === 'present' && salt.kind === 'absent');
+}
+
+/**
+ * Reads both key files; while they look like being written, re-reads both up to RACE_REREADS times,
+ * RACE_REREAD_WAIT_MS apart. Returns the last read; the caller applies the rules to it unchanged.
+ */
+function readSettled(ops: KeyFileOps, pwFile: string, saltFile: string): { pw: KeyFileState; salt: KeyFileState } {
   let pw = readKeyFile(ops, pwFile);
   let salt = readKeyFile(ops, saltFile);
-  for (let i = 0; i < RACE_REREADS && pw.kind === 'present' && salt.kind === 'absent'; i++) {
+  for (let i = 0; i < RACE_REREADS && beingWritten(pw, salt); i++) {
     sleepSync(RACE_REREAD_WAIT_MS);
     pw = readKeyFile(ops, pwFile);
     salt = readKeyFile(ops, saltFile);
   }
+  return { pw, salt };
+}
+
+/** Another process created a key file first: read both again, waiting a little while it writes them. */
+function rereadAfterRace(ops: KeyFileOps, pwFile: string, saltFile: string): KeyDirResult {
+  const { pw, salt } = readSettled(ops, pwFile, saltFile);
   const result = classifyKeyFiles(pwFile, pw, saltFile, salt);
   if (result === 'absent') {
     // The file that was there a moment ago is gone again: nothing usable is known to exist, and
@@ -143,7 +164,8 @@ function resolveKeyDir(dir: string, ops: KeyFileOps): KeyDirResult {
   const pwFile = path.join(dir, KEY_FILE_PASSWORD);
   const saltFile = path.join(dir, KEY_FILE_SALT);
 
-  const found = classifyKeyFiles(pwFile, readKeyFile(ops, pwFile), saltFile, readKeyFile(ops, saltFile));
+  const first = readSettled(ops, pwFile, saltFile);
+  const found = classifyKeyFiles(pwFile, first.pw, saltFile, first.salt);
   if (found !== 'absent') return found;
 
   // Both absent: generate. Exclusive create, so two starts can never produce two keys.
@@ -178,7 +200,8 @@ function resolveKeyDir(dir: string, ops: KeyFileOps): KeyDirResult {
  * The current pair (FDAW-538 design 3.1), a variable that is unset or empty counting as missing:
  *   1. ENCRYPTION_PASSWORD and ENCRYPTION_SALT, when both are set (one of them alone: refuses to start);
  *   2. else ENCRYPTION_KEY_DIR: its files `password` and `salt`, generated when neither exists; refuses to
- *      start when key material is there but cannot be used;
+ *      start when key material is there but cannot be used, waiting up to about one second while another
+ *      rebom process is writing them;
  *   3. else the public shipped default, with an error line.
  * A current pair equal to a known public pair (encryptionDefaults.ts) also logs that error line.
  * The salt is hex-encoded, at least 16 bytes (32 hex characters).
@@ -277,7 +300,7 @@ export function oldKeyCount(): number {
 
 function requireInitialized(): void {
   if (!isEncryptionConfigured()) {
-    throw new Error('Encryption service not initialized — call initEncryption() first');
+    throw new Error('Encryption service not initialized -- call initEncryption() first');
   }
 }
 

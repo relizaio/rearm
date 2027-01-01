@@ -12,7 +12,7 @@ rebom resolves its encryption password and salt at start, in this order. A varia
 2. **`ENCRYPTION_KEY_DIR`**, when neither variable is set: a directory holding two files, `password` and `salt` (surrounding whitespace, such as a trailing newline, is not part of the value). The Helm charts and the docker-compose file set it.
    - Both files there: rebom uses them.
    - Neither file there: rebom generates a password and a salt and writes them there, each created exclusively with mode 0600 (it never overwrites a file, so two starts cannot make two keys), and logs `generated a new encryption password and salt in ENCRYPTION_KEY_DIR`.
-   - Only one of the two files there, or a file that cannot be read or is empty: **rebom refuses to start**, naming the file and the error code. It never falls back to the public default while a key file exists.
+   - Only one of the two files there, or a file that cannot be read or is empty: **rebom refuses to start**, naming the file and the error code (it first waits up to about one second when the files look like another rebom process is still writing them). It never falls back to the public default while a key file exists.
    - The directory is missing, or empty and rebom cannot create the files: rebom goes on to step 3 and names the path and the error code in that line.
 3. **Nothing usable**: rebom uses its shipped default password and salt and logs one line at **error** level containing `using default values`. **The default is public**: anyone with a copy of the database can read the integration keys stored in it. Set both variables, or `ENCRYPTION_KEY_DIR`.
 
