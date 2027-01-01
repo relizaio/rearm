@@ -320,9 +320,10 @@ describe('FDAW-538 key resolution', () => {
         if (salt !== null) fs.writeFileSync(path.join(dir, 'salt'), salt);
     }
 
-    function errnoError(code: string): NodeJS.ErrnoException {
+    function errnoError(code: string, syscall?: string): NodeJS.ErrnoException {
         const err: NodeJS.ErrnoException = new Error(`${code}: made-up failure`);
         err.code = code;
+        if (syscall !== undefined) err.syscall = syscall;
         return err;
     }
 
@@ -796,7 +797,7 @@ describe('FDAW-538 key resolution', () => {
 
     /**
      * FDAW-583 3.3 (amends FDAW-538 design 3.1 step 2): while another rebom process may still be writing
-     * the key files (an empty file, or password present and salt absent), the first read and the re-read
+     * the key files (an empty file, or one file present and the other absent, either order: FDAW-591 3.6), the first read and the re-read
      * after an EEXIST wait, then apply the unchanged rules. Other unusable codes refuse without waiting.
      */
     describe('U-22 key files being written by another process', () => {
@@ -936,6 +937,171 @@ describe('FDAW-538 key resolution', () => {
             expect(writes).toEqual([]);
             expect(defaultLines()).toEqual([]);
             expectNoValue([PW_B]);
+        });
+
+        it('(h) first read: password absent for two reads while the salt is there, then the pair: used, nothing written', () => {
+            process.env.ENCRYPTION_KEY_DIR = DIR;
+            const { ops, writes } = scriptedOps([ABSENT, ABSENT, PW_B], [SALT_B]);
+            initEncryption(ops);
+            expect(writes).toEqual([]);
+            expectPairUsed(PW_B, SALT_B);
+            expectNoValue([PW_B, SALT_B]);
+        });
+
+        it('(i) password absent and salt present on every read: refuses naming the password path in under 2 s', () => {
+            process.env.ENCRYPTION_KEY_DIR = DIR;
+            const { ops, reads, writes } = scriptedOps([ABSENT], [SALT_B]);
+            const start = Date.now();
+            const message = initThrows(ops);
+            expect(Date.now() - start).toBeLessThan(2000);
+            expect(message).toContain(PW_FILE + ' is not set but ' + SALT_FILE + ' is');
+            expect(reads[PW_FILE]).toBe(11);
+            expect(writes).toEqual([]);
+            expect(defaultLines()).toEqual([]);
+            expectNoValue([SALT_B]);
+        });
+    });
+
+    /**
+     * FDAW-591 3.5 (amends FDAW-538 design 3.1 step 2): a key file the exclusive create made but the write after it
+     * could not fill (a full disk) is removed, salt before password, before the fall-through to the shipped default;
+     * a removal that fails refuses to start. A failure of the open itself (syscall 'open') created nothing and removes
+     * nothing of that file.
+     */
+    describe('U-23 a key file created but not written', () => {
+        /**
+         * The real file operations; a write of `failing` first creates the file exclusively with `content(data)` and then
+         * throws ENOSPC from the write, so the real write after the override is not reached. Every written value is
+         * recorded, and so is every unlink.
+         */
+        function failingWrite(failing: string, content: (data: string) => string, unlinkErr?: string) {
+            const written: string[] = [];
+            const unlinked: string[] = [];
+            const ops = fileOps({
+                write: (file, data) => {
+                    written.push(data);
+                    if (file === failing) {
+                        fs.writeFileSync(file, content(data), { flag: 'wx', mode: 0o600 });
+                        throw errnoError('ENOSPC', 'write');
+                    }
+                },
+                unlink: (file) => {
+                    unlinked.push(file);
+                    if (unlinkErr) throw errnoError(unlinkErr);
+                }
+            });
+            return { ops, written, unlinked };
+        }
+
+        it('(a) password created empty, write fails: no key file left, the default line, and the next start generates', () => {
+            const dir = tempDir();
+            process.env.ENCRYPTION_KEY_DIR = dir;
+            const pwFile = path.join(dir, 'password');
+            const { ops, written } = failingWrite(pwFile, () => '');
+            initEncryption(ops);
+            expect(isCurrentKeyKnownPublic()).toBe(true);
+            const errors = defaultLines();
+            expect(errors).toHaveLength(1);
+            expect(errors[0]).toContain('using default values');
+            expect(errors[0]).toContain(pwFile);
+            expect(errors[0]).toContain('ENOSPC');
+            expect(fs.readdirSync(dir)).toEqual([]);
+            expectNoValue(written);
+
+            lines = [];
+            initEncryption();
+            expect(lines.some((l) => l.level === 'info' && l.text.includes('generated a new encryption password and salt in ENCRYPTION_KEY_DIR'))).toBe(true);
+            expect(fs.readdirSync(dir).sort()).toEqual(['password', 'salt']);
+            expect(isCurrentKeyKnownPublic()).toBe(false);
+        });
+
+        it('(b) password created holding part of the value, write fails: no key file left, the default line, no value', () => {
+            const dir = tempDir();
+            process.env.ENCRYPTION_KEY_DIR = dir;
+            const pwFile = path.join(dir, 'password');
+            const { ops, written } = failingWrite(pwFile, (data) => data.slice(0, 10));
+            initEncryption(ops);
+            expect(fs.readdirSync(dir)).toEqual([]);
+            const errors = defaultLines();
+            expect(errors).toHaveLength(1);
+            expect(errors[0]).toContain(pwFile);
+            expect(errors[0]).toContain('ENOSPC');
+            expect(written).toHaveLength(1);
+            expectNoValue([...written, written[0].slice(0, 10)]);
+        });
+
+        it('(c) password written, salt created empty, salt write fails: no key file left, the line names the salt path', () => {
+            const dir = tempDir();
+            process.env.ENCRYPTION_KEY_DIR = dir;
+            const saltFile = path.join(dir, 'salt');
+            const { ops, written } = failingWrite(saltFile, () => '');
+            initEncryption(ops);
+            expect(fs.readdirSync(dir)).toEqual([]);
+            const errors = defaultLines();
+            expect(errors).toHaveLength(1);
+            expect(errors[0]).toContain(saltFile);
+            expect(errors[0]).toContain('ENOSPC');
+            expect(written).toHaveLength(2);
+            expectNoValue(written);
+        });
+
+        it('(d) password created empty, write fails, and its removal fails with EACCES: refuses, naming the path and both codes', () => {
+            const dir = tempDir();
+            process.env.ENCRYPTION_KEY_DIR = dir;
+            const pwFile = path.join(dir, 'password');
+            const { ops, written } = failingWrite(pwFile, () => '', 'EACCES');
+            const message = initThrows(ops);
+            expect(message).toContain(pwFile);
+            expect(message).toContain('ENOSPC');
+            expect(message).toContain('EACCES');
+            expect(defaultLines()).toEqual([]);
+            expect(isEncryptionConfigured()).toBe(false);
+            expectNoValue(written);
+        });
+
+        it('(e) the password create fails at the open: nothing removed, the default line names the password path and EACCES', () => {
+            const dir = tempDir();
+            process.env.ENCRYPTION_KEY_DIR = dir;
+            const pwFile = path.join(dir, 'password');
+            const unlinked: string[] = [];
+            const ops = fileOps({
+                write: (file) => {
+                    if (file === pwFile) throw errnoError('EACCES', 'open');
+                },
+                unlink: (file) => { unlinked.push(file); }
+            });
+            initEncryption(ops);
+            expect(unlinked).toEqual([]);
+            const errors = defaultLines();
+            expect(errors).toHaveLength(1);
+            expect(errors[0]).toContain(pwFile);
+            expect(errors[0]).toContain('EACCES');
+            expect(fs.readdirSync(dir)).toEqual([]);
+            expectNoValue();
+        });
+
+        it('(f) the salt create fails at the open: only the password is removed', () => {
+            const dir = tempDir();
+            process.env.ENCRYPTION_KEY_DIR = dir;
+            const pwFile = path.join(dir, 'password');
+            const saltFile = path.join(dir, 'salt');
+            const unlinked: string[] = [];
+            const written: string[] = [];
+            const ops = fileOps({
+                write: (file, data) => {
+                    written.push(data);
+                    if (file === saltFile) throw errnoError('ENOSPC', 'open');
+                },
+                unlink: (file) => { unlinked.push(file); }
+            });
+            initEncryption(ops);
+            expect(unlinked).toEqual([pwFile]);
+            expect(fs.readdirSync(dir)).toEqual([]);
+            const errors = defaultLines();
+            expect(errors).toHaveLength(1);
+            expect(errors[0]).toContain(saltFile);
+            expect(errors[0]).toContain('ENOSPC');
+            expectNoValue(written);
         });
     });
 });
