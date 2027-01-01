@@ -17,6 +17,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { spawnChild } from '../childProcess'
 import { buildChildEnv, ChildTool } from '../childEnv'
+import { childNotStarted } from '../childFailure'
 import { logger } from '../logger'
 
 export type VerifierVerdict = 'VERIFIED' | 'INVALID_SIGNATURE' | 'UNKNOWN_KEY' | 'KEY_EXPIRED' | 'KEY_REVOKED' | 'ERRORED'
@@ -49,7 +50,8 @@ export async function verifySignature (input: VerifyInput): Promise<VerifyResult
 // ssh-keygen -Y verify -f allowed_signers -I <identity> -n <namespace>
 // -s <signature> < <payload>
 //
-// Reads the signature blob and payload from temp files. Identity in
+// Reads the signature blob from a temp file and the payload from its
+// standard input. Identity in
 // the allowed_signers must match the -I we pass — when the caller
 // hasn't pinned an identity we sweep the allowed_signers and try
 // each principal until one verifies (so a single endpoint serves
@@ -59,10 +61,9 @@ async function verifySsh (input: VerifyInput): Promise<VerifyResult> {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'verify-ssh-'))
   try {
     const sigPath = path.join(tmpDir, 'signature.sig')
-    const payloadPath = path.join(tmpDir, 'payload.bin')
+    const payload = Buffer.from(input.payloadB64, 'base64')
     const allowedPath = path.join(tmpDir, 'allowed_signers')
     await fs.writeFile(sigPath, Buffer.from(input.signatureB64, 'base64'))
-    await fs.writeFile(payloadPath, Buffer.from(input.payloadB64, 'base64'))
     await fs.writeFile(allowedPath, Buffer.from(input.trustStoreB64, 'base64'))
 
     const allowedSignersContent = (await fs.readFile(allowedPath, 'utf8')).trim()
@@ -88,7 +89,7 @@ async function verifySsh (input: VerifyInput): Promise<VerifyResult> {
     for (const identity of identitiesToTry) {
       const res = await runSshKeygenYVerify({
         sigPath,
-        payloadPath,
+        payload,
         allowedSignersPath: allowedPath,
         identity,
         namespace: 'git',
@@ -119,61 +120,47 @@ async function verifySsh (input: VerifyInput): Promise<VerifyResult> {
 
 interface SshArgs {
   sigPath: string
-  payloadPath: string
+  payload: Buffer
   allowedSignersPath: string
   identity: string
   namespace: string
 }
 
-function runSshKeygenYVerify (args: SshArgs): Promise<VerifyResult> {
-  return new Promise((resolve) => {
-    const proc = spawnChild('ssh-keygen', [
-      '-Y', 'verify',
-      '-f', args.allowedSignersPath,
-      '-I', args.identity,
-      '-n', args.namespace,
-      '-s', args.sigPath,
-    ], { stdio: ['pipe', 'pipe', 'pipe'], env: buildChildEnv(ChildTool.SSH_KEYGEN) })
-    fs.readFile(args.payloadPath).then((buf) => {
-      proc.stdin.write(buf)
-      proc.stdin.end()
-    }).catch((e) => proc.kill())
-    let stdout = ''
-    let stderr = ''
-    proc.stdout.on('data', (chunk) => { stdout += chunk })
-    proc.stderr.on('data', (chunk) => { stderr += chunk })
-    proc.on('close', async (code) => {
-      const combined = `${stdout}\n${stderr}`.trim()
-      if (code === 0) {
-        // Compute fingerprint of the matching key for the verdict. The
-        // -Y verify output names the signer but not the fingerprint —
-        // we re-derive by feeding the allowed_signers principal back
-        // through `ssh-keygen -lf` against the line.
-        const fingerprint = await pickFingerprintForIdentity(args.allowedSignersPath, args.identity)
-        resolve({ verdict: 'VERIFIED', matchedFingerprint: fingerprint, details: combined })
-        return
-      }
-      const text = combined.toLowerCase()
-      // Parse-level failures: the signature blob itself is malformed, so
-      // ssh-keygen never reaches the cryptographic check. Treat as ERRORED
-      // (subprocess-level fault) rather than INVALID_SIGNATURE (legitimately
-      // bad sig over a good blob).
-      if (text.includes("couldn't parse signature")
-          || text.includes('cannot parse signature')
-          || text.includes('invalid format')
-          || text.includes('sshsig_armor')) {
-        resolve({ verdict: 'ERRORED', details: combined })
-        return
-      }
-      if (text.includes('signature verification failed') || text.includes('bad signature')) {
-        resolve({ verdict: 'INVALID_SIGNATURE', details: combined })
-      } else if (text.includes('no principal matched') || text.includes('not authorized') || text.includes('not found in')) {
-        resolve({ verdict: 'UNKNOWN_KEY', details: combined })
-      } else {
-        resolve({ verdict: 'ERRORED', details: combined || `ssh-keygen exited ${code}` })
-      }
-    })
-  })
+async function runSshKeygenYVerify (args: SshArgs): Promise<VerifyResult> {
+  const { stdout, stderr, code } = await runProc('ssh-keygen', [
+    '-Y', 'verify',
+    '-f', args.allowedSignersPath,
+    '-I', args.identity,
+    '-n', args.namespace,
+    '-s', args.sigPath,
+  ], buildChildEnv(ChildTool.SSH_KEYGEN), args.payload)
+  const combined = `${stdout}\n${stderr}`.trim()
+  if (code === 0) {
+    // Compute fingerprint of the matching key for the verdict. The
+    // -Y verify output names the signer but not the fingerprint —
+    // we re-derive by feeding the allowed_signers principal back
+    // through `ssh-keygen -lf` against the line.
+    const fingerprint = await pickFingerprintForIdentity(args.allowedSignersPath, args.identity)
+    return { verdict: 'VERIFIED', matchedFingerprint: fingerprint, details: combined }
+  }
+  const text = combined.toLowerCase()
+  // Parse-level failures: the signature blob itself is malformed, so
+  // ssh-keygen never reaches the cryptographic check. Treat as ERRORED
+  // (subprocess-level fault) rather than INVALID_SIGNATURE (legitimately
+  // bad sig over a good blob).
+  if (text.includes("couldn't parse signature")
+      || text.includes('cannot parse signature')
+      || text.includes('invalid format')
+      || text.includes('sshsig_armor')) {
+    return { verdict: 'ERRORED', details: combined }
+  }
+  if (text.includes('signature verification failed') || text.includes('bad signature')) {
+    return { verdict: 'INVALID_SIGNATURE', details: combined }
+  }
+  if (text.includes('no principal matched') || text.includes('not authorized') || text.includes('not found in')) {
+    return { verdict: 'UNKNOWN_KEY', details: combined }
+  }
+  return { verdict: 'ERRORED', details: combined || `ssh-keygen exited ${code}` }
 }
 
 async function pickFingerprintForIdentity (allowedSignersPath: string, identity: string): Promise<string | null> {
@@ -189,25 +176,22 @@ async function pickFingerprintForIdentity (allowedSignersPath: string, identity:
     if (!keyMaterial) return null
     return await fingerprintSshKey(keyMaterial)
   } catch (e) {
+    logger.error({ err: e }, 'SSH key fingerprint failed')
     return null
   }
 }
 
-function fingerprintSshKey (keyLine: string): Promise<string | null> {
-  return new Promise(async (resolve) => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'sshfp-'))
+async function fingerprintSshKey (keyLine: string): Promise<string | null> {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'sshfp-'))
+  try {
     const keyPath = path.join(tmp, 'k.pub')
     await fs.writeFile(keyPath, keyLine + '\n')
-    const proc = spawnChild('ssh-keygen', ['-lf', keyPath], { env: buildChildEnv(ChildTool.SSH_KEYGEN) })
-    let out = ''
-    proc.stdout.on('data', (chunk) => { out += chunk })
-    proc.on('close', async () => {
-      await fs.rm(tmp, { recursive: true, force: true }).catch(() => null)
-      const parts = out.trim().split(/\s+/)
-      // Output: <bits> SHA256:<fp> <comment> (<type>)
-      resolve(parts[1] ?? null)
-    })
-  })
+    const { stdout } = await runProc('ssh-keygen', ['-lf', keyPath], buildChildEnv(ChildTool.SSH_KEYGEN))
+    // Output: <bits> SHA256:<fp> <comment> (<type>)
+    return stdout.trim().split(/\s+/)[1] ?? null
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true }).catch(() => null)
+  }
 }
 
 // The start of a status line of gpg (--status-fd); the word after it is the status.
@@ -298,11 +282,12 @@ async function verifyGpg (input: VerifyInput): Promise<VerifyResult> {
     await fs.mkdir(gpgHome, { mode: 0o700 })
     const env = { ...buildChildEnv(ChildTool.GPG), GNUPGHOME: gpgHome }
 
+    // Neither call needs a secret key, so gpg starts no agent (--no-autostart).
     // Import enrolled keys. How it ends does not decide; its messages go into the details.
-    const imported = await runProc('gpg', ['--batch', '--import', keysPath], env)
+    const imported = await runProc('gpg', ['--batch', '--no-autostart', '--import', keysPath], env)
 
     // Verify; the verdict comes from the status lines, which --status-fd puts on standard output.
-    const verify = await runProc('gpg', ['--batch', '--status-fd', '1', '--verify', sigPath, payloadPath], env)
+    const verify = await runProc('gpg', ['--batch', '--no-autostart', '--status-fd', '1', '--verify', sigPath, payloadPath], env)
     const { verdict, matchedFingerprint, reason } = gpgOutcome(gpgStatusLines(verify.stdout), verify.code)
     const details = [
       reason,
@@ -318,13 +303,22 @@ async function verifyGpg (input: VerifyInput): Promise<VerifyResult> {
   }
 }
 
-function runProc (cmd: string, args: string[], env: NodeJS.ProcessEnv): Promise<{ stdout: string, stderr: string, code: number | null }> {
-  return new Promise((resolve) => {
+// Every tool of this file is started here. A tool that cannot start rejects with the reason.
+function runProc (cmd: string, args: string[], env: NodeJS.ProcessEnv, input?: Buffer): Promise<{ stdout: string, stderr: string, code: number | null }> {
+  return new Promise((resolve, reject) => {
     const proc = spawnChild(cmd, args, { env })
+    // The tool did not start. The streams can be absent then.
+    proc.on('error', (err: NodeJS.ErrnoException) => reject(childNotStarted(cmd, err.code)))
     let stdout = ''
     let stderr = ''
-    proc.stdout.on('data', (chunk) => { stdout += chunk })
-    proc.stderr.on('data', (chunk) => { stderr += chunk })
+    proc.stdout?.on('data', (chunk) => { stdout += chunk })
+    proc.stderr?.on('data', (chunk) => { stderr += chunk })
     proc.on('close', (code) => resolve({ stdout, stderr, code }))
+    if (input) {
+      // A tool may end before it has read its input. Its exit code and its texts give the answer.
+      proc.stdin?.on('error', () => undefined)
+      proc.stdin?.write(input)
+      proc.stdin?.end()
+    }
   })
 }

@@ -5,9 +5,12 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 const rec = vi.hoisted(() => {
     const cp = (process as any).getBuiltinModule('node:child_process');
     const original = cp.spawn;
-    const calls: { cmd: string, args: string[], options: any }[] = [];
+    const fsMod = (process as any).getBuiltinModule('node:fs');
+    // gnupgHome is what the GNUPGHOME of the call held when it was started.
+    const calls: { cmd: string, args: string[], options: any, gnupgHome: string[] }[] = [];
     cp.spawn = (cmd: string, args: string[], options: any) => {
-        calls.push({ cmd, args: [...args], options });
+        const home = options?.env?.GNUPGHOME;
+        calls.push({ cmd, args: [...args], options, gnupgHome: home ? fsMod.readdirSync(home) : [] });
         return original(cmd, args, options);
     };
     return { cp, original, calls };
@@ -60,7 +63,7 @@ function expectGpgEnvironments(): void {
     expect(rec.calls.map((c) => c.cmd)).toStrictEqual(['gpg', 'gpg']);
     const gnupgHome = rec.calls[0].options.env.GNUPGHOME;
     expect(path.basename(gnupgHome)).toBe('gnupg');
-    expect(path.dirname(rec.calls[0].args[2])).toBe(path.dirname(gnupgHome));
+    expect(path.dirname(rec.calls[0].args.at(-1)!)).toBe(path.dirname(gnupgHome));
     for (const call of rec.calls) {
         expect(call.options.env).toStrictEqual({ ...buildChildEnv(ChildTool.GPG), GNUPGHOME: gnupgHome });
         const { GNUPGHOME: _home, ...rest } = call.options.env;
@@ -120,6 +123,19 @@ describe('T-1211 the real ssh-keygen and gpg with the environment of their row',
         expect(result.verdict).toBe('VERIFIED');
         expect(result.matchedFingerprint).toBe(GPG_KEY_ID);
         expectGpgEnvironments();
+    });
+
+    it('GPG: the import starts no agent', async () => {
+        await verifySignature({
+            format: 'GPG', signatureB64: b64(fixture('gpg-payload.asc')), payloadB64: b64(fixture('payload.txt')),
+            trustStoreB64: b64(fixture('gpg-pubkey.asc'))
+        });
+
+        const verify = rec.calls.find((c) => c.args.includes('--verify'))!;
+        expect(verify.gnupgHome).toContain('pubring.kbx');
+        // The agent makes both of these when it starts.
+        expect(verify.gnupgHome).not.toContain('private-keys-v1.d');
+        expect(verify.gnupgHome.filter((name) => name.startsWith('S.'))).toStrictEqual([]);
     });
 
     it('GPG, a tampered payload: INVALID_SIGNATURE', async () => {

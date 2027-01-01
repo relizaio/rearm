@@ -30,7 +30,7 @@ const fake = vi.hoisted(() => {
         };
         state.calls.push(call);
         const child: any = new EventEmitter();
-        child.stdin = { write: (buf: Buffer) => { call.stdin.push(Buffer.from(buf)); return true; }, end: () => undefined };
+        child.stdin = { on: () => undefined, write: (buf: Buffer) => { call.stdin.push(Buffer.from(buf)); return true; }, end: () => undefined };
         child.stdout = new EventEmitter();
         child.stderr = new EventEmitter();
         child.kill = () => true;
@@ -165,8 +165,7 @@ describe('T-1210 the signature verifier children, spawn recorded, canary planted
             '-n', 'git',
             '-s', path.join(verifyDir, 'signature.sig')
         ]);
-        expect(Object.keys(verify.options).sort()).toStrictEqual(['env', 'stdio']);
-        expect(verify.options.stdio).toStrictEqual(['pipe', 'pipe', 'pipe']);
+        expect(Object.keys(verify.options)).toStrictEqual(['env']);
         expect(verify.options.env).toStrictEqual(BASE_FROM_PARENT());
         expect(Buffer.concat(verify.stdin).equals(SSH_PAYLOAD)).toBe(true);
 
@@ -205,9 +204,9 @@ describe('T-1210 the signature verifier children, spawn recorded, canary planted
             const callDir = path.dirname(gnupgHome);
             expect(path.basename(gnupgHome)).toBe('gnupg');
             expect(isInside(callDir, 'verify-gpg-')).toBe(true);
-            expect(importCall.args).toStrictEqual(['--batch', '--import', path.join(callDir, 'pubkeys.asc')]);
+            expect(importCall.args).toStrictEqual(['--batch', '--no-autostart', '--import', path.join(callDir, 'pubkeys.asc')]);
             expect(verifyCall.args).toStrictEqual([
-                '--batch', '--status-fd', '1', '--verify', path.join(callDir, 'signature.sig'), path.join(callDir, 'payload.bin')
+                '--batch', '--no-autostart', '--status-fd', '1', '--verify', path.join(callDir, 'signature.sig'), path.join(callDir, 'payload.bin')
             ]);
             for (const call of [importCall, verifyCall]) {
                 expect(Object.keys(call.options)).toStrictEqual(['env']);
