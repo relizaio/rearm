@@ -11,6 +11,11 @@ export const ARTIFACT_NOT_SCANNABLE_LINE = `notScannable { reason at components 
 // fragment never select the field.
 export const ARTIFACT_NOT_SCANNABLE_LIST_LINE = `artifactDetails { metrics { notScannable { reason at components root terminal unmatchable } } } #additive-field`
 
+// Why the scan of an SBOM is incomplete, so that a list gives a release the same name as its page. In the lists only: the
+// release documents get the reasons with a request of their own (incompleteScan.ts).
+export const ARTIFACT_SCAN_INCOMPLETE_LINE = `scanIncomplete { reason at components } #additive-field`
+export const ARTIFACT_SCAN_INCOMPLETE_LIST_LINE = `artifactDetails { metrics { scanIncomplete { reason at components } } } #additive-field`
+
 // TPF-127 (round 4): what getReleaseScanStatus reads on a child row of the product release page: the
 // child's whole scan-input set (own artifacts, its source code entry's, its variants' outbound
 // deliverables': what ArtifactGatherService gathers), the list-row artifact shape plus the marker, on
@@ -190,6 +195,7 @@ const BRANCH_RELEASE_LIST_GQL_DATA = `
             dependencyTrackFullUri
             dependencyTrackProject
             scanState
+            ${ARTIFACT_SCAN_INCOMPLETE_LINE}
             firstScanned
         }
     }
@@ -553,10 +559,10 @@ query FetchInstanceCore($instanceUuid: ID!, $revision:Int, $stateType: InstanceS
 // helpers (getReleaseScanStatus, renderVulnerabilityCells,
 // renderViolationCells) read on a branch-list row: lifecycle, the metrics
 // totals with the BOM scan tally, and the own artifacts' enrichment status
-// and scan state. Totals only: no finding detail lists, and of the artifacts
+// and scan state with its reason. Totals only: no finding detail lists, and of the artifacts
 // only these two; the findings dialog loads the details of one release on
 // a click. branch is the branch uuid, for the triage dialogs. A server without
-// scanState is served the document without its line (store.fetchInstanceReleaseDetails).
+// them is served the document without their line (store.fetchInstanceReleaseDetails).
 // InstanceView merges these onto the shallow rows it already holds.
 const DEPLOYED_RELEASE_DETAILS_GQL_DATA = `
             uuid
@@ -591,7 +597,7 @@ const DEPLOYED_RELEASE_DETAILS_GQL_DATA = `
             }
             artifactDetails {
                 enrichmentStatus
-                metrics { scanState } #additive-field
+                metrics { scanState scanIncomplete { reason at components } } #additive-field
             }
 `
 const INSTANCE_DEPLOYED_RELEASE_DETAILS_GQL = gql`
@@ -2624,6 +2630,7 @@ query releasesByDateRange($org: ID!, $startDate: DateTime!, $endDate: DateTime!,
     releasesByDateRange(org: $org, startDate: $startDate, endDate: $endDate, limit: $limit, componentType: $componentType, componentKinds: $componentKinds) {
         ${MULTI_RELEASE_GQL_DATA}
         ${ARTIFACT_NOT_SCANNABLE_LIST_LINE}
+        ${ARTIFACT_SCAN_INCOMPLETE_LIST_LINE}
         ${RELEASE_BOM_SCAN_LIST_LINE}
     }
 }`
@@ -2638,6 +2645,7 @@ query latestReleasesOfComponent($componentUuid: ID!, $limit: Int) {
     latestReleasesOfComponent(componentUuid: $componentUuid, limit: $limit) {
         ${MULTI_RELEASE_GQL_DATA}
         ${ARTIFACT_NOT_SCANNABLE_LIST_LINE}
+        ${ARTIFACT_SCAN_INCOMPLETE_LIST_LINE}
         ${RELEASE_BOM_SCAN_LIST_LINE}
         branchDetails {
             uuid
@@ -2703,6 +2711,7 @@ query releasesByDateRangeAndPerspective($perspectiveUuid: ID!, $startDate: DateT
     releasesByDateRangeAndPerspective(perspectiveUuid: $perspectiveUuid, startDate: $startDate, endDate: $endDate, limit: $limit, componentType: $componentType, componentKinds: $componentKinds) {
         ${MULTI_RELEASE_GQL_DATA}
         ${ARTIFACT_NOT_SCANNABLE_LIST_LINE}
+        ${ARTIFACT_SCAN_INCOMPLETE_LIST_LINE}
         ${RELEASE_BOM_SCAN_LIST_LINE}
     }
 }`

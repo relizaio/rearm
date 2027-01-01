@@ -8,7 +8,7 @@
                 <div data-testid="license-policy-summary">{{ policySummary(view.policy) }}</div>
                 <div data-testid="license-policy-state">
                     <n-tag size="small" :type="stateTagType(view.policy.syncState)">{{ view.policy.syncState }}</n-tag>
-                    {{ syncStateText(view.policy) }}
+                    {{ syncStateText(view.policy, org ? instance?.sharing === 'SHARED' : shared) }}
                 </div>
             </template>
             <div v-if="instance && notUsedHint(instance.mode)" data-testid="license-policy-external">{{ notUsedHint(instance.mode) }}</div>
@@ -47,6 +47,8 @@ import {
 const props = defineProps<{
     /** The instance, for a global administrator. */
     name?: string
+    /** With name: whether several organizations can use the instance. With org the server says it. */
+    shared?: boolean
     /** The organization, for its administrators: neither a read nor a save then names an instance. */
     org?: string
     /** Why the policy cannot be edited now; empty when it can. */

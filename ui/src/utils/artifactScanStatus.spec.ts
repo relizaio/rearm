@@ -381,11 +381,21 @@ describe('stateLine of an incomplete scan', () => {
     it('without uncovered components and without an earlier scan', () => {
         expect(stateLine({ ...incomplete, lastScanned: null }).text).toBe('findings may be missing; no scan was complete before')
     })
+    it('one that waits for the data of the scanner is pending, with the reason in place of the missing findings', () => {
+        expect(stateLine({ ...incomplete, lastScanned: null }, 'It loads.')).toEqual({ label: 'Scan pending', tone: 'warning', text: 'It loads. No scan was complete before' })
+        expect(stateLine({ ...incomplete, blockerTotal: 3, matchableComponentCount: 12 }, 'It loads.').text)
+            .toBe('It loads. 3 of 12 matchable components are not covered by an ingested Dependency-Track bucket; '
+                + `last complete scan ${formatInstant(base.lastScanned)}, its findings are kept`)
+    })
+    it('a status that moved on since the page was read keeps its own words', () => {
+        for (const state of ['SCANNED', 'BLOCKED_ON_COVERAGE']) expect(stateLine({ ...base, state }, 'It loads.')).toEqual(stateLine({ ...base, state }))
+    })
 })
 
 describe('whether the findings are those of the present Dependency-Track', () => {
     const row = (more: Partial<ArtifactScanStatus>) => factRows({ ...base, ...more }, NOW).filter(r => r.key === 'presentTargetRead')
-    const DATA = 'the first cycle there has not run, or the internal Dependency-Track is still loading its vulnerability data'
+    const DATA = 'the first cycle there has not run, or the internal Dependency-Track is still loading its vulnerability data, '
+        + 'or the license policy or the package rules are not applied there yet'
 
     it.each([
         ['read there', { presentTargetRead: 'YES', presentTargetWaiting: 0 }, 'yes'],

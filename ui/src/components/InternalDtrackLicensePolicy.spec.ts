@@ -99,15 +99,30 @@ describe('the block (UI-10)', () => {
     })
 
     it.each([
-        ['INSTANCE_NOT_READY', null, /^INSTANCE_NOT_READY\s*The internal Dependency-Track is not ready. The policy is applied when it is.$/],
-        ['PENDING', null, /^PENDING\s*Saved. It is applied within a minute.$/],
-        ['FAILED', null, /^FAILED\s*The policy could not be applied yet. ReARM keeps trying.$/],
+        ['INSTANCE_NOT_READY', null, /^INSTANCE_NOT_READY\s*The internal Dependency-Track is not ready. The policy is applied when it is. Until it is applied, packages scanned for the first time stay on Scan pending\.$/],
+        ['PENDING', null, /^PENDING\s*Saved. It is applied within a minute. Until it is applied, packages scanned for the first time stay on Scan pending\.$/],
+        ['FAILED', null, /^FAILED\s*The policy could not be applied yet. ReARM keeps trying. Until it is applied, packages scanned for the first time stay on Scan pending\.$/],
         ['REEVALUATING', AT, /^REEVALUATING\s*Applied. Dependency-Track is checking every component again; violations shown may be out of date.$/],
         ['IN_EFFECT', AT, /^IN_EFFECT\s*In effect since 2026-12-01.*\.$/],
         ['IN_EFFECT', null, /^IN_EFFECT\s*In effect.$/],
         ['A_LATER_STATE', null, /^A_LATER_STATE\s*A_LATER_STATE$/]
     ])('state %s, applied at %s', async (syncState, appliedAt, text) => {
         expect(byId(await mountBlock(stored({ syncState, appliedAt })), 'license-policy-state').text()).toMatch(text)
+    })
+
+    it.each(['INSTANCE_NOT_READY', 'PENDING', 'FAILED'])('%s on a shared instance: packages of all its organizations wait', async (syncState) => {
+        const ALL = /stay on Scan pending in all organizations on this instance\.$/
+        expect(byId(await mountBlock(stored({ syncState }), { name: 'default', shared: true }), 'license-policy-state').text()).toMatch(ALL)
+        instance = { assignment: 'ASSIGNED', mode: 'INTERNAL', instanceName: 'default', sharing: 'SHARED', state: 'READY', health: 'HEALTHY' }
+        expect(byId(await mountBlock(stored({ syncState }), { org: 'o1' }), 'license-policy-state').text()).toMatch(ALL)
+        instance = { ...instance, sharing: 'EXCLUSIVE' }
+        expect(byId(await mountBlock(stored({ syncState }), { org: 'o1' }), 'license-policy-state').text()).toMatch(/stay on Scan pending\.$/)
+    })
+
+    it('nothing waits for a policy that is applied or not enforced', async () => {
+        for (const p of [{ syncState: 'IN_EFFECT' }, { syncState: 'REEVALUATING' }, { syncState: 'PENDING', status: 'INACTIVE' }]) {
+            expect(byId(await mountBlock(stored(p), { name: 'default', shared: true }), 'license-policy-state').text()).not.toContain('Scan pending')
+        }
     })
 
     it('says what is stored, also that it is not enforced', async () => {

@@ -9,8 +9,11 @@ import { isSchemaDriftError } from './graphqlDriftFallback'
 
 /** Why a batch of packages is at rest. A newer backend can have more reasons: every text here has a default for them. */
 export type BatchRestReason = 'INGEST_ABORTED' | 'PASS_ABORTED' | 'INGEST_FAILED'
-/** Why the scan of an SBOM is incomplete: one of its batches rests, or it would get too many vulnerabilities. */
-export type IncompleteScanReason = BatchRestReason | 'SOURCE_FINDINGS_OVER_MAXIMUM'
+/**
+ * Why the scan of an SBOM is incomplete: one of its batches rests, it would get too many vulnerabilities, or packages of it
+ * wait for their first scan because the scanner was still loading its data.
+ */
+export type IncompleteScanReason = BatchRestReason | 'SOURCE_FINDINGS_OVER_MAXIMUM' | 'DATA_NOT_LOADED'
 
 /** DependencyTrackMetrics.scanIncomplete of an artifact. */
 export interface ArtifactScanIncomplete {
@@ -24,6 +27,9 @@ export interface ArtifactScanIncomplete {
 const READ_AGAIN_BY_ADMINISTRATOR = 'They are read again when an administrator of the organization synchronizes '
     + 'Dependency-Track on the Integrations page.'
 
+const ONE_PACKAGE = '1 package'
+const packagesText = (n: number) => n === 1 ? ONE_PACKAGE : `${n} packages`
+
 const MARKER_REASON_TEXT: Record<IncompleteScanReason, (packages: string) => string> = {
     INGEST_ABORTED: packages => `ReARM does not have the scan results of ${packages}, because the backend stopped twice while it `
         + `read them. ${READ_AGAIN_BY_ADMINISTRATOR}`,
@@ -34,7 +40,10 @@ const MARKER_REASON_TEXT: Record<IncompleteScanReason, (packages: string) => str
     // no batch rests for this one, so the text does not lead to the Integrations page
     SOURCE_FINDINGS_OVER_MAXIMUM: () => 'One SBOM gets at most 100,000 vulnerabilities through source packages. When it would get '
         + 'more, ReARM writes no new result for this SBOM, also not for vulnerabilities found under a package\'s own name. Updating '
-        + 'the packages of the image usually brings it below the number; otherwise upload separate SBOMs for its parts.'
+        + 'the packages of the image usually brings it below the number; otherwise upload separate SBOMs for its parts.',
+    DATA_NOT_LOADED: packages => 'The scanner had not finished loading its vulnerability data, license policy or package rules when it '
+        + `analysed ${packages}. ${packages === ONE_PACKAGE ? 'It is' : 'They are'} analysed again when loading has ended, and what is `
+        + 'found is shown then. If this lasts longer than a day, ask the administrator of this ReARM installation.'
 }
 
 function markerReasonText (reason: string, packages: string): string {
@@ -43,23 +52,43 @@ function markerReasonText (reason: string, packages: string): string {
 }
 
 const FINDINGS_KEPT = 'Findings may be missing; those found before are kept.'
-const packagesText = (n: number) => n === 1 ? '1 package' : `${n} packages`
+
+export const SCAN_PENDING = 'Scan pending'
+export const SCAN_INCOMPLETE = 'Scan incomplete'
+/** The word for an incomplete scan: one that only waits for the scanner's data is pending. Without a reason it is incomplete. */
+export function scanIncompleteLabel (marker?: ArtifactScanIncomplete | null): string {
+    return marker?.reason === 'DATA_NOT_LOADED' ? SCAN_PENDING : SCAN_INCOMPLETE
+}
+
+/** Why a scan is pending, for one that waits for the scanner's data; null for any other. */
+export function scanPendingReason (marker?: ArtifactScanIncomplete | null): string | null {
+    return marker?.reason === 'DATA_NOT_LOADED' ? markerReasonText(marker.reason, packagesText(marker.components)) : null
+}
 
 /** What a pill, a badge or a facts line says about an incomplete scan; without the marker when its reason is not known. */
 export function scanIncompleteTitle (marker?: ArtifactScanIncomplete | null): string {
     if (!marker) return `Scan incomplete: ReARM does not have a complete scan result. ${FINDINGS_KEPT}`
     const found = formatInstant(marker.at)
-    return `Scan incomplete: ${markerReasonText(marker.reason, packagesText(marker.components))} ${FINDINGS_KEPT}`
+    return `${scanIncompleteLabel(marker)}: ${markerReasonText(marker.reason, packagesText(marker.components))} ${FINDINGS_KEPT}`
         + (found ? ` Noted ${found}.` : '')
 }
 
-/** What the badge of a release says: the one SBOM's text, or how many SBOMs are incomplete and each reason once. */
-export function scanIncompleteReleaseTitle (artifacts: any[]): string {
+/**
+ * The badge of a release with an incomplete scan; null without one. The title is the one SBOM's text, or how many SBOMs are
+ * incomplete and each reason once. The release is pending only when every one of them is.
+ */
+export function scanIncompleteBadge (artifacts: any[]): { label: string, title: string } | null {
     const incomplete = artifacts.filter(a => dtrackScanStateOf(a) === 'SCAN_INCOMPLETE')
+    if (!incomplete.length) return null
+    const label = incomplete.every(a => scanIncompleteLabel(a.metrics.scanIncomplete) === SCAN_PENDING) ? SCAN_PENDING : SCAN_INCOMPLETE
+    return { label, title: releaseTitle(label, incomplete) }
+}
+
+function releaseTitle (label: string, incomplete: any[]): string {
     const markers: ArtifactScanIncomplete[] = incomplete.map(a => a.metrics.scanIncomplete).filter(m => !!m)
     if (incomplete.length < 2 || !markers.length) return scanIncompleteTitle(markers[0])
     const reasons = [...new Set(markers.map(m => m.reason))].map(r => markerReasonText(r, 'some packages'))
-    return `Scan incomplete for ${incomplete.length} SBOMs. ${reasons.join(' ')} ${FINDINGS_KEPT}`
+    return `${label} for ${incomplete.length} SBOMs. ${reasons.join(' ')} ${FINDINGS_KEPT}`
 }
 
 const MARKED_ARTIFACTS = 'artifactDetails { uuid metrics { scanIncomplete { reason at components } } }'

@@ -55,7 +55,7 @@
                 <n-button v-if="i.sharing === 'EXCLUSIVE'" size="small" :disabled="busy" data-testid="set-sharing" @click="setSharing(i, 'SHARED')">Set to shared</n-button>
                 <n-button v-else-if="i.organizations.length <= 1" size="small" :disabled="busy" data-testid="set-sharing" @click="setSharing(i, 'EXCLUSIVE')">Set to exclusive</n-button>
             </div>
-            <InternalDtrackLicensePolicy v-if="i.configPresence === 'CONFIGURED'" :name="i.name" :instance-state="i.state" :used-by="usedBy(i) + saves(ruleSaves, i)"
+            <InternalDtrackLicensePolicy v-if="i.configPresence === 'CONFIGURED'" :name="i.name" :shared="i.sharing === 'SHARED'" :instance-state="i.state" :used-by="usedBy(i) + saves(ruleSaves, i)"
                 :edit-blocked="i.sharing === 'EXCLUSIVE' && !i.organizations.length ? EDIT_UNASSIGNED_TITLE : ''" @saved="count(policySaves, i)" />
             <InternalDtrackComponentRules v-if="packageRules && i.configPresence === 'CONFIGURED'" :name="i.name" :shared="i.sharing === 'SHARED'"
                 :edit-blocked="i.sharing === 'EXCLUSIVE' && !i.organizations.length ? EDIT_UNASSIGNED_TITLE : ''"

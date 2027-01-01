@@ -59,7 +59,9 @@ function withFieldsAwaitingSync (schema: GraphQLSchema): GraphQLSchema {
     if (schema.getType('DtrackScanState')) return schema
     return extendSchema(schema, parse(`
         enum DtrackScanState { NOT_SUBMITTED SUBMITTED SCANNED SCAN_INCOMPLETE NOT_SCANNABLE SUBMISSION_FAILED FETCH_FAILED }
-        extend type DependencyTrackMetrics { dependencyTrackProject: ID scanState: DtrackScanState }`))
+        enum BucketRestReason { INGEST_ABORTED PASS_ABORTED INGEST_FAILED RUN_NOT_COMPLETED RUN_NOT_ENDED DATA_NOT_LOADED }
+        type ArtifactScanIncomplete { reason: BucketRestReason! at: DateTime! components: Int! }
+        extend type DependencyTrackMetrics { dependencyTrackProject: ID scanState: DtrackScanState scanIncomplete: ArtifactScanIncomplete }`))
 }
 export const ceSchema: GraphQLSchema = withFieldsAwaitingSync(buildSchema(ceSdl))
 export const proSchema: GraphQLSchema | null = loadSchemaDir(PRO_SCHEMA_DIR)

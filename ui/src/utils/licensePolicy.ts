@@ -142,10 +142,24 @@ export function formatTime (d: string | null): string {
     return d ? new Date(d).toLocaleString('en-CA', { hour12: false }) : '-'
 }
 
-/** A value this build has no text for is shown by its name. */
-export function syncStateText (policy: LicensePolicy): string {
+/**
+ * The state of the policy in words. A value this build has no text for is shown by its name.
+ *
+ * @param isShared whether several organizations can use the instance; false also when that is not known
+ */
+export function syncStateText (policy: LicensePolicy, isShared = false): string {
     if (policy.syncState === 'IN_EFFECT') return policy.appliedAt ? `In effect since ${formatTime(policy.appliedAt)}.` : 'In effect.'
-    return SYNC_STATE_TEXT[policy.syncState] ?? policy.syncState
+    const text = SYNC_STATE_TEXT[policy.syncState] ?? policy.syncState
+    // nothing waits for a policy that is not enforced
+    return policy.status === 'ACTIVE' && NOT_APPLIED.includes(policy.syncState) ? `${text} ${waitText(isShared)}` : text
+}
+
+const NOT_APPLIED: LicensePolicySyncState[] = ['INSTANCE_NOT_READY', 'PENDING', 'FAILED']
+
+/** What a license policy or a package rule that is not applied yet means for releases. */
+export function waitText (isShared: boolean): string {
+    return 'Until it is applied, packages scanned for the first time stay on Scan pending'
+        + (isShared ? ' in all organizations on this instance.' : '.')
 }
 
 /** The last failure; beside a state that reads as good it says that it was a check that failed. */
