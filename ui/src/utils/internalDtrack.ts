@@ -455,6 +455,10 @@ const ERROR_TEXT: Record<string, string> = {
     UNEXPECTED_RESPONSE: 'unexpected answer from the instance'
 }
 
+/** For an alert that also comes on an instance that has its data, where nothing waits. */
+const WAITS_IF_NOT_LOADED = 'If this instance has not loaded all its data yet, packages scanned for the first time stay on Scan pending '
+    + 'until it has.'
+
 const SOURCE_NAME: Record<string, string> = { nvd: 'NVD', osv: 'OSV', github: 'GitHub' }
 
 function settingsInvalidText (problem: string | null): string {
@@ -472,13 +476,15 @@ function passFailingText (a: InternalDtrackScanProfileAlert): string {
         a.extension && `extension ${a.extension}`,
         a.configKey && `configuration key ${a.configKey}`
     ].filter(Boolean).join(', ')
-    return `The scanning configuration cannot be applied or checked${details ? ': ' + details : ''}. Details are in the backend log.`
+    return `The scanning configuration cannot be applied or checked${details ? ': ' + details : ''}. Details are in the backend log. `
+        + WAITS_IF_NOT_LOADED
 }
 
 function downloadFailedText (source: string | null): string {
     const from = source ? ` from ${SOURCE_NAME[source] ?? source}` : ''
-    return `The last download of vulnerability data${from} failed. Dependency-Track tries again daily. Until a download succeeds, `
-        + `vulnerability data${from} is missing or out of date.${source === 'github' ? ' Check the GitHub token.' : ''}`
+    return `The last download of vulnerability data${from} failed. Until the first complete download ReARM tries again every hour; after `
+        + `that Dependency-Track tries again daily. Until a download succeeds, vulnerability data${from} is missing or out of date. `
+        + WAITS_IF_NOT_LOADED + (source === 'github' ? ' Check the GitHub token.' : '')
 }
 
 /** What is wrong and what to do about it, for a global administrator. A kind this build has no text for is shown by its name. */
@@ -500,7 +506,8 @@ export function scanAlertText (a: InternalDtrackScanProfileAlert): string {
     case 'DOWNLOAD_FAILED': return downloadFailedText(a.source)
     case 'DOWNLOAD_LATE':
         return 'Vulnerability data is not complete two hours after the configuration was applied. Findings can be incomplete; known '
-            + 'findings are kept meanwhile.'
+            + 'findings are kept meanwhile. Packages scanned for the first time stay on Scan pending until it is complete. Check that the '
+            + 'instance can reach the sources; the upgrade note says what else helps.'
     case 'IDENTIFY_LATE':
         return `Dependency-Track has not marked its stored packages by the package exclusions${a.since ? `, waiting since ${formatTime(a.since)}` : ''}. Of the `
             + 'packages uploaded earlier, newly listed ones are still sent to Trivy, and ones taken off the list are still not checked by Trivy. '
@@ -514,7 +521,7 @@ export function scanAlertText (a: InternalDtrackScanProfileAlert): string {
 
 const CONTACT = ' Contact the administrator of this ReARM installation.'
 const ORG_TRIVY_TEXT = 'The Trivy server does not pass ReARM\'s check; findings from Trivy may be missing.' + CONTACT
-const ORG_DOWNLOAD_TEXT = 'Vulnerability data is missing or out of date; findings can be incomplete.' + CONTACT
+const ORG_DOWNLOAD_TEXT = `Vulnerability data is missing or out of date; findings can be incomplete. ${WAITS_IF_NOT_LOADED}${CONTACT}`
 
 /** For an administrator of an organization. NEWER_VERSION is not here: nothing is wrong with the configuration then. */
 const ORG_SCAN_ALERT_TEXT: Partial<Record<InternalDtrackScanProfileAlertKind, string>> = {
@@ -524,7 +531,8 @@ const ORG_SCAN_ALERT_TEXT: Partial<Record<InternalDtrackScanProfileAlertKind, st
     TRIVY_TOKEN_REFUSED: ORG_TRIVY_TEXT,
     TRIVY_UNREACHABLE: ORG_TRIVY_TEXT,
     TRIVY_UNEXPECTED_RESPONSE: ORG_TRIVY_TEXT,
-    PASS_FAILING: 'ReARM cannot check or apply the scanning configuration of your Dependency-Track instance at the moment.' + CONTACT,
+    PASS_FAILING: 'ReARM cannot check or apply the scanning configuration of your Dependency-Track instance at the moment. '
+        + WAITS_IF_NOT_LOADED + CONTACT,
     DOWNLOAD_FAILED: ORG_DOWNLOAD_TEXT,
     DOWNLOAD_LATE: ORG_DOWNLOAD_TEXT,
     IDENTIFY_LATE: 'Marking the packages uploaded earlier by your package exclusions does not succeed: newly listed ones are still sent to Trivy, '

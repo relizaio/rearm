@@ -10,6 +10,7 @@ const KINDS: InternalDtrackScanProfileAlertKind[] = ['SETTINGS_INVALID', 'GITHUB
     'TRIVY_UNEXPECTED_RESPONSE', 'PASS_FAILING', 'DOWNLOAD_FAILED', 'DOWNLOAD_LATE', 'IDENTIFY_LATE', 'NEWER_VERSION']
 const EMPTY = { since: null, problem: null, step: null, error: null, httpStatus: null, source: null, extension: null, configKey: null,
     timeBudgetUsedUp: null, tokenSent: null }
+const WAITS = ' If this instance has not loaded all its data yet, packages scanned for the first time stay on Scan pending until it has.'
 const text = (kind: string, more: Partial<InternalDtrackScanProfileAlert> = {}) =>
     scanAlertText({ ...EMPTY, kind: kind as InternalDtrackScanProfileAlertKind, ...more })
 
@@ -40,12 +41,12 @@ describe('the alert for a global administrator', () => {
 
     const REFUSED_WITHOUT_TOKEN = 'The Trivy server refuses the request, and no token arrived from the deployment configuration: analyses run '
         + 'without Trivy. Check the Secret and its token key, then restart the backend.'
-    const FROM = (source: string) => `The last download of vulnerability data${source} failed. Dependency-Track tries again daily. Until a `
-        + `download succeeds, vulnerability data${source} is missing or out of date.`
+    const FROM = (source: string) => `The last download of vulnerability data${source} failed. Until the first complete download ReARM tries again `
+        + `every hour; after that Dependency-Track tries again daily. Until a download succeeds, vulnerability data${source} is missing or out of date.${WAITS}`
     const NOT_MARKED = (since: string) => `Dependency-Track has not marked its stored packages by the package exclusions${since}. Of the packages `
         + 'uploaded earlier, newly listed ones are still sent to Trivy, and ones taken off the list are still not checked by Trivy. ReARM keeps '
         + 'trying. Details are in the backend log.'
-    const PASS = (details: string) => `The scanning configuration cannot be applied or checked${details}. Details are in the backend log.`
+    const PASS = (details: string) => `The scanning configuration cannot be applied or checked${details}. Details are in the backend log.${WAITS}`
     it.each([
         ['SETTINGS_INVALID', {}, `${NOT_IN_EFFECT}. ${CORRECT}`],
         ['GITHUB_TOKEN_MISSING', {}, 'No GitHub token is configured: GitHub advisories are read through OSV only, which misses some.'],
@@ -62,7 +63,8 @@ describe('the alert for a global administrator', () => {
         ['DOWNLOAD_FAILED', { source: 'later' }, FROM(' from later')],
         ['DOWNLOAD_FAILED', {}, FROM('')],
         ['DOWNLOAD_LATE', {}, 'Vulnerability data is not complete two hours after the configuration was applied. Findings can be incomplete; '
-            + 'known findings are kept meanwhile.'],
+            + 'known findings are kept meanwhile. Packages scanned for the first time stay on Scan pending until it is complete. Check that '
+            + 'the instance can reach the sources; the upgrade note says what else helps.'],
         ['NEWER_VERSION', {}, 'The instance was configured by a newer ReARM version; this version does not check it. Until that version runs '
             + 'again, uploads of organizations whose package exclusions are not on the instance wait, and their SBOM checks are refused.'],
         ['IDENTIFY_LATE', { since: '2026-12-01T10:00:00Z' }, NOT_MARKED(`, waiting since ${formatTime('2026-12-01T10:00:00Z')}`)],
@@ -102,7 +104,7 @@ describe('the alert for a global administrator', () => {
 describe('the alert for the administrators of an organization', () => {
     const CONTACT = ' Contact the administrator of this ReARM installation.'
     const TRIVY = 'The Trivy server does not pass ReARM\'s check; findings from Trivy may be missing.' + CONTACT
-    const DOWNLOAD = 'Vulnerability data is missing or out of date; findings can be incomplete.' + CONTACT
+    const DOWNLOAD = 'Vulnerability data is missing or out of date; findings can be incomplete.' + WAITS + CONTACT
 
     it.each([
         ['SETTINGS_INVALID', 'A part of the scanning configuration of your Dependency-Track instance is not in effect; some findings may be missing.' + CONTACT],
@@ -110,7 +112,7 @@ describe('the alert for the administrators of an organization', () => {
         ['TRIVY_TOKEN_REFUSED', TRIVY],
         ['TRIVY_UNREACHABLE', TRIVY],
         ['TRIVY_UNEXPECTED_RESPONSE', TRIVY],
-        ['PASS_FAILING', 'ReARM cannot check or apply the scanning configuration of your Dependency-Track instance at the moment.' + CONTACT],
+        ['PASS_FAILING', 'ReARM cannot check or apply the scanning configuration of your Dependency-Track instance at the moment.' + WAITS + CONTACT],
         ['DOWNLOAD_FAILED', DOWNLOAD],
         ['DOWNLOAD_LATE', DOWNLOAD]
     ] as [InternalDtrackScanProfileAlertKind, string][])('%s', (kind, expected) => {

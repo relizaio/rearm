@@ -96,10 +96,12 @@ const unmapped: ArtifactScanStatus = {
     candidateRule: 'not mapped: no canonical map row yet (the post-upload reconcile has not mapped this artifact)'
 }
 
+const waiting: ArtifactScanStatus = { ...blocked, state: 'SCAN_INCOMPLETE' }
+
 const served = (status: ArtifactScanStatus | null) => vi.fn(async (): Promise<ScanStatusLoadResult> => ({ status, supported: true }))
 
-async function mountPanel (load: (uuid: string) => Promise<ScanStatusLoadResult>, notify = vi.fn()) {
-    const w = mount(ArtifactScanStatusPanel, { props: { artifactUuid: UUID, load, notify }, attachTo: document.body })
+async function mountPanel (load: (uuid: string) => Promise<ScanStatusLoadResult>, notify = vi.fn(), scanIncomplete?: any) {
+    const w = mount(ArtifactScanStatusPanel, { props: { artifactUuid: UUID, load, notify, scanIncomplete }, attachTo: document.body })
     await flushPromises()
     return { w, notify }
 }
@@ -348,7 +350,7 @@ describe('ArtifactScanStatusPanel (row 22)', () => {
         expect(buttons[0].text()).toBe('Refresh')
         expect(w.find('a[href]').exists()).toBe(false)
         // the optional requeue (Re-apply findings) is declared; unpassed here, so no second button
-        expect(Object.keys(w.props()).sort()).toEqual(['artifactUuid', 'load', 'notify', 'requeue'])
+        expect(Object.keys(w.props()).sort()).toEqual(['artifactUuid', 'load', 'notify', 'requeue', 'scanIncomplete'])
         expect(load).toHaveBeenCalledTimes(1)
     })
 })
@@ -399,5 +401,23 @@ describe('Re-apply findings (requeue)', () => {
         expect(notify).toHaveBeenCalledWith('error', 'Error', expect.stringContaining('Not authorized'))
         expect(w.find(tid('state')).attributes('data-state')).toBe('SCANNED')
         w.unmount()
+    })
+})
+
+describe('the word for a scan that is not complete', () => {
+    const marker = (reason: string) => ({ reason, at: '2026-12-26T14:00:00Z', components: 2 })
+    const stateOf = async (scanIncomplete?: any) => {
+        const { w } = await mountPanel(served(waiting), undefined, scanIncomplete)
+        return w.find(tid('state')).text()
+    }
+
+    it('is that of the release page: pending while the scanner loads its data, with the reason', async () => {
+        const text = await stateOf(marker('DATA_NOT_LOADED'))
+        expect(text).toMatch(/^Scan pending\s*The scanner had not finished loading .* when it analysed 2 packages\. They are analysed again/)
+        expect(text).not.toMatch(/findings may be missing/i)
+    })
+
+    it.each([['another reason', marker('INGEST_FAILED')], ['no reason', undefined], ['a reason that is not there', null]])('is incomplete with %s', async (_name, m) => {
+        expect(await stateOf(m)).toMatch(/^Scan incomplete\s*findings may be missing/)
     })
 })

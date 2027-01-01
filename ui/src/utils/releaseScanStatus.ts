@@ -3,7 +3,7 @@ import graphqlClient from './graphql'
 import { holdsDocuments, isDocumentComponent } from './agentDocumentsView'
 import { notScannableReleaseTitle, notScannableCountLabel, notScannableTitle, type ArtifactNotScannable } from './artifactScanStatus'
 import { dtrackScanStateOf } from './dtrackScanState'
-import { scanIncompleteReleaseTitle, scanIncompleteTitle } from './incompleteScan'
+import { SCAN_PENDING, scanIncompleteBadge, scanIncompleteLabel, scanIncompleteTitle } from './incompleteScan'
 import { hasStoppedWaiting, isSbomNotProcessed, msUntilNextTry, sbomFailureHoldsScan } from './sbomReconcileStatus'
 import { BOM_SCAN_STATES, type BomScanState } from './celConditionBuilder'
 
@@ -117,6 +117,7 @@ export function releaseBomScanState (release: any): ReleaseBomScan | null {
  *                      hasn't been submitted yet (scanState NOT_SUBMITTED)
  *  scan-incomplete     no firstScanned on the release, and an SBOM of its own says SCAN_INCOMPLETE. Said
  *                      before dtrack-pending, because it can last until somebody acts. With firstScanned set the server counts the release as scanned.
+ *                      When every such SBOM only waits for the scanner to load its data, it is scan-pending, with that reason.
  *  scan-pending        no firstScanned on the release: its scan has not completed across
  *                      all scannable inputs (artifacts + child releases for products),
  *                      whether it is the first one or not. Catches PENDING-lifecycle
@@ -158,9 +159,9 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean): 
         }
     }
     const rejected = release?.lifecycle === 'REJECTED'
-    if (!release?.metrics?.firstScanned && !rejected && !holdsDocuments(release?.componentDetails)
-        && artifacts.some((a) => dtrackScanStateOf(a) === 'SCAN_INCOMPLETE')) {
-        return { kind: 'scan-incomplete', label: 'Scan incomplete', title: scanIncompleteReleaseTitle(artifacts) }
+    if (!release?.metrics?.firstScanned && !rejected && !holdsDocuments(release?.componentDetails)) {
+        const incomplete = scanIncompleteBadge(artifacts)
+        if (incomplete) return { kind: incomplete.label === SCAN_PENDING ? 'scan-pending' : 'scan-incomplete', ...incomplete }
     }
     if (dtrackConfigured && !holdsDocuments(release?.componentDetails)) {
         const hasDtrackPending = artifacts.some((a) => isBomDtrackPending(a))
@@ -237,7 +238,7 @@ export function ownNotScannableNote (release: any): ReleaseNotScannableNote | nu
 function scanPendingStatus (): ReleaseScanStatus {
     return {
         kind: 'scan-pending',
-        label: 'Scan pending',
+        label: SCAN_PENDING,
         title: 'The vulnerability scan of this release has not completed'
     }
 }
@@ -380,7 +381,7 @@ export function dtrackPillOf (artifact: any, dtrackConfigured: boolean, releaseL
     case 'NOT_SCANNABLE':
         return { type: 'default', label: 'No scannable components', title: notScannableTitle(m.notScannable), testId: 'artifact-not-scannable' }
     case 'SCAN_INCOMPLETE':
-        return { type: 'warning', label: 'Scan incomplete', title: scanIncompleteTitle(m.scanIncomplete), testId: 'artifact-scan-incomplete' }
+        return { type: 'warning', label: scanIncompleteLabel(m.scanIncomplete), title: scanIncompleteTitle(m.scanIncomplete), testId: 'artifact-scan-incomplete' }
     case 'SCANNED':
         return { type: 'success', label: 'Scan done', title: 'Dependency-Track scan complete' }
     case 'SUBMITTED':

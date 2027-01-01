@@ -1,6 +1,6 @@
 import gql from 'graphql-tag'
 import type { DependencyTrackInstance, InternalDtrackSharing } from './internalDtrack'
-import { formatTime, syncErrorText, type DtrackPolicySyncError } from './licensePolicy'
+import { formatTime, syncErrorText, waitText, type DtrackPolicySyncError } from './licensePolicy'
 
 // The package rules of an internal Dependency-Track: expressions in Dependency-Track's own language that are true for the
 // packages to report, with the fixed texts the editor shows.
@@ -282,11 +282,6 @@ export function ruleStateText (rule: DtrackComponentRule, set: DtrackComponentRu
     // a state this build has no text for is shown by its name
     default: return rule.syncState
     }
-}
-
-function waitText (isShared: boolean): string {
-    return 'Until it is applied, packages scanned for the first time stay on Scan pending'
-        + (isShared ? ' in all organizations on this instance.' : '.')
 }
 
 function failedText (error: DtrackPolicySyncError | null): string {

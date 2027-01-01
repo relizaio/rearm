@@ -108,11 +108,11 @@ describe('ReleaseView scan status wiring (row 21)', () => {
         const { node, ancestors } = panels[0]
         const a = attrs(node)
         for (const want of ['v-if="showScanStatusModal && scanStatusArtifact"', ':key="scanStatusRun"',
-            ':artifact-uuid="scanStatusArtifact.uuid"', ':load="loadScanStatusOf"', ':notify="notify"',
+            ':artifact-uuid="scanStatusArtifact.uuid"', ':scan-incomplete="scanStatusArtifact.metrics?.scanIncomplete"', ':load="loadScanStatusOf"', ':notify="notify"',
             ':requeue="isWritable ? requeueScanFanOutOf : undefined"']) {
             expect(a).toContain(want)
         }
-        expect(a).toHaveLength(6)
+        expect(a).toHaveLength(7)
         expect(fn('requeueScanFanOutOf')).toContain('requeueArtifactScanFanOut(graphqlClient, artifactUuid)')
         const div = ancestors[ancestors.length - 1]
         expect(div.tag).toBe('div')

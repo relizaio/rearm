@@ -234,6 +234,16 @@ describe('MostRecentReleasesWidget not-scannable state (TPF-127)', () => {
         expect(notes(li)).toHaveLength(0)
     })
 
+    it('a release whose SBOM waits for the data of the scanner reads Scan pending with the reason, one with another reason Scan incomplete', async () => {
+        const incomplete = (reason: string) => ({ ...unsubmittedBom, metrics: { ...unsubmittedBom.metrics, scanState: 'SCAN_INCOMPLETE',
+            scanIncomplete: { reason, at: '2026-12-26T14:00:00Z', components: 2 } } })
+        answering([row('r1', [incomplete('DATA_NOT_LOADED')], { firstScanned: null }), row('r2', [incomplete('INGEST_FAILED')], { firstScanned: null })], true)
+        const [waiting, resting] = (await mountRows()).map(li => badges(li)[0])
+        expect(waiting.text()).toBe('Scan pending')
+        expect(waiting.attributes('title')).toContain('had not finished loading its vulnerability data')
+        expect(resting.text()).toBe('Scan incomplete')
+    })
+
     it('(c5) a served ALL_NOT_SCANNABLE draws the grey badge and no circle', async () => {
         const bomScan = { state: 'ALL_NOT_SCANNABLE', scannableBoms: 0, notScannableBoms: 1, reasons: ['ONLY_ROOT'] }
         answering([row('r1', [], { ...ANCHORED, bomScan })])

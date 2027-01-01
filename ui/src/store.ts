@@ -322,8 +322,8 @@ const REEVALUATE_RELEASE_TRIGGERS_GQL = gql`
 const REEVALUATE_RELEASE_TRIGGERS_GQL_CORE = withoutAdditiveFields(REEVALUATE_RELEASE_TRIGGERS_GQL)
 
 // TPF-133: the branch list document of fetchReleases, hoisted (text unchanged) so it has a core twin. Its
-// fragment carries the #additive-field:bomScan line only (no artifact marker line), so the core is also
-// the document without the tally; sent through sendWithLatchedFallback with the release BOM scan latch.
+// fragment carries the #additive-field:bomScan line and the reason of an incomplete scan (no not-scannable line); the core
+// is the document without both, sent through sendWithLatchedFallback with the release BOM scan latch.
 const FETCH_RELEASES_GQL = gql`
                     query FetchReleases($branchID: ID!) {
                         releases(branchFilter: $branchID) {
@@ -332,7 +332,7 @@ const FETCH_RELEASES_GQL = gql`
                     }`
 const FETCH_RELEASES_GQL_CORE = withoutAdditiveFields(FETCH_RELEASES_GQL)
 
-// The release details of the instance page without the scan state of the artifacts, for a server without it.
+// The release details of the instance page without the scan state of the artifacts and its reason, for a server without them.
 const INSTANCE_RELEASE_DETAILS_GQL_CORE = {
     releases: withoutAdditiveFields(graphqlQueries.InstanceReleaseDetailsGql.releases),
     targetReleases: withoutAdditiveFields(graphqlQueries.InstanceReleaseDetailsGql.targetReleases),

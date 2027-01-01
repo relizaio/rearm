@@ -59,9 +59,12 @@ import type { NotifyFn } from '@/utils/uuidCopyColumn'
 import { extractError } from '@/utils/notificationsCommon'
 import { blockerRows, canRequeueScanFanOut, candidateLine, enrichmentNote, factRows, formatInstant, stateLine, truncatedNote } from '@/utils/artifactScanStatus'
 import type { ArtifactScanStatus, BlockerRow, ScanStatusLoadResult } from '@/utils/artifactScanStatus'
+import { scanPendingReason, type ArtifactScanIncomplete } from '@/utils/incompleteScan'
 
 const props = defineProps<{
     artifactUuid: string
+    /** The marker of the artifact as the page has it: the status names the state, not the reason of an incomplete scan. */
+    scanIncomplete?: ArtifactScanIncomplete | null
     load: (artifactUuid: string) => Promise<ScanStatusLoadResult>
     notify: NotifyFn
     /** Requeues the scan fan-out and answers the status read after; absent when the caller cannot write. */
@@ -123,7 +126,7 @@ async function runRequeue () {
 onMounted(run)
 onBeforeUnmount(() => { currentRun++ })
 
-const line = computed(() => status.value ? stateLine(status.value) : { label: '', tone: 'default' as const, text: '' })
+const line = computed(() => status.value ? stateLine(status.value, scanPendingReason(props.scanIncomplete)) : { label: '', tone: 'default' as const, text: '' })
 const candidate = computed(() => status.value ? candidateLine(status.value) : { flag: '', rule: '' })
 const facts = computed(() => status.value ? factRows(status.value, now.value) : [])
 const rows = computed(() => status.value ? blockerRows(status.value, now.value) : [])

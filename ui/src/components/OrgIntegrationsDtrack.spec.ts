@@ -215,7 +215,8 @@ describe('the license policy line of the internal instance (UI-15)', () => {
     it.each([
         ['IGNORE, in effect', {}, 'License policy: 2 denied, 1 allowed. Last changed {time}. In effect. View'],
         ['FLAG, pending', { unlistedLicenses: 'FLAG', syncState: 'PENDING' },
-            'License policy: 2 denied, 1 allowed, everything else is reported. Last changed {time}. Saved. It is applied within a minute. View']
+            'License policy: 2 denied, 1 allowed, everything else is reported. Last changed {time}. Saved. It is applied within a minute. '
+                + 'Until it is applied, packages scanned for the first time stay on Scan pending. View']
     ])('ACTIVE, %s: the counts, the state and View', async (_name, change, text) => {
         expect(shown(await line({ ...ACTIVE, ...change }))).toBe(text)
     })

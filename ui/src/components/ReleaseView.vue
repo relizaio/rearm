@@ -1570,6 +1570,7 @@
                         v-if="showScanStatusModal && scanStatusArtifact"
                         :key="scanStatusRun"
                         :artifact-uuid="scanStatusArtifact.uuid"
+                        :scan-incomplete="scanStatusArtifact.metrics?.scanIncomplete"
                         :load="loadScanStatusOf"
                         :requeue="isWritable ? requeueScanFanOutOf : undefined"
                         :notify="notify" />

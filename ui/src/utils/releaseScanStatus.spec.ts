@@ -467,6 +467,30 @@ describe('an incomplete scan', () => {
         expect(pill.title).toContain('the scan results of 12 packages, because reading them failed ten times in a row')
     })
 
+    describe('that only waits for the data of the scanner', () => {
+        const waiting = incomplete({ ...marker, reason: 'DATA_NOT_LOADED' })
+        const TITLE = /^Scan pending: The scanner had not finished loading .* when it analysed 12 packages\./
+
+        it('pill and badge say Scan pending, with the reason', () => {
+            expect(dtrackPillOf(waiting, true)).toMatchObject({ type: 'warning', label: 'Scan pending', title: expect.stringMatching(TITLE), testId: 'artifact-scan-incomplete' })
+            for (const others of [[], [scannedBom()], [pendingBom()]]) {
+                const status = getReleaseScanStatus(release([...others, waiting]), true)
+                expect(status).toMatchObject({ kind: 'scan-pending', label: 'Scan pending', title: expect.stringMatching(TITLE) })
+                expect(scanBadgeBackground(status)).toBe('#ffc107')
+            }
+        })
+
+        it('beside an SBOM that is incomplete for another reason the release says Scan incomplete and both reasons', () => {
+            const status = getReleaseScanStatus(release([waiting, incomplete(marker)]), true)
+            expect(status).toMatchObject({ kind: 'scan-incomplete', label: 'Scan incomplete', title: expect.stringMatching(/had not finished loading.*failed ten times/) })
+        })
+
+        it('a product does not give the reason of a release in it', () => {
+            const product = release([], { componentDetails: { type: 'PRODUCT', kind: 'GENERIC' }, parentReleases: [{ releaseDetails: release([waiting]) }] })
+            expect(getReleaseScanStatus(product, true).title).toBe('The vulnerability scan of this release has not completed')
+        })
+    })
+
     it('the pill says so without a reason, when it was not served', () => {
         expect(dtrackPillOf(incomplete(), true)).toMatchObject({ label: 'Scan incomplete', title: expect.stringMatching(/^Scan incomplete: ReARM does not have a complete scan result\./) })
     })

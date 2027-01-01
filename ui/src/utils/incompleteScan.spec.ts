@@ -3,13 +3,14 @@ import { buildSchema, graphql, print, validate } from 'graphql'
 import { proSchema } from './schemaDriftSupport'
 import {
     BATCHES_AT_REST_QUERY, PRODUCT_INCOMPLETE_SCANS_QUERY, RELEASE_INCOMPLETE_SCANS_QUERY,
-    batchGroups, batchText, forceReuploadQuestion, loadBatchesAtRest, scanIncompleteReleaseTitle, scanIncompleteTitle,
+    batchGroups, batchText, forceReuploadQuestion, loadBatchesAtRest, scanIncompleteBadge, scanIncompleteTitle, scanPendingReason,
     withIncompleteScanReasons, type BatchAtRest
 } from './incompleteScan'
 
 const AT = '2026-12-26T14:00:00Z'
 const marker = (reason: string, components = 12) => ({ reason, at: AT, components })
 const incomplete = (uuid: string, scanIncomplete?: any) => ({ uuid, type: 'BOM', metrics: { scanState: 'SCAN_INCOMPLETE', ...(scanIncomplete && { scanIncomplete }) } })
+const scanIncompleteReleaseTitle = (artifacts: any[]) => scanIncompleteBadge(artifacts)!.title
 const scanned = { uuid: 'done', type: 'BOM', metrics: { scanState: 'SCANNED' } }
 const batch = (o: Partial<BatchAtRest> = {}): BatchAtRest =>
     ({ bucketIndex: 7, reason: 'INGEST_ABORTED', since: AT, lastChecked: null, nextAttempt: null, components: 500, ...o })
@@ -53,6 +54,41 @@ describe('why a scan is incomplete', () => {
         expect(title).toMatch(/^Scan incomplete for 3 SBOMs\./)
         expect(title.match(/failed ten times/g)).toHaveLength(1)
         expect(title).toContain('(RUN_NOT_COMPLETED)')
+    })
+})
+
+describe('a scan that waits for the data of the scanner', () => {
+    const WAITS = (packages: string, they = 'They are') => 'The scanner had not finished loading its vulnerability data, license policy or package '
+        + `rules when it analysed ${packages}. ${they} analysed again when loading has ended, and what is found is shown then. If this lasts `
+        + 'longer than a day, ask the administrator of this ReARM installation.'
+    const waiting = (uuid: string, n = 12) => incomplete(uuid, marker('DATA_NOT_LOADED', n))
+
+    it('is pending, and the title says what it waits for and until when', () => {
+        const title = scanIncompleteTitle(marker('DATA_NOT_LOADED'))
+        expect(title).toContain(`Scan pending: ${WAITS('12 packages')} Findings may be missing; those found before are kept. Noted 2026-12-26`)
+        expect(title).not.toMatch(/batch|Integrations|[Ss]ynchroni|no action/)
+        expect(scanPendingReason(marker('DATA_NOT_LOADED', 1))).toBe(WAITS('1 package', 'It is'))
+    })
+
+    it.each(['INGEST_ABORTED', 'PASS_ABORTED', 'INGEST_FAILED', 'SOURCE_FINDINGS_OVER_MAXIMUM', 'RUN_NOT_COMPLETED'])('%s keeps its word', (reason) => {
+        expect(scanIncompleteTitle(marker(reason))).toMatch(/^Scan incomplete: /)
+        expect(scanIncompleteBadge([incomplete('a', marker(reason))])!.label).toBe('Scan incomplete')
+        expect(scanPendingReason(marker(reason))).toBeNull()
+    })
+
+    it('a release is pending when each of its incomplete SBOMs is', () => {
+        expect(scanIncompleteBadge([scanned, waiting('a')])).toEqual({ label: 'Scan pending', title: scanIncompleteTitle(marker('DATA_NOT_LOADED')) })
+        expect(scanIncompleteBadge([waiting('a'), waiting('b', 3)])).toEqual({ label: 'Scan pending',
+            title: `Scan pending for 2 SBOMs. ${WAITS('some packages')} Findings may be missing; those found before are kept.` })
+        expect(scanIncompleteBadge([scanned])).toBeNull()
+    })
+
+    it('a release with an SBOM that is incomplete for another reason, or for none that was served, is incomplete', () => {
+        const both = scanIncompleteBadge([waiting('a'), incomplete('b', marker('INGEST_FAILED'))])!
+        expect(both.label).toBe('Scan incomplete')
+        expect(both.title).toMatch(/^Scan incomplete for 2 SBOMs\. .*had not finished loading.*failed ten times/)
+        expect(scanIncompleteBadge([waiting('a'), incomplete('b')])!.label).toBe('Scan incomplete')
+        expect(scanPendingReason(null)).toBeNull()
     })
 })
 

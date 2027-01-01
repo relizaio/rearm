@@ -266,6 +266,13 @@ describe('the license policy of an instance', () => {
         expect(edit.attributes('title') || undefined).toBe(reason)
     })
 
+    it.each([['SHARED', 'in all organizations on this instance.'], ['EXCLUSIVE', 'stay on Scan pending.']])('%s, not applied yet: who waits', async (sharing, end) => {
+        servePolicy = () => ({ data: { internalDtrackLicensePolicy: { ...POLICY, policy: { status: 'ACTIVE', unlistedLicenses: 'FLAG', entries: [],
+            lastUpdatedDate: AT, syncState: 'FAILED', appliedAt: null } } } })
+        const text = byId(await mountSection([{ ...READY, sharing }]), 'license-policy-state').text()
+        expect(text.endsWith(end), text).toBe(true)
+    })
+
     it('is read again when the state of the instance changes', async () => {
         const policy = (syncState: string) => ({ data: { internalDtrackLicensePolicy: { ...POLICY, revision: 0,
             policy: { status: 'ACTIVE', unlistedLicenses: 'IGNORE', entries: [], lastUpdatedDate: AT, syncState, appliedAt: null } } } })

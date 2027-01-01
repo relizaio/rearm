@@ -233,8 +233,12 @@ export function candidateFlagText (inCandidateSet: boolean): string {
 export type StateTone = 'default' | 'info' | 'success' | 'warning' | 'error'
 export interface StateLine { label: string, tone: StateTone, text: string }
 
-/** The state in words: one label, one tone, one sentence. An unknown state renders as its raw word. */
-export function stateLine (status: ArtifactScanStatus): StateLine {
+/**
+ * The state in words: one label, one tone, one sentence. An unknown state renders as its raw word.
+ *
+ * @param pendingReason why an incomplete scan is only pending (scanPendingReason), which the status itself does not say
+ */
+export function stateLine (status: ArtifactScanStatus, pendingReason: string | null = null): StateLine {
     const d = formatInstant
     switch (status.state) {
     case 'NOT_A_BOM':
@@ -262,13 +266,16 @@ export function stateLine (status: ArtifactScanStatus): StateLine {
         return { label: 'Scanned', tone: 'success', text }
     }
     case 'SCAN_INCOMPLETE': {
-        let text = 'findings may be missing'
+        const facts: string[] = []
         if (status.blockerTotal > 0) {
-            text += `; ${status.blockerTotal} of ${status.matchableComponentCount} matchable components are not covered by an ingested Dependency-Track bucket`
+            facts.push(`${status.blockerTotal} of ${status.matchableComponentCount} matchable components are not covered by an ingested Dependency-Track bucket`)
         }
         const last = d(status.lastScanned)
-        text += last ? `; last complete scan ${last}, its findings are kept` : '; no scan was complete before'
-        return { label: 'Scan incomplete', tone: 'warning', text }
+        facts.push(last ? `last complete scan ${last}, its findings are kept` : 'no scan was complete before')
+        const rest = facts.join('; ')
+        return pendingReason
+            ? { label: 'Scan pending', tone: 'warning', text: `${pendingReason} ${rest[0].toUpperCase()}${rest.slice(1)}` }
+            : { label: 'Scan incomplete', tone: 'warning', text: `findings may be missing; ${rest}` }
     }
     case 'NO_MATCHABLE_COMPONENTS': {
         let text = `${reasonLabel(status.noMatchableComponentsReason) || 'no matchable component'}: nothing to scan (${status.rootComponentCount} root, ${status.terminalComponentCount} terminal, ${status.unmatchableComponentCount} without purl or cpe)`
@@ -413,7 +420,8 @@ export function presentTargetText (status: ArtifactScanStatus): string {
         if (n === 0) return status.mapped ? 'not yet (the result is about to be written)' : 'not yet'
         const waiting = n === 1 ? '1 package waits' : `${n} packages wait`
         return status.blockerTotal > 0 ? `not yet (${waiting})`
-            : `not yet (${waiting}: the first cycle there has not run, or the internal Dependency-Track is still loading its vulnerability data)`
+            : `not yet (${waiting}: the first cycle there has not run, or the internal Dependency-Track is still loading its vulnerability data, `
+                + 'or the license policy or the package rules are not applied there yet)'
     }
     default: return String(status.presentTargetRead)
     }

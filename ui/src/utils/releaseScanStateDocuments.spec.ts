@@ -134,13 +134,14 @@ describe('release documents with the artifact scan state, and their core twins (
         expect(errorsAgainst(ceSchema, graphqlQueries.SingleReleaseProductGql)).toEqual([])
     })
 
-    it('(j) the branch list fragment: no artifact marker, no artifact type, one bomScan line, componentDetails { type } (TPF-133)', () => {
+    it('(j) the branch list fragment: no artifact marker, no artifact type, one line for the reason of an incomplete scan, one bomScan line, componentDetails { type } (TPF-133)', () => {
         const fragment: string = graphqlQueries.BranchReleaseListGqlData
         // the artifact marker field, as a word: the tally's own notScannableBoms is selected here
         expect(fragment).not.toMatch(NOT_SCANNABLE_FIELD)
         const tagged = fragment.split('\n').filter((line) => line.includes(MARKER))
-        expect(tagged).toHaveLength(1)
+        expect(tagged).toHaveLength(2)
         expect(tagged[0].trim().endsWith(BOM_SCAN_FIELD_MARKER)).toBe(true)
+        expect(tagged[1].trim()).toBe(queries.ARTIFACT_SCAN_INCOMPLETE_LINE)
         expect(blockOf(fragment, 'artifactDetails {')).not.toMatch(/\btype\b/)
         const metrics = blockOf(fragment, 'metrics {')
         expect(metrics).toMatch(/^metrics \{\s*dtrackFetchStatus/)
