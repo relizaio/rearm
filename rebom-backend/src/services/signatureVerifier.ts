@@ -19,7 +19,7 @@ import { spawnChild } from '../childProcess'
 import { buildChildEnv, ChildTool } from '../childEnv'
 import { logger } from '../logger'
 
-export type VerifierVerdict = 'VERIFIED' | 'INVALID_SIGNATURE' | 'UNKNOWN_KEY' | 'ERRORED'
+export type VerifierVerdict = 'VERIFIED' | 'INVALID_SIGNATURE' | 'UNKNOWN_KEY' | 'KEY_EXPIRED' | 'KEY_REVOKED' | 'ERRORED'
 
 export interface VerifyResult {
   verdict: VerifierVerdict
@@ -210,8 +210,76 @@ function fingerprintSshKey (keyLine: string): Promise<string | null> {
   })
 }
 
-// gpg --verify <sig> <payload>, with the trust keyring assembled from
-// the concatenated ASCII-armoured pubkeys.
+// The start of a status line of gpg (--status-fd); the word after it is the status.
+const GPG_STATUS_PREFIX = '[GNUPG:] '
+
+// The status words of gpg that take part in the verdict. All others decide nothing.
+enum GpgStatus {
+  GOODSIG = 'GOODSIG',
+  BADSIG = 'BADSIG',
+  EXPSIG = 'EXPSIG',
+  EXPKEYSIG = 'EXPKEYSIG',
+  REVKEYSIG = 'REVKEYSIG',
+  ERRSIG = 'ERRSIG',
+  NO_PUBKEY = 'NO_PUBKEY'
+}
+
+// gpg writes one of these, or BADSIG, for each signature it checked.
+const SIGNATURE_STATUSES: readonly string[] = [
+  GpgStatus.GOODSIG, GpgStatus.EXPSIG, GpgStatus.EXPKEYSIG, GpgStatus.REVKEYSIG, GpgStatus.ERRSIG
+]
+
+// gpg ends with 2 for a good signature whose armour has no checksum line and no padding.
+const GOODSIG_EXIT_CODES: readonly (number | null)[] = [0, 2]
+
+const NOT_ONE_SIGNATURE = 'gpg did not report exactly one signature for this file.'
+const SIGNATURE_EXPIRED = 'The signature itself has expired.'
+
+interface GpgOutcome {
+  verdict: VerifierVerdict
+  matchedFingerprint?: string
+  reason?: string
+}
+
+// The status lines of gpg, each as its words without the prefix. A line ends at a line feed only.
+function gpgStatusLines (stdout: string): string[][] {
+  return stdout.split('\n')
+    .filter((line) => line.startsWith(GPG_STATUS_PREFIX))
+    .map((line) => line.slice(GPG_STATUS_PREFIX.length).split(' '))
+}
+
+// The verdict for the status lines and the exit code of gpg --verify: a bad signature comes first,
+// then there has to be exactly one signature, and its status decides.
+function gpgOutcome (statusLines: string[][], exitCode: number | null): GpgOutcome {
+  const words = statusLines.map((line) => line[0])
+  if (words.includes(GpgStatus.BADSIG)) {
+    return { verdict: 'INVALID_SIGNATURE' }
+  }
+  const signatures = statusLines.filter((line) => SIGNATURE_STATUSES.includes(line[0]))
+  if (signatures.length !== 1) {
+    return { verdict: 'ERRORED', reason: NOT_ONE_SIGNATURE }
+  }
+  const [status, keyId] = signatures[0]
+  switch (status) {
+    case GpgStatus.ERRSIG:
+      return { verdict: words.includes(GpgStatus.NO_PUBKEY) ? 'UNKNOWN_KEY' : 'ERRORED' }
+    case GpgStatus.EXPSIG:
+      return { verdict: 'INVALID_SIGNATURE', reason: SIGNATURE_EXPIRED }
+    case GpgStatus.REVKEYSIG:
+      return { verdict: 'KEY_REVOKED' }
+    case GpgStatus.EXPKEYSIG:
+      return { verdict: 'KEY_EXPIRED' }
+    case GpgStatus.GOODSIG:
+      return GOODSIG_EXIT_CODES.includes(exitCode)
+        ? { verdict: 'VERIFIED', matchedFingerprint: keyId.toUpperCase() }
+        : { verdict: 'ERRORED' }
+    default:
+      return { verdict: 'ERRORED' }
+  }
+}
+
+// gpg --verify <sig> <payload>, with the trust keyring made from the ASCII-armoured public key
+// that the backend sends.
 async function verifyGpg (input: VerifyInput): Promise<VerifyResult> {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'verify-gpg-'))
   try {
@@ -230,23 +298,18 @@ async function verifyGpg (input: VerifyInput): Promise<VerifyResult> {
     await fs.mkdir(gpgHome, { mode: 0o700 })
     const env = { ...buildChildEnv(ChildTool.GPG), GNUPGHOME: gpgHome }
 
-    // Import enrolled keys.
-    await runProc('gpg', ['--batch', '--import', keysPath], env)
+    // Import enrolled keys. How it ends does not decide; its messages go into the details.
+    const imported = await runProc('gpg', ['--batch', '--import', keysPath], env)
 
-    // Verify; gpg uses status-fd for machine-readable output.
+    // Verify; the verdict comes from the status lines, which --status-fd puts on standard output.
     const verify = await runProc('gpg', ['--batch', '--status-fd', '1', '--verify', sigPath, payloadPath], env)
-    const combined = `${verify.stdout}\n${verify.stderr}`.trim()
-    const goodSigMatch = /\[GNUPG:\] (?:GOODSIG|VALIDSIG) ([0-9A-Fa-f]+)/.exec(combined)
-    if (goodSigMatch) {
-      return { verdict: 'VERIFIED', matchedFingerprint: goodSigMatch[1].toUpperCase(), details: combined }
-    }
-    if (/BADSIG|ERRSIG/.test(combined)) {
-      return { verdict: 'INVALID_SIGNATURE', details: combined }
-    }
-    if (/NO_PUBKEY|NODATA|FAILURE/.test(combined)) {
-      return { verdict: 'UNKNOWN_KEY', details: combined }
-    }
-    return { verdict: 'ERRORED', details: combined }
+    const { verdict, matchedFingerprint, reason } = gpgOutcome(gpgStatusLines(verify.stdout), verify.code)
+    const details = [
+      reason,
+      imported.code === 0 ? undefined : imported.stderr.trim(),
+      `${verify.stdout}\n${verify.stderr}`.trim()
+    ].filter((part) => !!part).join('\n')
+    return { verdict, matchedFingerprint, details }
   } catch (e: any) {
     logger.error({ err: e }, 'GPG verifier failed')
     return { verdict: 'ERRORED', details: e?.message ?? String(e) }

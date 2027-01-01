@@ -379,7 +379,7 @@ const typeDefs = gql`
     signatureB64: String!
     """Base64-encoded signed payload bytes (commit object body, etc.)."""
     payloadB64: String!
-    """Base64-encoded trust store — ssh allowed_signers file for SSH; concatenated ASCII-armoured pubkeys for GPG."""
+    """Base64-encoded trust store: ssh allowed_signers file for SSH, ASCII-armoured public key for GPG. The backend sends one key for GPG."""
     trustStoreB64: String!
     """SSH allowed_signers principal expected on the signature; optional."""
     expectedIdentity: String
@@ -387,7 +387,7 @@ const typeDefs = gql`
 
   type VerifySignatureResult {
     verdict: VerifierVerdict!
-    """Fingerprint of the enrolled key that matched, when verdict = VERIFIED."""
+    """Fingerprint of the enrolled key that matched, when verdict = VERIFIED. For GPG the 16 hex id of the key or subkey that signed."""
     matchedFingerprint: String
     """Free-form diagnostic for the UI / debugging."""
     details: String
@@ -402,6 +402,8 @@ const typeDefs = gql`
     VERIFIED
     INVALID_SIGNATURE
     UNKNOWN_KEY
+    KEY_EXPIRED
+    KEY_REVOKED
     ERRORED
   }
 
