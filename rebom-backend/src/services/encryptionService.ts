@@ -15,7 +15,7 @@ const PBKDF2_DIGEST = 'sha256';
 export const KEY_FILE_PASSWORD = 'password';
 export const KEY_FILE_SALT = 'salt';
 
-/** Re-reads while another process may still be writing the key files (FDAW-538 design 3.1 step 2, as amended by FDAW-583 3.3). */
+/** Re-reads while another process may still be writing the key files (FDAW-538 design 3.1 step 2, as amended by FDAW-583 3.3 and FDAW-591 3.5, 3.6). */
 const RACE_REREADS = 10;
 const RACE_REREAD_WAIT_MS = 100;
 
@@ -125,11 +125,14 @@ function isEmpty(s: KeyFileState): boolean {
 }
 
 /**
- * Whether another rebom process may still be writing the key files: either file is empty (created by
- * an exclusive create, not yet written), or the password is there and the salt not yet.
+ * Whether another rebom process may still be writing the key files: either file is empty (created by an exclusive
+ * create, not yet written), or one file is there and the other not: the password before the salt is written, or a salt
+ * read after a password read that came just before the other process wrote both (the two reads are not one snapshot).
  */
 function beingWritten(pw: KeyFileState, salt: KeyFileState): boolean {
-  return isEmpty(pw) || isEmpty(salt) || (pw.kind === 'present' && salt.kind === 'absent');
+  return isEmpty(pw) || isEmpty(salt)
+    || (pw.kind === 'present' && salt.kind === 'absent')
+    || (pw.kind === 'absent' && salt.kind === 'present');
 }
 
 /**
@@ -159,6 +162,34 @@ function rereadAfterRace(ops: KeyFileOps, pwFile: string, saltFile: string): Key
   return result;
 }
 
+/**
+ * Whether a failed exclusive create made the file: writeFileSync opens with O_EXCL (syscall 'open'), then writes and
+ * closes, so only a failure of the open itself leaves nothing behind. An error without a syscall counts as made.
+ */
+function createdBeforeFailure(err: unknown): boolean {
+  return (err as NodeJS.ErrnoException | null)?.syscall !== 'open';
+}
+
+/**
+ * A create of `failedFile` failed with `code` (not EEXIST): remove `created` in order (ENOENT counts as removed).
+ * All removed: no key file of this call is left (step 3). A removal failed: refuse, naming paths and codes only.
+ */
+function noKeyFileLeft(ops: KeyFileOps, failedFile: string, code: string, created: string[]): KeyDirResult {
+  const left: string[] = [];
+  for (const file of created) {
+    try {
+      ops.unlinkSync(file);
+    } catch (unlinkErr) {
+      const unlinkCode = errorCode(unlinkErr);
+      if (unlinkCode !== 'ENOENT') left.push(`key file ${file}: ${unlinkCode}`);
+    }
+  }
+  if (left.length > 0) {
+    throw new Error(`Encryption service: cannot create key file ${failedFile}: ${code}, and cannot remove ${left.join(', ')} created a moment before. Remove it or fix the directory; rebom does not start with a key file it could not write.`);
+  }
+  return { kind: 'none', detail: `${failedFile}: ${code}` };
+}
+
 /** ENCRYPTION_KEY_DIR (design 3.1 step 2): use, generate, refuse, or report that no key file exists. */
 function resolveKeyDir(dir: string, ops: KeyFileOps): KeyDirResult {
   const pwFile = path.join(dir, KEY_FILE_PASSWORD);
@@ -176,19 +207,14 @@ function resolveKeyDir(dir: string, ops: KeyFileOps): KeyDirResult {
   } catch (err) {
     const code = errorCode(err);
     if (code === 'EEXIST') return rereadAfterRace(ops, pwFile, saltFile);
-    return { kind: 'none', detail: `${pwFile}: ${code}` };
+    return noKeyFileLeft(ops, pwFile, code, createdBeforeFailure(err) ? [pwFile] : []);
   }
   try {
     ops.writeFileSync(saltFile, salt, { flag: 'wx', mode: 0o600 });
   } catch (err) {
     const code = errorCode(err);
     if (code === 'EEXIST') return rereadAfterRace(ops, pwFile, saltFile);
-    try {
-      ops.unlinkSync(pwFile);
-    } catch (unlinkErr) {
-      throw new Error(`Encryption service: cannot create key file ${saltFile}: ${code}, and cannot remove key file ${pwFile} created a moment before: ${errorCode(unlinkErr)}. Remove ${pwFile} or fix the directory; rebom does not start with one of them.`);
-    }
-    return { kind: 'none', detail: `${saltFile}: ${code}` };
+    return noKeyFileLeft(ops, saltFile, code, createdBeforeFailure(err) ? [saltFile, pwFile] : [pwFile]);
   }
   logger.info('Encryption service: generated a new encryption password and salt in ENCRYPTION_KEY_DIR');
   return { kind: 'pair', password, salt };
