@@ -1587,6 +1587,7 @@ import constants from '../utils/constants'
 import { buildUserGroupUpdateInput } from '../utils/userGroupUpdateInput'
 import { resolveApprovalRoles } from '../utils/approvalRoles'
 import { InputTriggerEvent, OutputTriggerEvent } from '../utils/triggerTypes'
+import { OUTPUT_EVENT_FIELDS_GQL, outputEventInput } from '../utils/outputEventFields'
 import { validateInputTrigger, validateOutputTrigger } from '../utils/triggerValidation'
 import CelExpressionBuilder from './CelExpressionBuilder.vue'
 import DownloadLogView from './DownloadLogView.vue'
@@ -6326,28 +6327,8 @@ async function fetchApprovalPolicies () {
                         preconditionCelExpression
                     }
                     globalOutputEvents {
-                        uuid
-                        name
-                        type
-                        toReleaseLifecycle
-                        integration
-                        users
-                        notificationMessage
-                        vcs
-                        eventType
-                        clientPayload
-                        schedule
+                        ${OUTPUT_EVENT_FIELDS_GQL}
                         scope
-                        celClientPayload
-                        includeSuppressed
-                        snapshotApprovalEntry
-                        snapshotLifecycle
-                        approvedEnvironment
-                        checkName
-                        lockScope
-                        lockUnlockLevel
-                        lockAttestationRequirement
-                        lockReason
                     }
                 }
             }`,
@@ -6393,50 +6374,15 @@ async function fetchApprovalPolicies () {
 }
 async function saveGlobalOutputEvents () {
     try {
-        const eventsToSave = globalOutputEvents.value.map((e: any) => {
-            const ev: any = {
-                uuid: e.uuid || undefined,
-                name: e.name,
-                type: e.type,
-                toReleaseLifecycle: e.toReleaseLifecycle || undefined,
-                integration: e.integration || undefined,
-                users: e.users || [],
-                notificationMessage: e.notificationMessage || undefined,
-                vcs: e.vcs || undefined,
-                eventType: e.eventType || undefined,
-                clientPayload: e.clientPayload || undefined,
-                schedule: e.schedule || undefined,
-                celClientPayload: e.celClientPayload || undefined,
-                snapshotApprovalEntry: e.snapshotApprovalEntry || undefined,
-                snapshotLifecycle: e.snapshotLifecycle || undefined,
-                approvedEnvironment: e.approvedEnvironment || undefined,
-                checkName: e.checkName || undefined
-            }
-            return ev
-        })
+        const eventsToSave = globalOutputEvents.value.map(outputEventInput)
         const resp = await graphqlClient.mutate({
             mutation: gql`
                 mutation setGlobalOutputEvents($approvalPolicyUuid: ID!, $events: [ReleaseOutputEventInput!]!) {
                     setGlobalOutputEvents(approvalPolicyUuid: $approvalPolicyUuid, events: $events) {
                         uuid
                         globalOutputEvents {
-                            uuid
-                            name
-                            type
-                            toReleaseLifecycle
-                            integration
-                            users
-                            notificationMessage
-                            vcs
-                            eventType
-                            clientPayload
-                            schedule
+                            ${OUTPUT_EVENT_FIELDS_GQL}
                             scope
-                            celClientPayload
-                            snapshotApprovalEntry
-                            snapshotLifecycle
-                            approvedEnvironment
-                            checkName
                         }
                     }
                 }`,
