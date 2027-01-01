@@ -163,6 +163,8 @@ helm upgrade --install --create-namespace -n rearm -f rearm-values.yaml rearm oc
 
 Unless you are deploying on the chart's default host, set the login URIs next - see [Configuring login URIs](/installation/#configuring-login-uris). Then proceed to creating your Administrative User.
 
+The installation makes a random encryption password for the credentials ReARM stores, in the Secret `rearm-backend-encryption` (`<release>-backend-encryption`). Keep a copy of it outside of the cluster and not beside the database backups: without it the stored credentials cannot be read.
+
 
 ## Keycloak Admin Credentials
 Time it takes: 2 minutes.
@@ -237,6 +239,18 @@ Once you sign in and unseal the system, your user will automatically become the 
 Before you upgrade an installation of 26.10.52 or earlier, or one that ran a build of the main branch, run the read-only checks in [Upgrading to the release after 26.10.52](../workflows/exporting-compliance-artifacts#who-may-upload-a-new-version-of-an-sbom), at the end of that subsection. One of them is for every installation: this release's backend does not start while an agent task board has two tasks with the same number.
 
 Before you upgrade ReARM Pro to the release that introduces components of kind Document, read [Breaking change: compliance document values](../workflows/threat-models#breaking-change-compliance-document-values): the value of a Compliance document identifier must then be one of 21 listed values, and stored values are not converted.
+
+### Upgrading to the release that keeps the encryption password in a Secret {#encryption-password-secret-2026-12}
+
+This applies to every Helm installation with `useDefaultSecrets: true`, which is the default of the chart. An installation with its own `reliza-props` Secret has nothing to do.
+
+The backend encrypts the credentials it stores with a password and a salt. From this release on, the chart keeps the two in the Secret `<release>-backend-encryption`.
+
+1. **Upgrade with the chart of this release, not with a new image tag alone.** The chart writes the pair your installation runs on into the Secret, so stored credentials stay readable and API tokens stay valid. If `RELIZAPROP_PASS`, `RELIZAPROP_SALT` or the old pair were changed by hand or by a tool on the backend Deployment, the upgrade stops before it changes anything: do not remove the variables, and follow "Variables set on the Deployment by hand" in the README of the chart.
+2. **Save a copy of the Secret** outside of the cluster and not beside the database backups. The backup jobs of the chart do not save it.
+3. **Set a password of your own.** An installation that was made before this release still runs on the default password of its edition, and `helm upgrade` says so. See "Set a password of your own" in the README of the chart. The earlier pair stays in the Secret as the old pair, because what is stored already is read with it.
+4. **GitOps tools** (Argo CD and other tools that render the chart without the cluster): make the Secret by hand before the first sync, with the pair your installation runs on. See "GitOps tools and helm template" in the README of the chart. Until it exists the new backend pod waits and the old one stays in service.
+5. **From ReARM Community Edition to ReARM Pro:** upgrade with the newest Community Edition chart first, then change to the ReARM Pro chart. The Secret then carries the pair over. After an uninstall and a new installation of the other edition on the kept database volume, put the pair of the earlier edition in by hand: see "A database that is older than the Secret" in the README of the chart.
 
 ### Upgrading to the release with the Safety impact report {#safety-impact-report-2026-12}
 

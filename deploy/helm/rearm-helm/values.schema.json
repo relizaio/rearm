@@ -167,7 +167,7 @@
       "type": ["string", "number", "boolean", "null"]
     },
     "useDefaultSecrets": {
-      "description": "Uses the built-in default secrets. Set to false for production and provide your own.",
+      "description": "true: default database passwords, and an encryption password the chart keeps in a Secret. false: your own Secrets, for production.",
       "type": ["boolean", "number", "string", "null"]
     },
     "max_upload_size_in_MB": {

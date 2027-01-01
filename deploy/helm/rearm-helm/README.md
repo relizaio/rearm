@@ -30,6 +30,300 @@ The value `ociArtifactService.ginMode` sets the gin mode of the oci-artifact ser
 
 Request logging (`logFormatType`, `logLevel`) is the service's own and does not depend on the mode. The line to wait for at start is `Server starting on port 8083`. Render check: `helm template rearm . -n rearm | python3 tests/check_oci_gin_mode.py release` (or `debug` with `--set ociArtifactService.ginMode=debug`).
 
+## Encryption password of the backend
+
+The backend encrypts the credentials it stores in the database (integration keys, webhook and notification secrets, the SBOM signing key and the like) with a password and a salt, and it signs the short-lived API tokens with keys made from the same pair.
+
+With `useDefaultSecrets: true`, the chart keeps the pair in the Secret `<release>-backend-encryption`:
+
+| Key | Content |
+|---|---|
+| `encryption-pass` | the password in use |
+| `encryption-salt` | the salt in use: hexadecimal digits, an even number of them, no line break at the end |
+| `encryption-pass-old`, `encryption-salt-old` | an earlier pair, used only to read what was stored with it. Optional, both or none |
+
+- **A new installation** gets a random pair. When it finds the database volume of an earlier installation, it also gets the default pair of earlier releases as the old pair: see "A database that is older than the Secret" below.
+- **An upgrade** keeps the pair the installation runs on. The first upgrade to this chart from a release without the Secret writes down the default password of earlier releases, which that installation runs on. `helm upgrade` prints a note while it is in use: see "Set a password of your own" below.
+- **The Secret is never changed by the chart** once it exists, and `helm uninstall` leaves it in place. A later installation under the same release name in the same namespace uses it again.
+
+With `useDefaultSecrets: false`, the backend reads the same four keys from your own Secret `reliza-props`, as before, and the chart makes no pair. Before you change from true to false, copy the pair into `reliza-props`: the backend needs all four keys there, so without an old pair put the pair in use into the old keys too.
+
+**Keep a copy of the Secret** outside of the cluster and not beside the database backups. The backup jobs of the chart do not save it, and without it the stored credentials cannot be read, also not from a restored database.
+
+`helm` reads the Secrets, the backend Deployment and the database volume claim of the namespace to find out which case applies. If one of these reads is refused, the installation or upgrade stops and nothing is changed.
+
+### Set a password of your own
+
+What is stored already stays encrypted with the pair in use now, so that pair moves to the old keys. Do this once, and only while the old keys are absent or hold the same values as the pair in use: there is room for one old pair, and **the old pair must stay in the Secret for good**, because this release does not encrypt stored values again. Do not set the variables on the backend Deployment itself, also when the log of the backend asks for `RELIZAPROP_PASS`: the next upgrade would stop.
+
+```bash
+umask 077; ns=<ns>; release=<release>; secret=$release-backend-encryption; now=$(date +%Y%m%d-%H%M%S)
+key() { kubectl -n $ns get secret $secret -o jsonpath="{.data.$1}"; }
+pass=; salt=
+old_pass=$(key encryption-pass-old) && old_salt=$(key encryption-salt-old) && pass=$(key encryption-pass) && salt=$(key encryption-salt)
+if [ -z "$pass" ] || [ -z "$salt" ]; then
+  echo "The Secret could not be read, nothing was changed."
+elif [ -n "$old_pass" ] && [ "$old_pass $old_salt" != "$pass $salt" ]; then
+  echo "The Secret has an old pair of its own already, nothing was changed."
+else
+  kubectl -n $ns get secret $secret -o yaml > backend-encryption-$now-before.yaml
+  new_pass=$(openssl rand -hex 32 | tr -d '\n' | base64 | tr -d '\n')
+  new_salt=$(openssl rand -hex 32 | tr -d '\n' | base64 | tr -d '\n')
+  kubectl -n $ns patch secret $secret --type merge -p "{\"data\":{\"encryption-pass\":\"$new_pass\",\"encryption-salt\":\"$new_salt\",\"encryption-pass-old\":\"$pass\",\"encryption-salt-old\":\"$salt\"}}"
+  kubectl -n $ns get secret $secret -o yaml > backend-encryption-$now-after.yaml
+fi
+```
+
+Keep both files as your copies, and not in a source code repository.
+
+Then run `helm upgrade` once, with the chart version and the values the installation has now, and restart the backend after it:
+
+```bash
+helm upgrade $release <chart> --version <version> --namespace $ns --values <your values file>
+kubectl -n $ns rollout restart deploy/$release-backend
+```
+
+The upgrade changes nothing else, but from then on helm has the new pair in its last revision. Without it, the next upgrade that fails and is rolled back (`--atomic`, `helm rollback`) writes the earlier pair back.
+
+What is stored after the restart uses the new pair. API tokens issued before are still accepted until they expire.
+
+`helm rollback` to a revision from before the change puts the earlier content of the Secret back: put your copy of the new Secret in place again after it. When Helm 4 stops this rollback with a conflict at the Secret, the same rollback goes through with `--force-conflicts`. After a rollback to a release from before the Secret, the backend runs on the default pair of its image, and reads what was stored with a later pair only after the next upgrade.
+
+### A database that is older than the Secret
+
+A new installation can meet a database that an earlier one filled: its volume claim outlived the uninstall, a backup was restored, or `use_external_postgres` points to it. The backend reads the stored credentials only if the pair of the earlier installation, its password and its salt, is in the Secret as the pair in use or as the old pair. Until then the integrations fail as if they had no key, and the log of the backend (`kubectl -n <ns> logs deploy/<release>-backend`) says `decryption failed` when one is used. Nothing is lost by that: they work again as soon as the right old pair is in the Secret and the backend was restarted. What you store meanwhile uses the pair in use, and stays readable as long as that pair is in the Secret.
+
+- **An earlier installation of the same ReARM edition, on the default password of earlier releases:** when the chart finds the volume claim, it makes a new random pair and sets that default pair as the old pair. The stored credentials can be read, and nothing else is needed for it. In a restored backup or an external database the chart cannot see it: put the pair in as below.
+- **An earlier installation of another ReARM edition:** the volume does not say which edition filled it, so the chart sets the default pair of its own edition as the old pair, and that one reads nothing here. Put in the pair of the other edition as below.
+- **An earlier installation with any other pair:** put that pair in as below. If its Secret has an old pair that differs from the pair in use, take over all four values instead ("Make or restore the Secret by hand"), and do it before you store anything new: there is room for one old pair.
+
+| The earlier installation ran on | Where its password and salt are |
+|---|---|
+| the default password of this edition | in this chart, which `helm pull <chart> --version <version> --untar` unpacks: `templates/_backend-encryption.tpl`, the two values after `pass` and `salt` in `rearm.backendEncryption.formerPair`, as plain text and without the quotes |
+| the default password of another ReARM edition | in the same place of the newest chart of that edition: `helm pull <chart of that edition> --untar`. The pair is the same for every earlier release of that edition. When that chart has no such file, it is in the backend image of the release you ran, see below |
+| a password of its own, or one that a chart had generated | in your copy of its Secret, `reliza-props` or `<release>-backend-encryption`. The values there are base64: decode each with `base64 -d` |
+
+The image is `image.backEndImage` in the `values.yaml` of the chart you ran. `docker run --rm --entrypoint cat <image> /app/config/application.yaml` shows the file. The pair is under `relizaprops`, `encryption`: `shippedDefault` and `shippedDefaultSalt`, or in releases that do not have these two the defaults of `password` and `salt`, the part between the colon and the closing brace.
+
+Keep a copy of the Secret as it is now. Then put the two into the old keys, as plain text: the commands encode them. If another edition or an installation with another password filled the database, the old keys may hold the default pair of this edition, which the chart has set. It reads nothing there: replace it. The pair in use stays as it is.
+
+```bash
+ns=<ns>; release=<release>; secret=$release-backend-encryption
+{
+  printf 'Password of the earlier installation: '; IFS= read -rs pass; echo
+  printf 'Its salt: '; IFS= read -rs salt; echo
+  if [ -z "$pass" ] || [ -z "$salt" ]; then
+    echo "The password or the salt is empty, nothing was changed."
+  else
+    old_pass=$(printf %s "$pass" | base64 | tr -d '\n'); old_salt=$(printf %s "$salt" | base64 | tr -d '\n')
+    kubectl -n $ns patch secret $secret --type merge -p "{\"data\":{\"encryption-pass-old\":\"$old_pass\",\"encryption-salt-old\":\"$old_salt\"}}"
+  fi
+}
+```
+
+Then run `helm upgrade` once, with the chart version and the values the installation has now, restart the backend, and save a new copy of the Secret:
+
+```bash
+helm upgrade $release <chart> --version <version> --namespace $ns --values <your values file>
+kubectl -n $ns rollout restart deploy/$release-backend
+```
+
+If the log still says `decryption failed` when an earlier integration is used, one of the two was not right: repeat both blocks.
+
+The same holds for a release that gets another name: its Secret has another name too, so copy the four values.
+
+### GitOps tools and helm template
+
+A tool that renders the chart without the cluster (`helm template`, Argo CD) cannot see which pair is in use. The output then has no Secret, only the reference to it, and is the same at each render. Make the Secret once by hand, before the first sync:
+
+- For an installation that ran on the default password of earlier releases, use that pair, as the pair in use and as the old pair. It is in `templates/_backend-encryption.tpl` of this chart, `rearm.backendEncryption.formerPair`; for a database that another ReARM edition filled it is the pair of that edition, see the table above. Any other password makes the stored credentials unreadable. The default pair is the same for all installations on default settings, and no note will remind you of it here, because such a tool does not show the notes of helm. So the next step is "Set a password of your own", without the `helm upgrade` in it.
+- For a new installation, make a random pair.
+
+Until the Secret exists, the new backend pod waits with `CreateContainerConfigError` and the old one keeps running.
+
+### Make or restore the Secret by hand
+
+The labels and annotations let a later `helm upgrade` take the Secret over; without them helm stops with `invalid ownership metadata`. The values under `data` are base64. A copy of this Secret made with `kubectl get secret -o yaml` has all of this already: remove `resourceVersion`, `uid` and `creationTimestamp` from its `metadata`, then `kubectl apply -f` it.
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: <release>-backend-encryption
+  namespace: <ns>
+  labels:
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    meta.helm.sh/release-name: <release>
+    meta.helm.sh/release-namespace: <ns>
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  encryption-pass: <base64>
+  encryption-salt: <base64>
+  encryption-pass-old: <base64>
+  encryption-salt-old: <base64>
+```
+
+### Variables set on the Deployment by hand
+
+`kubectl set env` and the like can change `RELIZAPROP_PASS`, `RELIZAPROP_SALT` or the old pair on the backend Deployment itself: to a value, or to a reference to another Secret or a ConfigMap. So can a tool that changes what helm renders (a post-renderer, kustomize): take the change out of the tool before step 4, not earlier.
+
+- **With `useDefaultSecrets: true`** the next upgrade then stops before it changes anything.
+- **With `useDefaultSecrets: false`** the chart does not look at the variables, and the next upgrade can fail at them (`env[...].valueFrom: Invalid value`, or a conflict on Helm 4) or set them back. Take the steps before it, with `secret=reliza-props` in place of the Secret in the first line of step 1.
+
+**Do not remove the variables:** what was stored since the change can be read only with their values. The steps move the values into the Secret and let the Deployment read them from there. Run the blocks one at a time, in the same bash shell.
+
+**1. Save what is there now**, before anything else:
+
+```bash
+umask 077; ns=<ns>; release=<release>; secret=$release-backend-encryption; now=$(date +%Y%m%d-%H%M%S)
+kubectl -n $ns get deploy $release-backend -o yaml > backend-deployment-$now.yaml
+kubectl -n $ns get secret $secret -o yaml > backend-encryption-$now-before.yaml
+```
+
+Keep both files as your copies, and not in a source code repository. Do not delete a Secret or ConfigMap that the variables name before step 4 is done, and after it only when nothing in the Deployment names it any more. `NotFound` for the Secret is right when `useDefaultSecrets` is true and the installation comes from a release without it. When you get it although `helm -n <ns> get manifest <release>` shows the Secret itself, it was lost: restore it from your copy, or make it by hand with the values of the last upgrade that this manifest shows, without the old keys when it has none ("Make or restore the Secret by hand"). Not with `helm rollback`, which can change the variables. Then run this block again.
+
+**2. Put the pair in use into the Secret**, and the pair from before the change into its old keys. The block reads each value where the Deployment takes it. If a variable is set nowhere, the backend has the default of earlier releases from its image, and the block asks for that default password and its salt. **Do not enter your own there.** What you type is not shown. The table in "A database that is older than the Secret" says where the two are in the chart you upgrade to: in its first row, or in the second when this upgrade also changes the ReARM edition.
+
+```bash
+{
+  key() { kubectl -n $ns get $1 $2 -o go-template="{{with .data}}{{with index . \"$3\"}}{{.}}{{end}}{{end}}"; }
+  value() ( # variable $1 in base64, or - when it is set nowhere; $2 is its key in the Secret
+    set -o pipefail; read -r kind name key < <(sed -n "s/^$1 //p" <<< "$env")
+    case $kind:$name:$key in
+      value::) v=$(kubectl -n $ns get deploy $release-backend -o jsonpath="{.spec.template.spec.containers[?(@.name=='$release-backend')].env[?(@.name=='$1')].value}" && echo .) && v=${v%.} d='$' &&
+        [[ ${v//$d$d/} != *"$d("* ]] && printf %s "${v//$d$d/$d}" | base64 | tr -d '\n' | grep . ;; # Kubernetes makes one $ of $$
+      secretKeyRef:$secret:$2) key secret $name $key ;;
+      secretKeyRef:$secret:*) false ;;
+      secretKeyRef:reliza-props:*) echo "$1 reads reliza-props, see the table below." >&2; exit 1 ;;
+      secretKeyRef:*) key secret $name $key | grep . ;;
+      configMapKeyRef:*) key configmap $name $key | base64 | tr -d '\n' | grep . ;;
+      ::) [[ $env != *envFrom* ]] && printf - ;;
+      *) false ;;
+    esac || { echo "$1 could not be read (${kind:-envFrom}${name:+ $name $key})." >&2; exit 1; }
+  )
+  default_pair=; old_by_hand=
+  if env=$(kubectl -n $ns get deploy $release-backend -o go-template='{{range .spec.template.spec.containers}}{{if eq .name "'$release-backend'"}}{{range .env}}{{.name}}{{range $kind, $from := .valueFrom}} {{$kind}} {{or $from.name ""}} {{or $from.key ""}}{{else}} value{{end}}{{"\n"}}{{end}}{{if .envFrom}}envFrom{{"\n"}}{{end}}{{end}}{{end}}') && [ -n "$env" ] &&
+     pairs=$(kubectl -n $ns get secret $secret --ignore-not-found -o go-template='{{with .data}}{{or (index . "encryption-pass") ""}} {{or (index . "encryption-salt") ""}}{{"\n"}}{{or (index . "encryption-pass-old") ""}} {{or (index . "encryption-salt-old") ""}}{{end}}') &&
+     pass=$(value RELIZAPROP_PASS encryption-pass) && salt=$(value RELIZAPROP_SALT encryption-salt) &&
+     old_pass=$(value RELIZAPROP_PASS_OLD encryption-pass-old) && old_salt=$(value RELIZAPROP_SALT_OLD encryption-salt-old); then
+    held=$(sed 1d <<< "$pairs")
+    if [ "${old_pass/#-/${held% *}} ${old_salt/#-/${held#* }}" != "${held:- }" ]; then
+      old_by_hand=1; old_pass=${old_pass:--}; old_salt=${old_salt:--}
+    elif [[ $old_pass$old_salt == *-* ]] && { [ -z "${held% }" ] || [[ $env != *" $secret "* ]]; }; then
+      default_pair=-; old_pass=-
+    fi
+    if [[ "$pass $salt $old_pass $old_salt" == *-* ]]; then
+      printf 'Default password of earlier releases: '; IFS= read -rs default_pass; echo
+      printf 'Default salt of earlier releases: '; IFS= read -rs default_salt; echo
+      default_pass=$(printf %s "$default_pass" | base64 | tr -d '\n'); default_salt=$(printf %s "$default_salt" | base64 | tr -d '\n')
+      pass=${pass/#-/$default_pass}; salt=${salt/#-/$default_salt}; old_pass=${old_pass/#-/$default_pass}; old_salt=${old_salt/#-/$default_salt}
+      default_pair=${default_pair:+$default_pass $default_salt}
+      if [ -z "$default_pass" ] || [ -z "$default_salt" ]; then pass=; fi
+    fi
+    others=$(printf '%s\n' "$pass $salt" "$pairs" "$default_pair" | awk 'NR == 1 { use = $0 } NF && $0 != use && !seen[$0]++')
+    if [ -z "$pass" ] || [ -z "$salt" ]; then
+      echo "A password or a salt is missing, nothing was changed."
+    elif [ -z "$old_by_hand" ] && [[ $others == *$'\n'* ]]; then
+      if [[ $'\n'$pairs$'\n\n' == *$'\n'"$default_pair"$'\n'* ]]; then
+        echo "The Secret has an old pair of its own already, nothing was changed."
+      else
+        echo "The Secret does not hold the default pair of earlier releases, nothing was changed."
+      fi
+    else
+      if [ -z "$old_by_hand" ]; then read -r old_pass old_salt <<< "${others:-$pass $salt}"; fi
+      data="data: {encryption-pass: \"$pass\", encryption-salt: \"$salt\", encryption-pass-old: \"$old_pass\", encryption-salt-old: \"$old_salt\"}"
+      if [ $secret = reliza-props ]; then
+        kubectl -n $ns patch secret $secret --type merge --patch-file /dev/stdin <<< "$data"
+      else
+        kubectl apply -f - <<EOF
+apiVersion: v1
+kind: Secret
+metadata:
+  name: $secret
+  namespace: $ns
+  labels: {app.kubernetes.io/managed-by: Helm}
+  annotations: {meta.helm.sh/release-name: $release, meta.helm.sh/release-namespace: $ns, helm.sh/resource-policy: keep}
+type: Opaque
+$data
+EOF
+      fi
+    fi
+  else
+    echo "The variables or the Secret could not be read, nothing was changed."
+  fi
+}
+```
+
+| The block says | |
+|---|---|
+| `created`, `configured`, `unchanged` or `patched` | Go on with step 3. When a tool of yours writes `reliza-props`, change the values at its source too, before step 3. A warning about `last-applied-configuration` has no meaning here |
+| The Secret has an old pair of its own already | Three pairs are in play, and there is room for two. The Secret stays as it is, and with step 3 the backend goes back to its pair. What was stored since the change cannot be read any more then and has to be entered again. If that is too much, do not go on: the backend runs as before, and only the upgrade waits. In step 3 try only an integration from before the change, and do not go back for the others. The pair that was set by hand is then only in the first file of step 1, or in the object that the variables name |
+| The Secret does not hold the default pair of earlier releases | No variable reads this Secret: it was made by hand, or comes from another installation. Put the default pair into its old keys as in "A database that is older than the Secret", without the upgrade there, then start again with step 1 |
+| ... reads `reliza-props` | `useDefaultSecrets` is false, or was until this upgrade: leave it false for now, and start again with step 1 and `secret=reliza-props`. If it was true all along, do as in the next row |
+| ... could not be read (...) | Nothing was changed, and the backend runs as before. Put a missing object or key back. When the value comes from another kind of place, or from another key of this Secret, set the variable to that value in plain text (in a Secret it is base64), with each `$` in it written twice: `kubectl -n $ns set env deploy/$release-backend '<NAME>=<value>'`. Then start again with step 1 |
+| anything else | Nothing was changed, and the backend runs as before. Do not go on: put right what the message names, then run step 2 again |
+
+**3. Save the new Secret, and let the Deployment read it:**
+
+```bash
+umask 077; optional=true; if [ "$secret" = reliza-props ]; then optional=null; fi
+kubectl -n $ns get secret ${secret:?is not set, run the first line of step 1 again with the same Secret} -o yaml > backend-encryption-$now-after.yaml &&
+kubectl -n $ns patch deploy $release-backend --type strategic -p "
+spec:
+  template:
+    spec:
+      containers:
+        - name: $release-backend
+          env:
+            - {name: RELIZAPROP_PASS, value: null, valueFrom: {configMapKeyRef: null, fieldRef: null, resourceFieldRef: null, secretKeyRef: {name: $secret, key: encryption-pass, optional: null}}}
+            - {name: RELIZAPROP_SALT, value: null, valueFrom: {configMapKeyRef: null, fieldRef: null, resourceFieldRef: null, secretKeyRef: {name: $secret, key: encryption-salt, optional: null}}}
+            - {name: RELIZAPROP_PASS_OLD, value: null, valueFrom: {configMapKeyRef: null, fieldRef: null, resourceFieldRef: null, secretKeyRef: {name: $secret, key: encryption-pass-old, optional: $optional}}}
+            - {name: RELIZAPROP_SALT_OLD, value: null, valueFrom: {configMapKeyRef: null, fieldRef: null, resourceFieldRef: null, secretKeyRef: {name: $secret, key: encryption-salt-old, optional: $optional}}}
+" && kubectl -n $ns rollout status deploy/$release-backend
+```
+
+If `kubectl get` or `kubectl patch` itself prints an error, the Deployment is as before: put the cause right and repeat this block.
+
+Then use an integration that was stored before the change by hand, which the backend reads with the old pair, and one stored since that change. If the new pod does not start or its log says `decryption failed`, go back, which brings the variables back as they were changed by hand, and look for the cause:
+
+```bash
+# only to go back, after the patch was made
+kubectl -n $ns rollout undo deploy/$release-backend
+```
+
+If step 2 asked you for the default password and salt, one of the two may not have been right. Then also delete the Secret, if step 2 said `created`, and start again with step 1. When you notice the mistake before step 3, leave out `rollout undo`. **Never delete a Secret that was there before step 2:** put your copy from step 1 in its place again instead ("Make or restore the Secret by hand").
+
+```bash
+# only when step 2 said: created
+kubectl -n $ns delete secret $secret
+```
+
+**4. Run the upgrade**, without `--atomic` or `--rollback-on-failure`:
+
+```bash
+helm upgrade $release <chart> --version <version> --namespace $ns --values <your values file>
+```
+
+If it fails, put the cause right and repeat it. If helm rolled it back, the earlier content of the Secret can be back too: before you repeat the upgrade, put your copy from step 3 in place again ("Make or restore the Secret by hand"), and restart the backend after it with `kubectl -n $ns rollout restart deploy/$release-backend`.
+
+### When an upgrade stops
+
+| Message | What to do |
+|---|---|
+| Secret ... is missing and the deployed backend reads its encryption password from it | Restore the Secret from your copy. If you have none, or an upgrade with `--cleanup-on-fail` removed it, run `helm -n <ns> rollback <release> <revision>` with the revision that `helm -n <ns> history <release>` shows as `deployed`. Then upgrade again |
+| Secret ... must hold encryption-pass and encryption-salt; holds one of ... without the other | Restore the Secret from your copy, or complete it |
+| The deployed backend runs on the default encryption password of its image, and the Secret ... does not hold it | The Secret was made by hand, comes from another installation, or you rolled back to a release from before it. Keep your copy of it for good, because an old pair in it is written over now. Then put the default pair of earlier releases into its old keys: it is in `templates/_backend-encryption.tpl`, `rearm.backendEncryption.formerPair`, and the values under `data` are base64 |
+| The deployed backend takes variables from envFrom | Something other than this chart added `envFrom` to the Deployment. Make the Secret by hand (above) with the four values in use: those from there, and for each one that is not there the default of earlier releases |
+| The encryption password, its salt or the old pair was changed by hand or by a tool on the Deployment ... | Do not remove the variables: "Variables set on the Deployment by hand" has the commands for each step |
+| conflict occurred while applying object ..., with `RELIZAPROP_PASS`, `RELIZAPROP_SALT` or the old pair among the fields (Helm 4); or `env[...].valueFrom: Invalid value` | The variables were last changed on the Deployment itself, by hand or by step 3 of "Variables set on the Deployment by hand", and helm does not write over that. First put the four values in use into the Secret that this upgrade reads: `reliza-props` with `useDefaultSecrets: false`, `<release>-backend-encryption` with true. Steps 1 to 3 of that section do it. When the variables read the other one of these two Secrets already, copy the four values from there instead, also when the Secret that this upgrade reads exists: save a copy of that one first. Then run the same upgrade again, and if the conflict is still there, once with `--force-conflicts`. The flag writes over every change by hand in this release |
+| The deployed backend has an encryption password or salt of its own; reads its encryption password from another place | The backend reads `reliza-props`, as with `useDefaultSecrets: false`. Set it back to false, or copy the four values of `reliza-props` into the Secret (above) first |
+| The deployed backend is of another ReARM edition | Upgrade with the newest chart of the edition you run first, then change the edition |
+| Neither the Deployment ... nor the Secret ... exists | Restore the Secret from your copy, or run `helm -n <ns> rollback <release> <revision>` with the revision that `helm -n <ns> history <release>` shows as `deployed`. Then upgrade again |
+
+A backend image without built-in values stops when it gets no pair, and names `RELIZAPROP_PASS` and `RELIZAPROP_SALT` in its log. If that follows a change of the image tag alone, upgrade the chart as well: it writes down the pair the installation ran on. Do not set a new password on an existing database without the old pair.
+
 ## Log level of rebom
 
 The value `rebom.backend.logLevel` sets the log level of the rebom backend; the chart renders it as `LOG_LEVEL` of the `rebom-backend-container` container. The default is `info`.

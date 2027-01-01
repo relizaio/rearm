@@ -125,6 +125,32 @@ spec:
                 secretKeyRef:
                   name: reliza-props
                   key: encryption-salt-old
+{{- else }}
+{{- /* Step 3 of README.md, "Variables set on the Deployment by hand", writes these four entries, and those
+of reliza-props above, as they are here: change both. Where somebody took that step, Helm 4 stops at an
+entry that changed until --force-conflicts is used once: say so in the release notes. */}}
+            - name: RELIZAPROP_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "rearm.backendEncryption.secretName" . }}
+                  key: encryption-pass
+            - name: RELIZAPROP_SALT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "rearm.backendEncryption.secretName" . }}
+                  key: encryption-salt
+            - name: RELIZAPROP_PASS_OLD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "rearm.backendEncryption.secretName" . }}
+                  key: encryption-pass-old
+                  optional: true
+            - name: RELIZAPROP_SALT_OLD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "rearm.backendEncryption.secretName" . }}
+                  key: encryption-salt-old
+                  optional: true
 {{- end }}
             - name: LOG_FORMAT_TYPE
               value: {{ .Values.backend.logFormatType }}
