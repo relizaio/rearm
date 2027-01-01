@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { dtrackCardStatus, syncAnswer, DtrackKeyState, DependencyTrackKeyCall } from './dtrackKeyState'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dtrackCardStatus, syncAnswer, DtrackKeyState, DependencyTrackKeyCall, SCAN_BLOCKED_LABEL } from './dtrackKeyState'
 
 /** FDAW-511 architecture test 13: the card status and the Synchronize answer for each stored key state. */
 /** The message is server-built text: it names the call by its lowercase words, the wire carries the enum name. */
@@ -33,5 +35,18 @@ describe('FDAW-511 dtrackKeyState', () => {
         expect(answer.type).toBe('warning')
         expect(answer.text.startsWith('Key accepted for reading; synchronization started. ')).toBe(true)
         expect(answer.text.endsWith(s.message!)).toBe(true)
+    })
+})
+
+describe('FDAW-583 the Scan blocked label and the key-state wording', () => {
+    it('SCAN_BLOCKED_LABEL is Scan blocked', () => {
+        expect(SCAN_BLOCKED_LABEL).toBe('Scan blocked')
+    })
+
+    it('(C-11) neither dtrackKeyState.ts nor OrgIntegrations.vue says the refusal is from the last call', () => {
+        for (const rel of ['./dtrackKeyState.ts', '../components/OrgIntegrations.vue']) {
+            const text = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+            expect(text, rel).not.toContain('on the last call')
+        }
     })
 })

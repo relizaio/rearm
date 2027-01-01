@@ -3,7 +3,8 @@ import graphqlClient from './graphql'
 import { holdsDocuments, isDocumentComponent } from './agentDocumentsView'
 import { notScannableReleaseTitle, notScannableCountLabel, type ArtifactNotScannable } from './artifactScanStatus'
 import { BOM_SCAN_STATES, type BomScanState } from './celConditionBuilder'
-import { scanBlockedText, type DtrackKeyState } from './dtrackKeyState'
+import { scanBlockedText, SCAN_BLOCKED_LABEL, type DtrackKeyState } from './dtrackKeyState'
+import { BEAR_HOLD_LABEL, BEAR_HOLD_TITLE, waitsForBear } from './bearEnrichmentHold'
 
 /**
  * Per-org cache of configuredBaseIntegrations. The list is keyed by org uuid;
@@ -44,6 +45,8 @@ export interface ReleaseScanStatus {
     kind: ReleaseScanStatusKind
     label: string
     title: string
+    /** FDAW-583: set only on a scan blocked by the organization's stored Dependency-Track key refusal (badge red) */
+    blocked?: true
 }
 
 /** The release's BOM scan state as the UI knows it: the server's statement, or a derivation from the whole set. */
@@ -111,6 +114,8 @@ export function releaseBomScanState (release: any): ReleaseBomScan | null {
  * vulnerability/violation circles for a release row in a list view.
  *
  *  enrichment-pending  any BOM artifact still being enriched in rebom
+ *                      (FDAW-540: labelled Waiting for BEAR when the page was told the org's SBOMs
+ *                      wait for BEAR that is not set up)
  *  dtrack-pending      DTrack is configured but at least one BOM artifact
  *                      hasn't been submitted yet (no project UUID, no failure)
  *  scan-pending        no firstScanned on the release yet — initial scan has
@@ -136,7 +141,7 @@ export function releaseBomScanState (release: any): ReleaseBomScan | null {
  * submitted, so the dtrack-pending stage, which is derived from them, is skipped for a component that
  * holds documents (holdsDocuments).
  */
-export function getReleaseScanStatus (release: any, dtrackConfigured: boolean, dtrackKey?: DtrackKeyState | null): ReleaseScanStatus {
+export function getReleaseScanStatus (release: any, dtrackConfigured: boolean, dtrackKey?: DtrackKeyState | null, bearHold?: boolean | null): ReleaseScanStatus {
     // FDAW-526: while the org's Dependency-Track key refusal is stored, the two pending answers name it (same kind).
     const blocked = scanBlockedText(dtrackKey)
     if (isScanNotApplicable(release)) {
@@ -145,6 +150,10 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean, d
     const artifacts: any[] = collectArtifactsForStatus(release)
     const hasEnrichmentPending = artifacts.some((a) => a?.enrichmentStatus === 'PENDING')
     if (hasEnrichmentPending) {
+        // FDAW-540: the org's SBOMs are held for BEAR that is not set up (same kind, same badge).
+        if (waitsForBear(artifacts, bearHold)) {
+            return { kind: 'enrichment-pending', label: BEAR_HOLD_LABEL, title: BEAR_HOLD_TITLE }
+        }
         return {
             kind: 'enrichment-pending',
             label: 'Enriching…',
@@ -156,7 +165,7 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean, d
         const hasDtrackPending = artifacts.some((a) => isBomDtrackPending(a))
         if (hasDtrackPending) {
             if (rejected) return rejectedStatus()
-            if (blocked) return { kind: 'dtrack-pending', label: 'Scan blocked', title: blocked }
+            if (blocked) return { kind: 'dtrack-pending', label: SCAN_BLOCKED_LABEL, title: blocked, blocked: true }
             return {
                 kind: 'dtrack-pending',
                 label: 'DTrack pending',
@@ -177,7 +186,7 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean, d
     }
     if (!release?.metrics?.firstScanned) {
         if (rejected) return rejectedStatus()
-        if (blocked) return { kind: 'scan-pending', label: 'Scan blocked', title: blocked }
+        if (blocked) return { kind: 'scan-pending', label: SCAN_BLOCKED_LABEL, title: blocked, blocked: true }
         return {
             kind: 'scan-pending',
             label: 'Scan pending',
@@ -206,8 +215,9 @@ export function showsScanBadge (status: ReleaseScanStatus): boolean {
 
 export const NOT_SCANNABLE_GREY = '#9e9e9e'
 
-/** The badge colour per kind: red for rejected, orange for enrichment, grey for nothing to scan, yellow for the pending states. */
+/** The badge colour per kind: red for rejected, orange for enrichment, grey for nothing to scan, yellow for the pending states; red also for a blocked scan. */
 export function scanBadgeBackground (status: ReleaseScanStatus): string {
+    if (status.blocked) return '#d03050'
     if (status.kind === 'rejected') return '#d03050'
     if (status.kind === 'enrichment-pending') return '#fd8c00'
     if (status.kind === 'not-scannable') return NOT_SCANNABLE_GREY

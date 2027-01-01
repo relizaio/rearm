@@ -66,7 +66,7 @@ postgres:
 # initContainer is pinned inline there -- values cannot reference other
 # values, so they cannot be hoisted here.
 images:
-  postgresImage: registry.relizahub.com/library/rearm-postgres:0.1.7@sha256:f51a5cfc1027d169ee93f20c22ff441ce720e838ec71119da24e26f967c16b5e
+  postgresImage: registry.relizahub.com/library/rearm-postgres:0.1.8@sha256:dc0867728a9e431c237b9abe4eebf8704d49b35845e234b43c23fc6547f4f788
   pgbackups: registry.relizahub.com/library/cloud-backup:26.04.0@sha256:abae25e630892c60018e1d269f1d41db4f444a87c556ed41e69540c2337998ee
   pullPolicy: IfNotPresent
 
@@ -125,13 +125,13 @@ dependency-track:
     image:
       registry: docker.io
       repository: dependencytrack/apiserver
-      tag: 5.1.0@sha256:54ef9453ab731922c524c7d66bac51baa5284ce218406b00ab6b02e4e3e8f5cb
+      tag: 5.2.3@sha256:d676e488cd25b4d4fc20c0354521ae0a647778da2c8bb81482b8959c32474535
       pullPolicy: IfNotPresent
     topology: monolith
-    # The api-server neither retries a failed DB pool init nor exits the JVM
-    # when it fails (the main thread dies but non-daemon threads keep the
-    # container "Running"), so a fresh install that races postgres wedges
-    # until the 30-min startup-probe budget lapses. Gate on postgres instead.
+    # The api-server does not retry a failed DB pool init: it exits and the
+    # container restarts. Gate on postgres so a fresh install does not go
+    # through restarts. An upgrade that also rolls postgres can still restart
+    # the api-server once, which is harmless.
     initContainers:
       - name: wait-for-postgres
         image: busybox:1.37@sha256:9532d8c39891ca2ecde4d30d7710e01fb739c87a8b9299685c63704296b16028
@@ -148,7 +148,7 @@ dependency-track:
     image:
       registry: docker.io
       repository: dependencytrack/frontend
-      tag: 5.1.0@sha256:54fc593f4c3e25f8dc3a7b6346c31cde2a3b587a50d002836acf074689a4208f
+      tag: 5.2.3@sha256:14520c3742eecb1cb20d76824468264db56c40ead217445ac57a558c68b2d2a3
       pullPolicy: IfNotPresent
     # Empty apiBaseUrl -> the UI issues relative /api requests, which the
     # frontend's own nginx proxies to the api-server (see

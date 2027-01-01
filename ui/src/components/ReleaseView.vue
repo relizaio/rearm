@@ -1839,6 +1839,12 @@
                                 <CirclePlus/>
                             </Icon>
                         </h3>
+                        <n-alert v-if="showBearHold" type="warning" :show-icon="false" data-testid="release-waits-for-bear" style="margin-bottom: 8px;">
+                            {{ BEAR_HOLD_MESSAGE }}. {{ BEAR_HOLD_DETAIL }}
+                            <router-link v-if="isOrgAdmin" data-testid="release-waits-for-bear-link"
+                                :to="{ name: 'OrgSettings', params: { orguuid: updatedRelease.orgDetails?.uuid || updatedRelease.org }, query: { tab: 'integrations' } }">{{ BEAR_HOLD_ADMIN_LINK }}</router-link>
+                            <span v-else>{{ BEAR_HOLD_NON_ADMIN }}</span>
+                        </n-alert>
                         <n-data-table :data="artifacts" :columns="artifactsTableFields" :row-key="artifactsRowKey" />
                         <div v-if="updatedRelease.componentDetails.type === 'COMPONENT' && !isHardware && !isDocumentRound">
                             <h3>Changes in SBOM Components
@@ -3160,7 +3166,9 @@ import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService
 import type { FindingSortKey } from '@/utils/metrics'
 import { cvssBandOf, cvssPillOf, epssPillOf } from '@/utils/vulnScoreDisplay'
 import { getReleaseScanStatus, isDtrackConfiguredForOrg, collectArtifactsForStatus, ownFileNotScanned, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
-import { scanBlockedText, type DtrackKeyState } from '@/utils/dtrackKeyState'
+import { scanBlockedText, SCAN_BLOCKED_LABEL, type DtrackKeyState } from '@/utils/dtrackKeyState'
+import { fetchDtrackKeyState } from '@/utils/dtrackKeyStateQuery'
+import { loadEnrichmentWaitsForBear, waitsForBear, BEAR_HOLD_LABEL, BEAR_HOLD_MESSAGE, BEAR_HOLD_DETAIL, BEAR_HOLD_TITLE, BEAR_HOLD_ADMIN_LINK, BEAR_HOLD_NON_ADMIN } from '@/utils/bearEnrichmentHold'
 import { resolveApprovalRoles } from '@/utils/approvalRoles'
 import { isLockedByOwnVote, isVotingClosed, myVotes, othersVoteCounts, VOTING_CLOSED_TITLE } from '@/utils/approvalMatrix'
 import { exportFindingsToPdf } from '@/utils/pdfExport'
@@ -3714,6 +3722,7 @@ onMounted(async () => {
     void releaseDisplayedVersionState.load(updatedRelease.value.uuid, updatedRelease.value.org || updatedRelease.value.orgDetails?.uuid)
     await fetchReleaseKeys()
     await loadDtrackConfigured()
+    void loadBearHold()
     if (hasPendingStatuses()) ensureStatusPolling()
     isLoading.value = false
     loadingBar.finish()
@@ -7076,21 +7085,8 @@ const dtrackConfigured: Ref<boolean> = ref(false)
 // integration list; null when none is stored, the reader lacks organization read or the backend predates it.
 const dtrackKeyState: Ref<DtrackKeyState | null> = ref(null)
 async function loadDtrackKeyState (orgUuid: string) {
-    try {
-        const resp = await graphqlClient.query({
-            query: gql`
-                query dependencyTrackKeyState($org: ID!) {
-                    dependencyTrackKeyState(org: $org) { rejected httpStatus rejectedAt during message scanMessage }
-                }`,
-            variables: { org: orgUuid },
-            fetchPolicy: 'network-only'
-        })
-        dtrackKeyState.value = resp.data?.dependencyTrackKeyState ?? null
-    } catch (err) {
-        // Non-fatal: without the key state the pills read as before.
-        dtrackKeyState.value = null
-        console.error('Could not load the Dependency-Track key state', err)
-    }
+    // Non-fatal: without the key state (null) the pills read as before.
+    dtrackKeyState.value = await fetchDtrackKeyState(orgUuid, 'network-only')
 }
 async function loadDtrackConfigured () {
     const orgUuid = release.value?.orgDetails?.uuid || release.value?.org
@@ -7112,10 +7108,18 @@ async function loadDtrackConfigured () {
         console.error('Could not load configured integrations', err)
     }
 }
+// FDAW-540: whether the org's SBOMs wait for BEAR that is not set up (organization read); null when unknown.
+const bearHold: Ref<boolean | null> = ref(null)
+async function loadBearHold () {
+    const orgUuid = release.value?.orgDetails?.uuid || release.value?.org
+    bearHold.value = orgUuid ? await loadEnrichmentWaitsForBear(orgUuid) : null
+}
 
 // Drives the header circles vs. "Scan pending"/"Enriching"/"DTrack pending"
 // badge: ready means firstScanned is set and no per-artifact stage is mid-flight.
-const releaseScanStatus = computed(() => getReleaseScanStatus(updatedRelease.value, dtrackConfigured.value, dtrackKeyState.value))
+const releaseScanStatus = computed(() => getReleaseScanStatus(updatedRelease.value, dtrackConfigured.value, dtrackKeyState.value, bearHold.value))
+// FDAW-540: the alert above the Artifacts table, over the same artifact set the badge reads.
+const showBearHold = computed(() => waitsForBear(collectArtifactsForStatus(updatedRelease.value), bearHold.value))
 
 // Background poll while either the per-release SBOM reconcile or any artifact
 // is still pending — keeps the status pills live without forcing the user to
@@ -9611,22 +9615,32 @@ function renderEnrichmentPill (row: any): any {
     let type: 'success' | 'warning' | 'error' | 'default' = 'default'
     let label = 'Enrichment'
     let title = 'BOM enrichment status'
+    let heldForBear = false
     switch (status) {
     case 'COMPLETED': type = 'success'; label = 'Enriched'; title = 'BOM enrichment completed'; break
-    case 'PENDING': type = 'warning'; label = 'Enriching…'; title = 'BOM enrichment in progress'; break
+    case 'PENDING':
+        // FDAW-540: the org's SBOMs are held for BEAR that is not set up.
+        if (waitsForBear([row], bearHold.value)) {
+            type = 'warning'; label = BEAR_HOLD_LABEL; title = BEAR_HOLD_TITLE; heldForBear = true
+        } else {
+            type = 'warning'; label = 'Enriching…'; title = 'BOM enrichment in progress'
+        }
+        break
     case 'FAILED': type = 'error'; label = 'Enrichment failed'; title = 'BOM enrichment failed; check rebom logs'; break
     case 'SKIPPED': type = 'default'; label = 'Enrichment skipped'; title = 'BOM enrichment skipped (excluded by config)'; break
     }
+    if (heldForBear) return h(NTag, { type, size: 'small', round: true, title, 'data-testid': 'artifact-enrichment-waits-for-bear' }, () => label)
     return h(NTag, { type, size: 'small', round: true, title }, () => label)
 }
 
 function renderChildScanStatusBadge (status: ReleaseScanStatus): any {
     // Same color rule as the home-page widgets and BranchView: red for a
-    // rejected release whose scan will never run, orange for the
-    // BOM-enrichment stage, grey for a release with nothing to scan,
-    // yellow for everything else (DTrack-pending,
-    // scan-pending). Keeps the parent-release table's pre-scan child rows in
-    // sync with the rest of the UI instead of falling back to zeroed circles.
+    // rejected release whose scan will never run and for a scan blocked by
+    // the organization's Dependency-Track key, orange for the BOM-enrichment
+    // stage, grey for a release with nothing to scan, yellow for everything
+    // else (DTrack-pending, scan-pending). Keeps the parent-release table's
+    // pre-scan child rows in sync with the rest of the UI instead of falling
+    // back to zeroed circles.
     const bg = scanBadgeBackground(status)
     return h('span', {
         title: status.title,
@@ -9672,7 +9686,7 @@ function renderDtrackPill (row: any): any {
     // FDAW-526: a stored key refusal stops both the submission and the results read.
     const blocked = scanBlockedText(dtrackKeyState.value)
     if (m.dependencyTrackFullUri) {
-        if (blocked) return h(NTag, { type: 'error', size: 'small', round: true, title: blocked, 'data-testid': 'artifact-dtrack-key-refused' }, () => 'Scan blocked')
+        if (blocked) return h(NTag, { type: 'error', size: 'small', round: true, title: blocked, 'data-testid': 'artifact-dtrack-key-refused' }, () => SCAN_BLOCKED_LABEL)
         return h(NTag, { type: 'warning', size: 'small', round: true, title: 'Submitted to Dependency-Track, awaiting scan results' }, () => 'Scanning…')
     }
     // A rejected release's artifacts are never submitted — a "pending" pill
@@ -9680,7 +9694,7 @@ function renderDtrackPill (row: any): any {
     if (updatedRelease.value?.lifecycle === 'REJECTED') {
         return h(NTag, { type: 'error', size: 'small', round: true, title: 'Release was rejected — the scan will not run for this release' }, () => 'Release rejected')
     }
-    if (blocked) return h(NTag, { type: 'error', size: 'small', round: true, title: blocked, 'data-testid': 'artifact-dtrack-key-refused' }, () => 'Scan blocked')
+    if (blocked) return h(NTag, { type: 'error', size: 'small', round: true, title: blocked, 'data-testid': 'artifact-dtrack-key-refused' }, () => SCAN_BLOCKED_LABEL)
     return h(NTag, { type: 'warning', size: 'small', round: true, title: 'Awaiting Dependency-Track submission' }, () => 'Scan pending')
 }
 
@@ -10005,7 +10019,7 @@ const parentReleaseTableFields: ComputedRef<DataTableColumns<any>> = computed(()
         render: (row: any) => {
             const child = row?.releaseDetails
             if (!child) return [h('div'), 'N/A']
-            const status = getReleaseScanStatus(child, dtrackConfigured.value, dtrackKeyState.value)
+            const status = getReleaseScanStatus(child, dtrackConfigured.value, dtrackKeyState.value, bearHold.value)
             if (status.kind === 'not-applicable') return []
             if (status.kind !== 'ready') return [renderChildScanStatusBadge(status)]
             let els: any[] = []
@@ -10027,7 +10041,7 @@ const parentReleaseTableFields: ComputedRef<DataTableColumns<any>> = computed(()
         render: (row: any) => {
             const child = row?.releaseDetails
             if (!child) return [h('div'), 'N/A']
-            const status = getReleaseScanStatus(child, dtrackConfigured.value, dtrackKeyState.value)
+            const status = getReleaseScanStatus(child, dtrackConfigured.value, dtrackKeyState.value, bearHold.value)
             if (status.kind === 'not-applicable') return []
             if (status.kind !== 'ready') return [renderChildScanStatusBadge(status)]
             let els: any[] = []

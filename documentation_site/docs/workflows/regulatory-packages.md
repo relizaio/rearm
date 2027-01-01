@@ -204,6 +204,8 @@ Answering No to question 1 does not switch FDA premarket off: the tab says "FDA 
 
 In the API, `medicalDeviceSetupStatus(component)` (read access on the component) answers the organization's three facts, the product's own row and state, the must-fix lines and the pending steps, and `setUpMedicalDevice(component, setup)` makes the save and answers each step as `WRITTEN`, `UNCHANGED`, `NOT_AUTHORIZED` or `NOT_REQUESTED`. A setup that asks for the FDA steps is refused while FDA premarket is not offered.
 
+To keep this setup in a file, or set it with the CLI or Terraform, see [Medical device setup as code](./medical-device-setup-as-code.md).
+
 ## Submissions
 
 ### What a submission is

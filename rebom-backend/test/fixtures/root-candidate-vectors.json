@@ -1,0 +1,127 @@
+{
+  "about": "FDAW-583: root candidates of one document (FDAW-513 3.2 step 3), read by rebom bomCrudService rootCandidatesOf and by the ReARM backend's root-candidate query. Keep the two copies byte-equal.",
+  "cases": [
+    {
+      "name": "one root, no dependencies",
+      "components": [
+        { "purl": "pkg:generic/rcv/a@1.0.0", "isRoot": true }
+      ],
+      "dependencies": [],
+      "candidates": ["pkg:generic/rcv/a@1.0.0"]
+    },
+    {
+      "name": "a root that another component depends on",
+      "components": [
+        { "purl": "pkg:generic/rcv/a@1.0.0", "isRoot": true },
+        { "purl": "pkg:generic/rcv/b@1.0.0", "isRoot": false }
+      ],
+      "dependencies": [
+        { "source": "pkg:generic/rcv/b@1.0.0", "target": "pkg:generic/rcv/a@1.0.0" }
+      ],
+      "candidates": []
+    },
+    {
+      "name": "a root with a self-loop",
+      "components": [
+        { "purl": "pkg:generic/rcv/a@1.0.0", "isRoot": true }
+      ],
+      "dependencies": [
+        { "source": "pkg:generic/rcv/a@1.0.0", "target": "pkg:generic/rcv/a@1.0.0" }
+      ],
+      "candidates": ["pkg:generic/rcv/a@1.0.0"]
+    },
+    {
+      "name": "components with isRoot false only",
+      "components": [
+        { "purl": "pkg:generic/rcv/a@1.0.0", "isRoot": false },
+        { "purl": "pkg:generic/rcv/b@1.0.0", "isRoot": false }
+      ],
+      "dependencies": [
+        { "source": "pkg:generic/rcv/a@1.0.0", "target": "pkg:generic/rcv/b@1.0.0" }
+      ],
+      "candidates": []
+    },
+    {
+      "name": "two roots, no dependencies",
+      "components": [
+        { "purl": "pkg:generic/rcv/b@1.0.0", "isRoot": true },
+        { "purl": "pkg:generic/rcv/a@1.0.0", "isRoot": true }
+      ],
+      "dependencies": [],
+      "candidates": ["pkg:generic/rcv/a@1.0.0", "pkg:generic/rcv/b@1.0.0"]
+    },
+    {
+      "name": "two roots, a depends on b",
+      "components": [
+        { "purl": "pkg:generic/rcv/a@1.0.0", "isRoot": true },
+        { "purl": "pkg:generic/rcv/b@1.0.0", "isRoot": true }
+      ],
+      "dependencies": [
+        { "source": "pkg:generic/rcv/a@1.0.0", "target": "pkg:generic/rcv/b@1.0.0" }
+      ],
+      "candidates": ["pkg:generic/rcv/a@1.0.0"]
+    },
+    {
+      "name": "a root and a non-root in a cycle",
+      "components": [
+        { "purl": "pkg:generic/rcv/a@1.0.0", "isRoot": true },
+        { "purl": "pkg:generic/rcv/b@1.0.0", "isRoot": false }
+      ],
+      "dependencies": [
+        { "source": "pkg:generic/rcv/a@1.0.0", "target": "pkg:generic/rcv/b@1.0.0" },
+        { "source": "pkg:generic/rcv/b@1.0.0", "target": "pkg:generic/rcv/a@1.0.0" }
+      ],
+      "candidates": []
+    },
+    {
+      "name": "a root with outgoing dependencies only",
+      "components": [
+        { "purl": "pkg:generic/rcv/a@1.0.0", "isRoot": true },
+        { "purl": "pkg:generic/rcv/b@1.0.0", "isRoot": false },
+        { "purl": "pkg:generic/rcv/c@1.0.0", "isRoot": false }
+      ],
+      "dependencies": [
+        { "source": "pkg:generic/rcv/a@1.0.0", "target": "pkg:generic/rcv/b@1.0.0" },
+        { "source": "pkg:generic/rcv/a@1.0.0", "target": "pkg:generic/rcv/c@1.0.0" },
+        { "source": "pkg:generic/rcv/b@1.0.0", "target": "pkg:generic/rcv/c@1.0.0" }
+      ],
+      "candidates": ["pkg:generic/rcv/a@1.0.0"]
+    },
+    {
+      "name": "two roots depending on each other",
+      "components": [
+        { "purl": "pkg:generic/rcv/a@1.0.0", "isRoot": true },
+        { "purl": "pkg:generic/rcv/b@1.0.0", "isRoot": true }
+      ],
+      "dependencies": [
+        { "source": "pkg:generic/rcv/a@1.0.0", "target": "pkg:generic/rcv/b@1.0.0" },
+        { "source": "pkg:generic/rcv/b@1.0.0", "target": "pkg:generic/rcv/a@1.0.0" }
+      ],
+      "candidates": []
+    },
+    {
+      "name": "a non-root depending on a root, plus a second root nobody depends on",
+      "components": [
+        { "purl": "pkg:generic/rcv/a@1.0.0", "isRoot": true },
+        { "purl": "pkg:generic/rcv/b@1.0.0", "isRoot": false },
+        { "purl": "pkg:generic/rcv/c@1.0.0", "isRoot": true }
+      ],
+      "dependencies": [
+        { "source": "pkg:generic/rcv/b@1.0.0", "target": "pkg:generic/rcv/a@1.0.0" }
+      ],
+      "candidates": ["pkg:generic/rcv/c@1.0.0"]
+    },
+    {
+      "name": "a root depended on by itself and by another root",
+      "components": [
+        { "purl": "pkg:generic/rcv/a@1.0.0", "isRoot": true },
+        { "purl": "pkg:generic/rcv/b@1.0.0", "isRoot": true }
+      ],
+      "dependencies": [
+        { "source": "pkg:generic/rcv/a@1.0.0", "target": "pkg:generic/rcv/a@1.0.0" },
+        { "source": "pkg:generic/rcv/b@1.0.0", "target": "pkg:generic/rcv/a@1.0.0" }
+      ],
+      "candidates": ["pkg:generic/rcv/b@1.0.0"]
+    }
+  ]
+}
