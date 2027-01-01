@@ -16,7 +16,7 @@
         </div>
 
         <div class="actions">
-            <n-button v-if="isWritable" type="primary" @click="openAdd">
+            <n-button v-if="isWritable" type="primary" :disabled="!ready" @click="openAdd">
                 <template #icon><n-icon><CirclePlus/></n-icon></template>
                 Add rule
             </n-button>
@@ -71,6 +71,7 @@ import {
 import { CirclePlus, QuestionMark, Edit as EditIcon, Trash, ArrowUp, ArrowDown } from '@vicons/tabler'
 import gql from 'graphql-tag'
 import graphqlClient from '@/utils/graphql'
+import { outputEventInput } from '@/utils/outputEventFields'
 
 const props = defineProps<{ orgUuid: string, isWritable: boolean }>()
 
@@ -78,6 +79,8 @@ const store = useStore()
 const notification = useNotification()
 
 const rules = ref<any[]>([])
+// A save replaces the whole list, so nothing is changed before the stored rules are loaded or while a save is running.
+const ready = ref(false)
 const ciIntegrations = ref<any[]>([])
 
 const editorOpen = ref(false)
@@ -119,6 +122,7 @@ const openAdd = () => {
 }
 
 const openEdit = (idx: number) => {
+    if (!ready.value) return
     const r = rules.value[idx]
     draft.name = r.name
     draft.uriPattern = r.uriPattern
@@ -131,10 +135,12 @@ const openEdit = (idx: number) => {
 
 const saveDraft = async () => {
     if (!canSave.value) return
+    const stored = editingIndex.value === null ? null : rules.value[editingIndex.value]
     const ruleObject = {
         name: draft.name,
         uriPattern: draft.uriPattern,
         trigger: {
+            ...stored?.trigger,
             type: 'EXTERNAL_VALIDATION',
             name: draft.name,
             integration: draft.integration,
@@ -145,8 +151,7 @@ const saveDraft = async () => {
     const next = rules.value.slice()
     if (editingIndex.value === null) next.push(ruleObject)
     else next.splice(editingIndex.value, 1, ruleObject)
-    await persist(next, 'Rule saved.')
-    editorOpen.value = false
+    if (await persist(next, 'Rule saved.')) editorOpen.value = false
 }
 
 const remove = async (idx: number) => {
@@ -164,15 +169,36 @@ const move = async (idx: number, delta: number) => {
     await persist(next, 'Rule reordered.')
 }
 
-const persist = async (next: any[], successMsg: string) => {
+/**
+ * Stores the whole list. True when it is stored. Otherwise the list is read again, unless an editor is
+ * open: it holds the position of its rule, so the table then stays as the server last gave it.
+ */
+const persist = async (next: any[], successMsg: string): Promise<boolean> => {
+    if (!ready.value) return false
+    ready.value = false
     try {
         rules.value = await store.dispatch('setGlobalPrValidationTriggerRules', {
             orgUuid: props.orgUuid,
-            rules: next.map((r: any) => ({ name: r.name, uriPattern: r.uriPattern, trigger: r.trigger }))
+            rules: next.map((r: any) => ({ name: r.name, uriPattern: r.uriPattern, trigger: outputEventInput(r.trigger) }))
         })
+        ready.value = true
         notification.success({ title: 'Saved', content: successMsg, duration: 3500 })
+        return true
     } catch (e: any) {
         notification.error({ title: 'Save failed', content: e?.message || 'Unknown error', duration: 6000 })
+        if (editorOpen.value) ready.value = true
+        else await loadRules()
+        return false
+    }
+}
+
+async function loadRules() {
+    try {
+        rules.value = (await store.dispatch('fetchOrgValidationTriggerRules', props.orgUuid)) || []
+        ready.value = true
+    } catch (e: any) {
+        // No duration: the message stays, because the table may not be what the server has.
+        notification.error({ title: 'Rules not loaded', content: `Reload the page to change them. ${e?.message || 'Unknown error'}` })
     }
 }
 
@@ -221,7 +247,7 @@ async function fetchCiIntegrations() {
 
 onMounted(async () => {
     await fetchCiIntegrations()
-    rules.value = (await store.dispatch('fetchOrgValidationTriggerRules', props.orgUuid)) || []
+    await loadRules()
 })
 </script>
 

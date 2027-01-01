@@ -16,6 +16,7 @@ import { orderBranchReleases } from '@/utils/branchReleaseOrder'
 import VcsReposOfOrg from './components/VcsReposOfOrg.vue'
 import { namespaceOrDefault } from '@/utils/blankNamespace'
 import { dependencyInputs } from '@/utils/autoIntegrateInclusion'
+import { OUTPUT_EVENT_FIELDS_GQL } from '@/utils/outputEventFields'
 
 // Browser memory of the view choice; sibling of relizaOrgUuid / relizaPerspectiveUuid.
 const VIEW_STORAGE_KEY = 'relizaView'
@@ -1683,14 +1684,7 @@ const storeObject : any = {
                             globalPrValidationTriggerRules {
                                 name
                                 uriPattern
-                                trigger {
-                                    uuid
-                                    name
-                                    type
-                                    integration
-                                    schedule
-                                    checkName
-                                }
+                                trigger { ${OUTPUT_EVENT_FIELDS_GQL} }
                             }
                         }
                     }`,
@@ -1709,14 +1703,7 @@ const storeObject : any = {
                             globalPrValidationTriggerRules {
                                 name
                                 uriPattern
-                                trigger {
-                                    uuid
-                                    name
-                                    type
-                                    integration
-                                    schedule
-                                    checkName
-                                }
+                                trigger { ${OUTPUT_EVENT_FIELDS_GQL} }
                             }
                         }
                     }`,
