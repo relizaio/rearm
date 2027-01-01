@@ -194,8 +194,9 @@ services:
         condition: on-failure
   rebom-backend:
     image: registry.relizahub.com/library/rebom-backend:0.30.2@sha256:e6baa32ba3b38a750d5fe03413cec58249618848ae9b82a15227de4756883c4a
-    # Legacy rebom.env kept for one release for backward compatibility --
-    # prefer the OCI_* variables in .env (see .env.example).
+    # rebom.env (optional) holds rebom's own settings, among them an own ENCRYPTION_PASSWORD and
+    # ENCRYPTION_SALT pair (README.md, Passwords and secrets). .env reaches rebom only through the
+    # variables mapped in the environment list below (see .env.example).
     env_file:
      - path: ./rebom.env
        required: false
@@ -207,6 +208,13 @@ services:
      - OCI_STORAGE_ENABLED=true
      - OCI_ARTIFACT_SERVICE_HOST=http://oci-artifact-service:8083
      - NODE_ENV=${REBOM_NODE_ENV:-production}
+     # rebom generates its encryption password and salt into the rebom-encryption
+     # volume on its first start and reuses them after. Do not add ENCRYPTION_PASSWORD
+     # or ENCRYPTION_SALT here: this list overrides rebom.env, where an installation
+     # that brings its own pair keeps both (see .env.example).
+     - ENCRYPTION_KEY_DIR=/var/lib/rebom/encryption
+    volumes:
+      - "rebom-encryption:/var/lib/rebom/encryption"
     depends_on:
      - rebom-postgresql
     deploy:
@@ -295,6 +303,8 @@ volumes:
   rearm-postgres-data:
     driver: local
   rebom-postgres-data:
+    driver: local
+  rebom-encryption:
     driver: local
   traefik-data:
     driver: local

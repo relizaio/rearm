@@ -14,7 +14,7 @@ export async function setBearIntegration(
     skipPatterns?: string[]
 ): Promise<BearIntegrationDto> {
     if (!isEncryptionConfigured()) {
-        throw new Error('Encryption service not initialized — cannot store secrets');
+        throw new Error('Encryption service not initialized -- cannot store secrets');
     }
 
     const encryptedApiKey = encrypt(apiKey);
@@ -53,7 +53,7 @@ export async function setBearIntegration(
 
 /**
  * Retrieves the BEAR integration for an organization.
- * Returns URI and configuration status — never returns the secret.
+ * Returns URI and configuration status -- never returns the secret.
  */
 export async function getBearIntegration(org: string): Promise<BearIntegrationDto> {
     const integration = await IntegrationRepository.findIntegrationByTypeAndOrg(IntegrationType.BEAR, org);

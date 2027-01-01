@@ -18,6 +18,7 @@ sidebarDepth: 2
 - [Signing exported SBOMs](./signing-exported-sboms)
 - [Pull Requests](./pull-requests)
 - [Committers & Commit Signing](./committers)
+- [Medical device setup as code](./medical-device-setup-as-code)
 
 ## ReARM Pro only
 

@@ -255,10 +255,11 @@ describe('Upgrading to the release with URL credentials removed (FDAW-544)', () 
     it('N4. data stored before is left as is, with what a reader may notice', () => {
         const s = step('**Data stored before.**')
         for (const w of ['This release does not change data stored before it', 'can block Finalize at the support check',
-            'reconcile-pending', 'Dependency-Track receives such a stored package URL as stored',
+            'Dependency-Track receives such a stored package URL as stored',
             'change or revoke it where it was issued']) {
             expect(s, w).toContain(w)
         }
+        expect(s).not.toContain('reconcile-pending')
         expect(page).not.toMatch(/repairStoredUrlCredentials|stripStoredCredentials|RELIZAPROPS_STRIPSTOREDCREDENTIALS|census clean|one-time sweep|by a one-time|stored-data cleanup/)
     })
 

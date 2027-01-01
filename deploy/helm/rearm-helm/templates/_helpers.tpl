@@ -88,6 +88,70 @@ mode the chart never sees the value, so this renders empty.
 {{- end -}}
 
 {{/*
+FDAW-538: the encryption password and salt of rebom (design 3.4).
+
+rearm.rebomEncryptionSecretName: the generated Secret <release>-rebom-encryption.
+
+rearm.rebomEncryptionGenerate: renders "true" when the chart generates and
+mounts that Secret, nothing otherwise. rebom.backend.encryption absent or null:
+on. The section false or "": off. A section map: generate absent or null is on;
+false, "false" or "" is off (toString, so --set and --set-string agree); any
+other value is on. Read with hasKey/index, never with `default`, which would
+turn false into the default.
+
+rearm.rebomEncryptionData: memoizes the pair in .Values.rebomEncryptionGenerated
+(a dict with password and salt) and renders nothing. Modelled on
+rearm.zotPassword: the existing Secret is looked up first so an upgrade keeps
+the key; a Secret with only one of the two keys stops the render; else
+password = randAlphaNum 48 and salt = sha256sum of randAlphaNum 64 (64
+lowercase hex). Values are rendered nowhere but the Secret's data.
+*/}}
+{{- define "rearm.rebomEncryptionSecretName" -}}
+{{- printf "%s-rebom-encryption" .Release.Name -}}
+{{- end -}}
+
+{{- define "rearm.rebomEncryptionGenerate" -}}
+{{- $on := true -}}
+{{- $backend := .Values.rebom.backend -}}
+{{- if and (kindIs "map" $backend) (hasKey $backend "encryption") -}}
+{{- $enc := index $backend "encryption" -}}
+{{- if kindIs "map" $enc -}}
+{{- if hasKey $enc "generate" -}}
+{{- $gen := index $enc "generate" -}}
+{{- if and (not (kindIs "invalid" $gen)) (has (toString $gen) (list "false" "")) -}}
+{{- $on = false -}}
+{{- end -}}
+{{- end -}}
+{{- else if and (not (kindIs "invalid" $enc)) (has (toString $enc) (list "false" "")) -}}
+{{- $on = false -}}
+{{- end -}}
+{{- end -}}
+{{- if $on -}}true{{- end -}}
+{{- end -}}
+
+{{- define "rearm.rebomEncryptionData" -}}
+{{- if not (hasKey .Values "rebomEncryptionGenerated") -}}
+{{- $name := include "rearm.rebomEncryptionSecretName" . -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name -}}
+{{- $data := dict -}}
+{{- if and $existing $existing.data -}}
+{{- $data = $existing.data -}}
+{{- end -}}
+{{- $hasPassword := hasKey $data "password" -}}
+{{- $hasSalt := hasKey $data "salt" -}}
+{{- $pair := dict -}}
+{{- if and $hasPassword $hasSalt -}}
+{{- $pair = dict "password" (index $data "password" | b64dec) "salt" (index $data "salt" | b64dec) -}}
+{{- else if or $hasPassword $hasSalt -}}
+{{- fail (printf "Secret %s has only one of password and salt; rebom does not start with one of them. Restore the missing key or delete the Secret (stored integration keys then need setting again)." $name) -}}
+{{- else -}}
+{{- $pair = dict "password" (randAlphaNum 48) "salt" (randAlphaNum 64 | sha256sum) -}}
+{{- end -}}
+{{- $_ := set .Values "rebomEncryptionGenerated" $pair -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Registry connection env for everything that talks to the artifact
 registry. CE has a single consumer (the OCI artifact service); the
 helper mirrors the Pro chart so the two stay diffable.

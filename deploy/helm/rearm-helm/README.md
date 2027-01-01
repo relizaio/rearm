@@ -49,6 +49,27 @@ kubectl -n <ns> exec deploy/<r>-rebom-backend -- printenv LOG_LEVEL
 
 Render check: `helm template rearm . -n rearm | python3 tests/check_rebom_log_level.py info` (or `warn` with `--set rebom.backend.logLevel=warn`, or `absent` with `--set rebom.backend.logLevel=`).
 
+## Encryption key of rebom
+
+rebom stores the integration API keys of the organisations (today the BEAR key) encrypted, with a key derived from a password and a salt. The value `rebom.backend.encryption.generate` (`true` by default) makes the chart create the Secret `<r>-rebom-encryption`, with the keys `password` and `salt`, and mount it read-only into the `rebom-backend-container` container at `/var/lib/rebom/encryption`, the `ENCRYPTION_KEY_DIR` of rebom. Before this value existed neither the chart nor rebom set a key, and rebom used a default password and salt that are written in the public repository: anyone with a copy of the rebom database could read the stored keys.
+
+- **Generated once, kept on upgrade.** The chart generates the pair on the first install and reads the existing Secret on every upgrade, so the key does not change. The Secret carries `helm.sh/resource-policy: keep`: `helm uninstall` leaves it in place, and a later install into the same namespace with the same release name reuses it. A Secret that holds only one of `password` and `salt` stops `helm install` and `helm upgrade` with `Secret <r>-rebom-encryption has only one of password and salt; rebom does not start with one of them. Restore the missing key or delete the Secret (stored integration keys then need setting again).`
+- **The first start moves the stored keys.** On its first start with the key, a rebom image of this release re-encrypts the stored keys that are still under the public default and logs one line `Encryption service: re-encrypted stored secrets: moved=<n>, current=<n>, unreadable=<n>, changed meanwhile=<n>`; on later starts it only counts them as `current`. A rebom image from before this release ignores `ENCRYPTION_KEY_DIR` and keeps working as before.
+- **Your own pair.** Put both `ENCRYPTION_PASSWORD` and `ENCRYPTION_SALT` into the secret of `rebom.backend.rebomPropsSecretName` (generate them, for example with `openssl rand -base64 32` and `openssl rand -hex 32`; never copy a value from a document). Both variables take precedence over the generated Secret, which is then unused; you can set `rebom.backend.encryption.generate: false` so that the chart does not create it. Set both or neither: rebom does not start with only one of them.
+- **`helm template` and GitOps tools** (Argo CD and similar). There the chart cannot look the existing Secret up and would generate a new pair on every render, which makes the stored keys unreadable. Set `rebom.backend.encryption.generate: false` and provide both variables through `rebom.backend.rebomPropsSecretName`. `false`, an empty value or `generate: false` all turn generation off.
+- **Back the key up, kept apart from the database backups.** Copy the Secret (`kubectl -n <ns> get secret <r>-rebom-encryption -o yaml`) into a secret manager or another store with its own access scope, not to the place where the database backups go and never beside them. A database backup without the key cannot read the stored integration keys, and the key without a database backup is useless; a backup set that holds both gives whoever obtains it the stored keys, which is the exposure this key removes.
+- **A lost Secret.** If the Secret is deleted and no copy exists, the chart generates a new pair and the stored keys can no longer be read: rebom counts them as `unreadable` and logs a warning. Set the integration keys again in the integration settings of each organisation.
+- **An install that copied the old rebom README example.** Earlier versions of rebom's README showed an example password and salt; an install that put that pair into the secret of `rebom.backend.rebomPropsSecretName` runs on a public key. rebom of this release logs an error line containing `using default values` for it. To move off it, remove both variables from that secret while generation is on (the generated Secret then takes over), or set a new pair of your own; either way the stored keys are re-encrypted on the next start. Do not remove the variables while generation is off: rebom would then run on the public default.
+
+Check a running install, without printing a value:
+
+```bash
+kubectl -n <ns> get secret <r>-rebom-encryption -o jsonpath='{.data}' | python3 -c 'import json,sys; print(sorted(json.load(sys.stdin)))'
+kubectl -n <ns> logs deploy/<r>-rebom-backend | grep -E 're-encrypted stored secrets|using default values'
+```
+
+Render check: `helm template rearm . -n rearm | python3 tests/check_rebom_encryption.py generated`, `helm template rearm . -n rearm --set rebom.backend.encryption.generate=false | python3 tests/check_rebom_encryption.py off`, `helm template rearm . -n rearm --set rebom.backend.encryption=false | python3 tests/check_rebom_encryption.py off` and `helm template rearm . -n rearm --set-string rebom.backend.encryption= | python3 tests/check_rebom_encryption.py off` (also `off` with `--set-string rebom.backend.encryption.generate=false`, and `generated` with `--set rebom.backend.encryption.generate=true`).
+
 ## Network policies
 
 The chart renders Kubernetes NetworkPolicies from the `networkPolicy` block of `values.yaml` (template `templates/networkpolicy.yaml`).

@@ -1,6 +1,6 @@
 dependencies:
 - name: dependency-track
   repository: https://dependencytrack.github.io/helm-charts
-  version: 2.3.0
-digest: sha256:178851ab708ae8a12e7e8ba5e9074b0f0505a871496e1d387869380c348c4d7c
-generated: "2026-08-31T21:36:56.820051192Z"
+  version: 2.12.0
+digest: sha256:e79a29fad0b8a45d9c72b1740f1e9be7a286a732799ff2ca4c2dfad916bfc635
+generated: "2026-12-31T12:33:52.463823761Z"

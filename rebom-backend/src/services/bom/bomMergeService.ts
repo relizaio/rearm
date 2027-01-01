@@ -4,7 +4,7 @@ import type { BomOrigin } from './bomAddService';
 import { BomStorageError } from '../../types/errors';
 import { findBomObjectWithMetaById } from './bomCrudService';
 import { rebindToHolderContext } from './holderContextRebind';
-import { extractTldFromBom, dropExcludedAndDevComponents, assignMissingBomRefs, stripPurlCredentials, stripUrlCredentialsInEveryText, foldStripTwins, unionOf, stripPersonalDataAndLocalPaths, linkOrphanComponents, recordMergeCounts, recordRemovedNames, RemovedComponent, RemovedNames, inheritedCountOf, MergeCounts, DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY, PERSONAL_DATA_STRIPPED_PROPERTY, LOCAL_PATHS_STRIPPED_PROPERTY, CREDENTIALS_STRIPPED_PROPERTY, ORPHAN_COMPONENTS_LINKED_PROPERTY, FILE_COMPONENTS_EXCLUDED_PROPERTY, extractFileFilteredBom, dedupeBomRefs, foldReleaseRoots, listedReleaseInputs, carryServices, dropDanglingRefs, placeholderBomObjects, declareUnknownCompositions, declareInferredCompositions, fillReleaseNode, fillAttachedRoots, markReleaseNode, linkUnfoldedRoots, establishPurl, rekeyUnlistedInputs, mergeRootKeyRecords, MergeRowMeta, recordRekeyedNodes, attachRebomToolToBom, normalizeLicensesInBom, settleLicenseFolds, logListedLicenseDrops, recordListedLicenseDrops } from './bomProcessingService';
+import { extractTldFromBom, dropExcludedAndDevComponents, assignMissingBomRefs, stripDocumentCredentials, stripPersonalDataAndLocalPaths, linkOrphanComponents, recordMergeCounts, recordRemovedNames, RemovedComponent, RemovedNames, inheritedCountOf, MergeCounts, DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY, PERSONAL_DATA_STRIPPED_PROPERTY, LOCAL_PATHS_STRIPPED_PROPERTY, CREDENTIALS_STRIPPED_PROPERTY, ORPHAN_COMPONENTS_LINKED_PROPERTY, FILE_COMPONENTS_EXCLUDED_PROPERTY, extractFileFilteredBom, dedupeBomRefs, foldReleaseRoots, listedReleaseInputs, carryServices, dropDanglingRefs, placeholderBomObjects, declareUnknownCompositions, declareInferredCompositions, fillReleaseNode, fillAttachedRoots, markReleaseNode, linkUnfoldedRoots, establishPurl, rekeyUnlistedInputs, mergeRootKeyRecords, MergeRowMeta, recordRekeyedNodes, attachRebomToolToBom, normalizeLicensesInBom, settleLicenseFolds, logListedLicenseDrops, recordListedLicenseDrops } from './bomProcessingService';
 import { mergeToolsFromInputs, mergeLifecyclesFromInputs } from './bomToolsMerge';
 import validateBom from '../../validateBom';
 import { createTmpFiles, deleteTmpFiles, shellExec } from '../../utils';
@@ -199,11 +199,9 @@ export function prepareMergeInput(bom: any, tldOnly: boolean, ignoreDev: boolean
   counts.removed.excluded.push(...dev.removed.excluded)
   counts.removed.dev.push(...dev.removed.dev)
   counts.removed.optional.push(...dev.removed.optional)
-  const purls = stripPurlCredentials(dev.bom)
-  const texts = stripUrlCredentialsInEveryText(purls.bom)
-  const twins = foldStripTwins(texts.bom, unionOf(purls.produced, texts.produced))
-  counts.credentials += purls.credentials + texts.credentials
-  return assignMissingBomRefs(twins.bom)
+  const strip = stripDocumentCredentials(dev.bom, { urlFields: false })
+  counts.credentials += strip.credentials
+  return assignMissingBomRefs(strip.bom)
 }
 
 /** The context inputContexts names for `id` (string compare, the first entry wins), or undefined (FDAW-510 3.4). */

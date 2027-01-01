@@ -18,9 +18,13 @@ function body (source: string, header: RegExp): string {
 }
 
 describe('FDAW-511 Dependency-Track key state wiring', () => {
-    it('queries the key state and imports the helpers', () => {
+    it('reads the key state through the shared loader and imports the helpers', () => {
         expect(orgIntegrations).toContain("import { dtrackCardStatus, syncAnswer, DtrackKeyState } from '@/utils/dtrackKeyState'")
-        expect(orgIntegrations).toMatch(/dependencyTrackKeyState\(org: \$org\) \{ rejected httpStatus rejectedAt during message \}/)
+        // FDAW-583 (R-4): one loader for the org page and the release page, no inline query here
+        expect(orgIntegrations).toContain("import { fetchDtrackKeyState } from '@/utils/dtrackKeyStateQuery'")
+        expect(orgIntegrations).not.toContain('query dependencyTrackKeyState')
+        const load = body(orgIntegrations, /async function loadDtrackKeyState\(cachePolicy: FetchPolicy\) \{/)
+        expect(load).toContain('dtrackKeyState.value = await fetchDtrackKeyState(orguuid.value, cachePolicy)')
     })
 
     it('reads the card pill and the row from dtrackCardStatus for DEPENDENCYTRACK', () => {
