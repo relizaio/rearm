@@ -12,8 +12,9 @@
                     Public keys the verifier matches signatures against. The
                     fingerprint is the trust anchor — ReARM never trusts the
                     public key embedded in a signature blob, only what's
-                    enrolled here. Revoked keys keep verifying historical
-                    SCEs but never bind new commits.
+                    enrolled here. A revoked key is not used for new checks;
+                    verdicts that exist stay. A key that is enrolled more than
+                    once counts until every enrolment of it is revoked.
                 </n-tooltip>
             </div>
             <n-button size="small" type="primary" @click="showEnroll = true">+ Enrol key</n-button>
@@ -79,6 +80,7 @@ import {
 } from 'naive-ui'
 import { QuestionCircle20Regular } from '@vicons/fluent'
 import { Edit as EditIcon } from '@vicons/tabler'
+import { otherActiveEnrolments } from '@/utils/otherActiveEnrolments'
 
 const props = defineProps<{
     org: string,
@@ -179,6 +181,13 @@ async function revoke (row: any) {
     }
 }
 
+function revokeQuestion (row: any): string {
+    const question = 'Revoke this enrolment? Commits checked from now on are no longer verified with it. Verdicts that exist stay.'
+    const others = otherActiveEnrolments(row, keys.value)
+    if (!others.length) return question
+    return `${question} This key is enrolled more than once. To stop it, also revoke: ${others.map(k => k.fingerprint).join(', ')}.`
+}
+
 function formatDate (s: any) {
     return s ? new Date(s).toLocaleString('en-CA') : '—'
 }
@@ -229,7 +238,7 @@ const columns = computed<DataTableColumns<any>>(() => [
             onPositiveClick: () => revoke(row),
         }, {
             trigger: () => h(NButton, { size: 'tiny', quaternary: true, type: 'error' }, { default: () => 'Revoke' }),
-            default: () => `Revoke this key? Past verdicts keep their VERIFIED state; future commits signed with this key will land KEY_REVOKED.`,
+            default: () => h('div', { style: 'max-width: 420px;' }, revokeQuestion(row)),
         }),
     },
 ])
