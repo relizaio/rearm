@@ -1,0 +1,5 @@
+# The files of this repository that may hold the former encryption password of the backend, which
+# check_backend_encryption.py looks for: one path per line, from the top of the repository.
+deploy/helm/rearm-helm/templates/_backend-encryption.tpl
+deploy/docker-compose/core.env.defaults
+backend/application.yaml

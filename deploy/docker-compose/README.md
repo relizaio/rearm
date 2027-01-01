@@ -1,6 +1,6 @@
 # ReARM CE via Docker Compose
 
-Single-file deployment of ReARM Community Edition: backend, UI,
+Deployment of ReARM Community Edition with one compose file: backend, UI,
 Keycloak (SSO), three PostgreSQL instances, rebom (BOM service) and the
 OCI artifact service, plus an optional TLS front for non-localhost
 deployments.
@@ -186,6 +186,9 @@ use `.env`.
 - The main PostgreSQL convenience port (5440) binds to loopback by
   default; `REARM_PG_BIND=0.0.0.0` exposes it, which you should only do
   after changing `REARM_PG_PASS`.
+- `core.env.defaults`, beside the compose file, holds the encryption password and salt of the
+  backend and the old pair; the stack does not start without the file. To set your own, put
+  `RELIZAPROP_PASS` and `RELIZAPROP_SALT` into `core.env`: it wins over the defaults.
 
 ## Things to know
 
@@ -202,8 +205,9 @@ use `.env`.
   `rearm-keycloak-compose-postgres-data`, `rebom-postgres-data`,
   `traefik-data`). `docker compose down` keeps them; `down -v` deletes
   them.
-- **Upgrades**: pull a compose file tagged to a newer ReARM release
-  (image digests are pinned per release), then `docker compose up -d`.
+- **Upgrades**: pull a compose file and the `core.env.defaults`
+  beside it, both tagged to a newer ReARM release (image digests are
+  pinned per release), then `docker compose up -d`.
   A database first created on a Debian-based `rearm-postgres` (0.1.0 to
   0.1.4) logs `collation version mismatch` after moving to 0.1.7; run
   the one-time step in
