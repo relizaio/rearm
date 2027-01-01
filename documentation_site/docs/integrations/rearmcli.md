@@ -450,7 +450,7 @@ ReARM finds a repository by the URI the command builds, `<GitHub host>/<organiza
 The token is read from the environment variable `GITHUB_TOKEN` only, never from a flag or a config file. A fine-grained token needs the organization permission *Custom properties: read* and nothing else. The token is sent only to the origin of `--github-api-url`, over https, and no redirect is followed.
 
 #### The ReARM key
-The ReARM credential needs organization-wide write: an ORGANIZATION_RW key, or a FREEFORM or USER key with READ_WRITE or ADMIN on the organization. A GitHub Actions identity (`--auth github-oidc`) is refused. Keep that key to this one sync job: anything that holds it writes the `ORG_SYNC` source that Property Patterns trust.
+The ReARM credential needs organization-wide write: an ORGANIZATION_RW key, or a FREEFORM or USER key with READ_WRITE or ADMIN on the organization. A GitHub Actions identity (`--auth github-oidc`) is refused. Keep that key to this one sync job: anything that holds it writes the `ORG_SYNC` source that Property Patterns trust. Give the API key secret in the environment variable `REARM_APIKEY` (or `REARM_API_KEY`) or a config file, never with `-k`/`--apikey`: the command refuses a key secret on its command line with exit 2, before anything is read or sent.
 
 #### The mass-clear guard
 A run that would clear more than 10 `ORG_SYNC` sets, or more than 20% of the organization's, is refused before anything is written, and so is an `--include-key` that matches no property of the read. `--allow-mass-clear` sends it anyway. The guard counts the whole run; ReARM checks each page again.
@@ -467,14 +467,14 @@ The flags of this command are read from the command line only, never from the en
 | `--github-url` | The GitHub web URL the repository URIs are built from, default `https://github.com`; never contacted. On GitHub Enterprise Server pass `$GITHUB_SERVER_URL`. |
 | `--github-api-url` | The GitHub API URL, https only; default `https://api.github.com` for github.com, otherwise `<github-url>/api/v3`. On GitHub Enterprise Server pass `$GITHUB_API_URL`. |
 
-The ReARM server and key come from `-u`, `-i` and `-k`, or from the environment variables `REARM_URI`, `REARM_APIKEYID` and `REARM_APIKEY`.
+The ReARM server, key id and key come from `-u` and `-i`, or the environment variables `REARM_URI`, `REARM_APIKEYID` and `REARM_APIKEY`.
 
 #### Output and exit codes
 stdout carries one JSON document: the organization, `observedAt`, the result (`OK`, `REFUSED_ENTRIES`, `MASS_CLEAR_REFUSED` or `FAILED`), the counts, `clearedSets`, `organizationSets`, one entry per repository with its properties and outcome (`CHANGED`, `UNCHANGED`, `SKIPPED_NOT_REGISTERED`, `REFUSED` or `NOT_SENT`), and `unlistedVcsUris`. Every other line goes to stderr, prefixed `syncgithubproperties: `.
 
 - `0`: every repository was changed, unchanged or is not registered in ReARM.
 - `1`: a GitHub or ReARM error, or a repository was refused or not sent. A failed real page leaves the earlier pages written; running again is safe.
-- `2`: the run was refused before anything was written (a flag, the token, the auth mode, the guard or the `--include-key` check).
+- `2`: the run was refused before anything was written (a flag, a key secret on the command line, the token, the auth mode, the guard or the `--include-key` check).
 
 #### What data leaves GitHub and ReARM
 - From GitHub to the job: the command calls `GET /orgs/<organization>/properties/values` on the GitHub API, 100 repositories per page, and nothing else on GitHub.

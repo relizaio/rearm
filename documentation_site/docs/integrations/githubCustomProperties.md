@@ -50,6 +50,7 @@ The command, its flags, the token it needs, what data leaves GitHub and ReARM, a
 - When: on the schedule of the job, and when you start it by hand.
 - What data leaves ReARM: each repository's outcome, the URI ReARM stored for it, refusal reasons, the counts, and the stored URIs of repositories that hold an `ORG_SYNC` set but were not in the read. The job's log lists every repository with its properties.
 - Configure or disable: stop the scheduled job. Sets already written stay until an organization admin clears them ([Clearing a set](#clearing)).
+- Give the API key secret only in the environment variable `REARM_APIKEY`. The command refuses `-k`/`--apikey` with exit 2, because a command line shows in process lists and CI logs.
 
 ## From a repository's pipeline {#per-repository}
 
