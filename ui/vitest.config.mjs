@@ -17,5 +17,8 @@ export default defineConfig({
     test: {
         environment: 'node',
         include: ['src/**/*.spec.ts', 'test/**/*.spec.ts'],
+        // Slow component specs take ~5 s on a quiet host; leave headroom for a loaded one.
+        testTimeout: 30000,
+        hookTimeout: 30000,
     },
 })
