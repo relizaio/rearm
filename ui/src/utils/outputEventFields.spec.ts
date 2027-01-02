@@ -13,17 +13,16 @@ const page = withoutHtmlComments(readFileSync(fileURLToPath(new URL('../componen
 
 /** saveGlobalOutputEvents of the page, over a server that keeps what it is sent and answers the selection of the CE schema. */
 function savePage (rows: any[]) {
-    const start = page.indexOf('async function saveGlobalOutputEvents () {')
-    const code = page.slice(start, page.indexOf('\n}\n', start) + 2)
+    const code = ['function showStoredEvents (', 'async function saveGlobalOutputEvents ('].map((declaration) => {
+        const start = page.indexOf(declaration)
+        expect(start, declaration).toBeGreaterThanOrEqual(0)
+        return page.slice(start, page.indexOf('\n}\n', start) + 2)
+    }).join('\n')
     const sent: any[][] = []
     const refs: any = {
         gql, OUTPUT_EVENT_FIELDS_GQL, outputEventInput,
-        globalOutputEvents: { value: rows },
-        selectedPolicyUuid: { value: 'policy' },
         approvalPoliciesFullData: { value: [{ uuid: 'policy', globalOutputEvents: rows }] },
         loadTeaOrgExposure: vi.fn(),
-        notify: vi.fn(),
-        commonFunctions: { parseGraphQLError: (m: string) => m },
         graphqlClient: {
             mutate: async ({ mutation, variables }: { mutation: DocumentNode, variables: any }) => {
                 sent.push(variables.events)
@@ -63,18 +62,16 @@ describe('policy-wide actions: the save sends and reads all fields of the form',
         const row = filled(type)
         expect(Object.keys(row).sort()).toEqual([...OUTPUT_EVENT_FIELDS].sort())
         const { save, refs, sent } = savePage([row])
-        await save()
-        expect(refs.notify.mock.calls.map((c: any[]) => c[0])).toEqual(['success'])
+        const stored = await save('policy', [row])
         expect(sent).toEqual([[row]])
-        expect(refs.globalOutputEvents.value.map(without)).toEqual([row])
-        expect(refs.approvalPoliciesFullData.value[0].globalOutputEvents).toBe(refs.globalOutputEvents.value)
+        expect(stored.map(without)).toEqual([row])
+        expect(refs.approvalPoliciesFullData.value[0].globalOutputEvents).toBe(stored)
     })
 
     it('a save after a change of one row sends the other rows as they were answered', async () => {
-        const { save, refs, sent } = savePage(types.map(filled))
-        await save()
-        refs.globalOutputEvents.value[0] = { ...refs.globalOutputEvents.value[0], name: 'Renamed' }
-        await save()
+        const { save, sent } = savePage([])
+        const [first, ...others] = await save('policy', types.map(filled))
+        await save('policy', [{ ...first, name: 'Renamed' }, ...others])
         expect(sent[1][0]).toEqual({ ...sent[0][0], name: 'Renamed' })
         expect(sent[1].slice(1)).toEqual(sent[0].slice(1))
     })

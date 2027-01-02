@@ -2059,6 +2059,7 @@ const storeObject : any = {
                                         uuid
                                         name
                                         type
+                                        users
                                     }
                                 }
                             }
