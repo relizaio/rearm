@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import gql from 'graphql-tag'
 import {
     SCHEMA_DRIFT_RETRY_MS,
@@ -17,6 +17,9 @@ import {
     BOM_SCAN_FIELD_MARKER,
     sendWithLatchedTiers,
     releaseBomScanLatch,
+    resetNewestTierForTests,
+    withoutNewestTier,
+    COMPONENTS_NOT_SCANNED_FIELD_MARKER,
 } from './graphqlDriftFallback'
 import { parse, print, type DocumentNode } from 'graphql'
 import { readFileSync } from 'node:fs'
@@ -593,5 +596,90 @@ describe('sendOrWithoutAdditiveFields', () => {
         const send = vi.fn().mockRejectedValue(new Error('down'))
         await expect(sendOrWithoutAdditiveFields(DOC, send)).rejects.toThrow('down')
         expect(send).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe('the newest lines are a tier in front of every other', () => {
+    const DOC = gql`
+        query newest {
+            a
+            tally #additive-field:bomScan
+            marker #additive-field
+            counted #additive-field:componentsNotScanned
+        }`
+    const WITHOUT_TALLY = withoutAdditiveFields(DOC, BOM_SCAN_FIELD_MARKER)
+    const PLAIN = withoutAdditiveFields(DOC)
+    const fieldsOf = (doc: DocumentNode) => print(doc).match(/\b(a|tally|marker|counted)\b/g)!.join(' ')
+    const latch = () => { const l = { on: true, supported: () => l.on, markUnsupported: vi.fn(() => { l.on = false }) }; return l }
+    let tally: ReturnType<typeof latch>
+    let marker: ReturnType<typeof latch>
+    /** a backend that refuses each document with one of these fields */
+    const backend = (...unknown: string[]) => vi.fn(async (doc: DocumentNode) => {
+        for (const f of unknown) if (fieldsOf(doc).split(' ').includes(f)) throw validationError(f)
+        return fieldsOf(doc)
+    })
+    const sendTiers = (send: any) => sendWithLatchedTiers<string>({ tiers: [{ doc: DOC, latch: tally }, { doc: WITHOUT_TALLY, latch: marker }], core: PLAIN, send })
+
+    beforeEach(() => {
+        resetNewestTierForTests()
+        tally = latch()
+        marker = latch()
+        vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    })
+    afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); resetNewestTierForTests() })
+
+    it('every field is asked for first', async () => {
+        const send = backend()
+        expect(await sendTiers(send)).toEqual({ data: 'a tally marker counted', served: 0 })
+        expect(send).toHaveBeenCalledTimes(1)
+    })
+
+    it('a backend without the newest keeps the others, and the next document is sent without it', async () => {
+        const send = backend('counted')
+        expect(await sendTiers(send)).toEqual({ data: 'a tally marker', served: 0 })
+        expect([tally.on, marker.on]).toEqual([true, true])
+        const OTHER = gql`
+            query other {
+                a
+                counted #additive-field:componentsNotScanned
+            }`
+        send.mockClear()
+        expect(await sendWithLatchedFallback({ preferred: OTHER, fallback: withoutAdditiveFields(OTHER), latch: marker, send })).toEqual({ data: 'a', served: 'preferred' })
+        expect(send).toHaveBeenCalledTimes(1)
+    })
+
+    it('it is asked for again after a while, so an open page follows an upgrade', async () => {
+        vi.useFakeTimers()
+        await sendTiers(backend('counted'))
+        vi.advanceTimersByTime(SCHEMA_DRIFT_RETRY_MS)
+        expect((await sendTiers(backend())).data).toBe('a tally marker counted')
+    })
+
+    it('an older backend is served down to the core, and says which tier of the caller answered', async () => {
+        expect(await sendTiers(backend('counted', 'tally'))).toEqual({ data: 'a marker', served: 1 })
+        expect([tally.on, marker.on]).toEqual([false, true])
+        resetNewestTierForTests()
+        tally.on = true
+        expect(await sendTiers(backend('counted', 'tally', 'marker'))).toEqual({ data: 'a', served: 2 })
+        expect([tally.on, marker.on]).toEqual([false, false])
+    })
+
+    it('nothing is remembered when nothing was served', async () => {
+        const down = vi.fn().mockRejectedValueOnce(validationError('counted')).mockRejectedValue(new Error('down'))
+        await expect(sendTiers(down)).rejects.toThrow('down')
+        const send = backend()
+        await sendTiers(send)
+        expect(fieldsOf(send.mock.calls[0][0])).toContain('counted')
+    })
+
+    it('sendOrWithoutAdditiveFields leaves them out first', async () => {
+        const send = backend('counted')
+        expect(await sendOrWithoutAdditiveFields(DOC, send)).toBe('a tally marker')
+        expect(await sendOrWithoutAdditiveFields(DOC, backend('marker'))).toBe('a')
+    })
+
+    it('a document without them is answered as it is', () => {
+        expect(withoutNewestTier(PLAIN)).toBe(PLAIN)
+        expect(COMPONENTS_NOT_SCANNED_FIELD_MARKER.startsWith(ADDITIVE_FIELD_MARKER)).toBe(true)
     })
 })

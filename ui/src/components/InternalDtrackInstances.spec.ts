@@ -443,7 +443,8 @@ describe('the package rules of an instance', () => {
 
     it('are absent on an older backend, and the rest of the section stands', async () => {
         const w = await settings('MANAGED_SERVICE')
-        expect(reads('internalDtrackComponentRules')).toBe(1)
+        // with and without the field of a later version
+        expect(reads('internalDtrackComponentRules')).toBe(2)
         expect(byId(w, 'package-rules').exists()).toBe(false)
         expect(byId(w, 'internal-dtrack').text()).toContain('READY')
         expect(byId(w, 'reanalyze').exists()).toBe(true)

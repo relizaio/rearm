@@ -1,4 +1,5 @@
 import graphqlClient from './graphql'
+import { sendOrWithoutAdditiveFields } from './graphqlDriftFallback'
 import {
     DEPENDENCY_TRACK_COMPONENT_RULES_QUERY, INTERNAL_DTRACK_COMPONENT_RULES_QUERY, SAVE_DEPENDENCY_TRACK_COMPONENT_RULES,
     SAVE_INTERNAL_DTRACK_COMPONENT_RULES, type DtrackComponentRuleInput, type DtrackComponentRuleSaveResult,
@@ -17,11 +18,8 @@ export interface RulesAnswer {
 const MAX_READS = 3
 
 export async function readRulesByName (name: string): Promise<RulesAnswer> {
-    const resp = await graphqlClient.query<{ internalDtrackComponentRules: DtrackComponentRuleSet | null }>({
-        query: INTERNAL_DTRACK_COMPONENT_RULES_QUERY,
-        variables: { name },
-        fetchPolicy: 'no-cache'
-    })
+    const resp = await sendOrWithoutAdditiveFields(INTERNAL_DTRACK_COMPONENT_RULES_QUERY,
+        query => graphqlClient.query<{ internalDtrackComponentRules: DtrackComponentRuleSet | null }>({ query, variables: { name }, fetchPolicy: 'no-cache' }))
     return { rules: resp.data?.internalDtrackComponentRules ?? null, instance: null }
 }
 
@@ -31,11 +29,8 @@ export async function readRulesByName (name: string): Promise<RulesAnswer> {
  */
 export async function readRulesOfOrg (org: string): Promise<RulesAnswer> {
     for (let i = 0; i < MAX_READS; i++) {
-        const resp = await graphqlClient.query<OrgComponentRulesAnswer>({
-            query: DEPENDENCY_TRACK_COMPONENT_RULES_QUERY,
-            variables: { org },
-            fetchPolicy: 'no-cache'
-        })
+        const resp = await sendOrWithoutAdditiveFields(DEPENDENCY_TRACK_COMPONENT_RULES_QUERY,
+            query => graphqlClient.query<OrgComponentRulesAnswer>({ query, variables: { org }, fetchPolicy: 'no-cache' }))
         const { dependencyTrackComponentRules: rules, dependencyTrackInstance: instance, dependencyTrackLicensePolicyForAdmin: policy } = resp.data!
         const name = instance.assignment === 'ASSIGNED' ? instance.instanceName : null
         if ((policy?.instanceName ?? null) !== name || (policy?.assignment ?? null) !== (rules?.assignment ?? null)) continue
@@ -52,17 +47,19 @@ export async function readRulesOfOrg (org: string): Promise<RulesAnswer> {
 export async function saveRules (of: { name?: string, org?: string }, from: DtrackComponentRuleSet, list: DtrackComponentRuleInput[]): Promise<DtrackComponentRuleSaveResult> {
     const rules = { rules: list, expectedRevision: from.revision }
     if (of.org) {
-        const resp = await graphqlClient.mutate<{ saveDependencyTrackComponentRules: DtrackComponentRuleSaveResult }>({
-            mutation: SAVE_DEPENDENCY_TRACK_COMPONENT_RULES,
-            variables: { org: of.org, assignment: from.assignment, rules },
-            fetchPolicy: 'no-cache'
-        })
+        const resp = await sendOrWithoutAdditiveFields(SAVE_DEPENDENCY_TRACK_COMPONENT_RULES,
+            mutation => graphqlClient.mutate<{ saveDependencyTrackComponentRules: DtrackComponentRuleSaveResult }>({
+                mutation,
+                variables: { org: of.org, assignment: from.assignment, rules },
+                fetchPolicy: 'no-cache'
+            }))
         return resp.data!.saveDependencyTrackComponentRules
     }
-    const resp = await graphqlClient.mutate<{ saveInternalDtrackComponentRules: DtrackComponentRuleSaveResult }>({
-        mutation: SAVE_INTERNAL_DTRACK_COMPONENT_RULES,
-        variables: { name: of.name, rules },
-        fetchPolicy: 'no-cache'
-    })
+    const resp = await sendOrWithoutAdditiveFields(SAVE_INTERNAL_DTRACK_COMPONENT_RULES,
+        mutation => graphqlClient.mutate<{ saveInternalDtrackComponentRules: DtrackComponentRuleSaveResult }>({
+            mutation,
+            variables: { name: of.name, rules },
+            fetchPolicy: 'no-cache'
+        }))
     return resp.data!.saveInternalDtrackComponentRules
 }

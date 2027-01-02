@@ -51,6 +51,8 @@ export interface DtrackComponentRuleSet {
     groupsFailing: number
     /** not among groups */
     groupsAtRest: number
+    /** packages the instance is not sent; not there from a backend that does not say it */
+    packagesNotSent?: number
     dataLoading: boolean
     waitingSince: string | null
     usedWork: number
@@ -84,6 +86,7 @@ export interface DtrackComponentRuleSaveResult {
 const RULE_SET_FIELDS = `
     revision unreadable lastUpdated maxRules lastError appliedAt groups groupsNotJudged groupsFailing groupsAtRest dataLoading waitingSince
     usedWork maxWork usedWorkPerVulnerability maxWorkPerVulnerability
+    packagesNotSent #additive-field
     rules { id name description expression violationType status syncState refusal followsCpe work workPerVulnerability workPart }
 `
 
@@ -233,6 +236,7 @@ export const RULE_EXAMPLES: { text: string, expression: string }[] = [
 ]
 
 const number = (n: number) => n.toLocaleString('en-US')
+const packagesText = (n: number) => n === 1 ? '1 package' : `${number(n)} packages`
 
 const isActive = (rule: DtrackComponentRule) => rule.status === 'ACTIVE'
 /** The state of a rule that is neither switched off nor refused is that of the whole set. */
@@ -248,10 +252,10 @@ export function isRuleSetSettling (set: DtrackComponentRuleSet): boolean {
     return set.rules.some(r => ['PENDING', 'FAILED', 'REEVALUATING', 'EVALUATION_FAILING'].includes(r.syncState))
 }
 
-/** Green only when nothing is missing: with groups that are not read at present the rules are not in effect for all. */
+/** Green only when nothing is missing: with groups that are not read at present, or packages that are not sent, the rules are not in effect for all. */
 export function ruleStateTagType (rule: DtrackComponentRule, set: DtrackComponentRuleSet): 'success' | 'error' | 'default' | 'warning' {
     switch (rule.syncState) {
-    case 'IN_EFFECT': return set.groupsAtRest > 0 ? 'warning' : 'success'
+    case 'IN_EFFECT': return set.groupsAtRest > 0 || set.packagesNotSent ? 'warning' : 'success'
     case 'FAILED': case 'REFUSED': case 'EVALUATION_FAILING': return 'error'
     case 'DISABLED': return 'default'
     default: return 'warning'
@@ -278,7 +282,7 @@ export function ruleStateText (rule: DtrackComponentRule, set: DtrackComponentRu
             + `${number(set.groupsNotJudged)} of ${number(set.groups)} groups of packages. Releases show the earlier result for those.`,
         ...(set.waitingSince ? [`The one waiting longest was sent ${formatTime(set.waitingSince)}.`] : []), ...addedTexts(set)].join(' ')
     case 'EVALUATION_FAILING': return [failingText(set), ...addedTexts(set)].join(' ')
-    case 'IN_EFFECT': return ['In effect.', ...addedTexts(set)].join(' ')
+    case 'IN_EFFECT': return [set.packagesNotSent ? `In effect, except for ${packagesText(set.packagesNotSent)}.` : 'In effect.', ...addedTexts(set)].join(' ')
     // a state this build has no text for is shown by its name
     default: return rule.syncState
     }
@@ -320,6 +324,10 @@ function addedTexts (set: DtrackComponentRuleSet): string[] {
     if (set.groupsAtRest > 0) {
         added.push(`${set.groupsAtRest === 1 ? '1 group of packages is' : `${number(set.groupsAtRest)} groups of packages are`} not read at `
             + 'present; the findings state of their organization says why.')
+    }
+    if (set.packagesNotSent) {
+        added.push(`${packagesText(set.packagesNotSent)} ${set.packagesNotSent === 1 ? 'is' : 'are'} not sent to this Dependency-Track, `
+            + `so no rule is evaluated for ${set.packagesNotSent === 1 ? 'it' : 'them'}. The scan status of an SBOM names its own.`)
     }
     return added
 }

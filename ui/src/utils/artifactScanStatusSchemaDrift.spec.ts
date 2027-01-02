@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { print, validate, type GraphQLSchema } from 'graphql'
 import { ARTIFACT_SCAN_STATUS_QUERY, REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION } from './artifactScanStatus'
-import { withoutAdditiveFields } from './graphqlDriftFallback'
+import { withoutAdditiveFields, withoutNewestTier } from './graphqlDriftFallback'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 // TPF-122 (architecture-3 section 5, row 23): the scan-status document against both schemas.
@@ -13,10 +13,13 @@ describe('artifactScanStatus document vs the CE mirror schema (in-repo, always r
     it('(a) validates against the CE mirror, without the two fields a server can lack', () => {
         expect(validate(ceSchema, withoutAdditiveFields(ARTIFACT_SCAN_STATUS_QUERY)).map(e => e.message)).toEqual([])
     })
-    it('the two fields are all that the shorter document leaves out', () => {
+    it('these fields are all that the shorter documents leave out', () => {
         for (const doc of [ARTIFACT_SCAN_STATUS_QUERY, REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION]) {
             expect(print(doc)).toMatch(/presentTargetRead\s+presentTargetWaiting/)
-            expect(print(withoutAdditiveFields(doc))).toBe(print(doc).replace(/\s+presentTargetRead\s+presentTargetWaiting/, ''))
+            const older = print(doc).replace(/\s+componentsNotScannedCount\s+componentsPartlyLookedUpCount\s+componentsNotScannedTruncated\s+componentsNotScanned \{[^}]*\}/, '')
+            expect(older).not.toBe(print(doc))
+            expect(print(withoutNewestTier(doc))).toBe(older)
+            expect(print(withoutAdditiveFields(doc))).toBe(older.replace(/\s+presentTargetRead\s+presentTargetWaiting/, ''))
         }
     })
 })

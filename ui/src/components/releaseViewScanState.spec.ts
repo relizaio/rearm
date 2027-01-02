@@ -34,6 +34,19 @@ describe('ReleaseView reads the not-scannable marker (TPF-127)', () => {
         expect(pill).toContain("'data-testid': pill.testId")
     })
 
+    it('the pill of an SBOM with components that were not scanned opens the scan status, where the server has one', () => {
+        const pill = fn('renderDtrackPill')
+        expect(pill).toContain('pill.testId !== NOT_SCANNED_PILL_ID || scanStatusSupported.value === false) return tag')
+        expect(pill).toContain("h('button', { type: 'button'")
+        expect(pill).toContain('onClick: () => openScanStatusModal(row)')
+    })
+
+    it('the release header and the rows of a product say how many components were not scanned', () => {
+        expect(template).toContain('<span v-if="releaseNotScannedNote(updatedRelease)" :title="releaseNotScannedNote(updatedRelease)?.title" data-testid="release-not-scanned-note"')
+        expect(count(source, 'const notScanned = releaseNotScannedNote(child)')).toBe(1)
+        expect(count(source, 'if (notScanned) els.push(renderNotScannedNote(notScanned))')).toBe(1)
+    })
+
     it('(b) the circles are gated off for a marked artifact', () => {
         for (const name of ['renderArtifactVulnerabilitiesColumn', 'renderArtifactViolationsColumn']) {
             expect(count(fn(name), 'row.metrics.firstScanned && !row.metrics.notScannable')).toBe(1)

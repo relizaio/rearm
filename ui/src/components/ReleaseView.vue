@@ -1733,6 +1733,7 @@
                                 @click="recomputeFindings">
                                 <Refresh/>
                             </Icon>
+                            <span v-if="releaseNotScannedNote(updatedRelease)" :title="releaseNotScannedNote(updatedRelease)?.title" data-testid="release-not-scanned-note" :style="NOT_SCANNED_NOTE_STYLE">{{ releaseNotScannedNote(updatedRelease)?.label }}</span>
                         </n-space>
                     </n-gi>
                     <n-gi span="1">
@@ -3110,7 +3111,9 @@ import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService
 import type { FindingSortKey } from '@/utils/metrics'
 import { cvssBandOf, cvssPillOf, epssPillOf } from '@/utils/vulnScoreDisplay'
 import { scanIncompleteTitle, withIncompleteScanReasons } from '@/utils/incompleteScan'
-import { getReleaseScanStatus, isDtrackConfiguredForOrg, ownFileNotScanned, hasPendingStatuses, dtrackPillOf, notProcessedPillOf, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
+import { releaseNotScannedNote } from '@/utils/componentsNotScanned'
+import { NOT_SCANNED_NOTE_STYLE, renderNotScannedNote } from '@/utils/releaseScanCells'
+import { getReleaseScanStatus, isDtrackConfiguredForOrg, NOT_SCANNED_PILL_ID, ownFileNotScanned, hasPendingStatuses, dtrackPillOf, notProcessedPillOf, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
 import { withSbomReconcileStatus, sbomReconcileTag, reconcileLeftOutText, hasStoppedWaiting, msUntilNextTry } from '@/utils/sbomReconcileStatus'
 import { dtrackProjectOf, dtrackScanStateOf } from '@/utils/dtrackScanState'
 import { resolveApprovalRoles } from '@/utils/approvalRoles'
@@ -9515,7 +9518,10 @@ function renderChildScanStatusBadge (status: ReleaseScanStatus): any {
 
 function renderDtrackPill (row: any): any {
     const pill = row.notProcessedPill ?? dtrackPillOf(row, dtrackConfigured.value, updatedRelease.value?.lifecycle)
-    return h(NTag, { type: pill.type, size: 'small', round: true, title: pill.title, 'data-testid': pill.testId }, () => pill.label)
+    const tag = h(NTag, { type: pill.type, size: 'small', round: true, title: pill.title, 'data-testid': pill.testId }, () => pill.label)
+    if (pill.testId !== NOT_SCANNED_PILL_ID || scanStatusSupported.value === false) return tag
+    // the panel names the components
+    return h('button', { type: 'button', style: 'padding: 0; border: 0; background: none; font: inherit; cursor: pointer;', onClick: () => openScanStatusModal(row) }, tag)
 }
 
 /**
@@ -9850,6 +9856,8 @@ const parentReleaseTableFields: ComputedRef<DataTableColumns<any>> = computed(()
                 const lowEl = h('div', {title: 'Low Severity Vulnerabilities', class: 'circle', style: `background: ${constants.VulnerabilityColors.LOW}; cursor: pointer;`, onClick: () => viewDetailedVulnerabilitiesForRelease(row.release, 'LOW', ['Vulnerability', 'Weakness'])}, child.metrics.low)
                 const unassignedEl = h('div', {title: 'Vulnerabilities with Unassigned Severity', class: 'circle', style: `background: ${constants.VulnerabilityColors.UNASSIGNED}; cursor: pointer;`, onClick: () => viewDetailedVulnerabilitiesForRelease(row.release, 'UNASSIGNED', ['Vulnerability', 'Weakness'])}, child.metrics.unassigned)
                 els = [h(NSpace, {size: 1}, () => [criticalEl, highEl, medEl, lowEl, unassignedEl])]
+                const notScanned = releaseNotScannedNote(child)
+                if (notScanned) els.push(renderNotScannedNote(notScanned))
             }
             if (!els.length) els = [h('div'), 'N/A']
             return els

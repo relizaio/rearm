@@ -1,7 +1,8 @@
 import gql from 'graphql-tag'
 import graphqlClient from './graphql'
 import { holdsDocuments, isDocumentComponent } from './agentDocumentsView'
-import { notScannableReleaseTitle, notScannableCountLabel, notScannableTitle, type ArtifactNotScannable } from './artifactScanStatus'
+import { notScannableReleaseTitle, notScannableCountLabel, notScannableTitle, scannedLabel, type ArtifactNotScannable } from './artifactScanStatus'
+import { notScannedTitle } from './componentsNotScanned'
 import { dtrackScanStateOf } from './dtrackScanState'
 import { SCAN_PENDING, scanIncompleteBadge, scanIncompleteLabel, scanIncompleteTitle } from './incompleteScan'
 import { hasStoppedWaiting, isSbomNotProcessed, msUntilNextTry, sbomFailureHoldsScan } from './sbomReconcileStatus'
@@ -358,6 +359,9 @@ export function notProcessedPillOf (release: any, artifact: any): DtrackPill | n
     }
 }
 
+/** The pill of a scanned SBOM with components that were not scanned: it opens the list of them. */
+export const NOT_SCANNED_PILL_ID = 'artifact-components-not-scanned'
+
 /** What the Dependency-Track pill of an artifact says, by its scanState. */
 export function dtrackPillOf (artifact: any, dtrackConfigured: boolean, releaseLifecycle?: string): DtrackPill {
     if (!dtrackConfigured) {
@@ -382,8 +386,15 @@ export function dtrackPillOf (artifact: any, dtrackConfigured: boolean, releaseL
         return { type: 'default', label: 'No scannable components', title: notScannableTitle(m.notScannable), testId: 'artifact-not-scannable' }
     case 'SCAN_INCOMPLETE':
         return { type: 'warning', label: scanIncompleteLabel(m.scanIncomplete), title: scanIncompleteTitle(m.scanIncomplete), testId: 'artifact-scan-incomplete' }
-    case 'SCANNED':
-        return { type: 'success', label: 'Scan done', title: 'Dependency-Track scan complete' }
+    case 'SCANNED': {
+        const left = m.componentsNotScanned
+        return {
+            type: left?.notScanned ? 'warning' : 'success',
+            label: scannedLabel(left?.notScanned, 'Scan done'),
+            title: ['Dependency-Track scan complete', notScannedTitle(left)].filter(t => t).join('. '),
+            ...(left?.notScanned ? { testId: NOT_SCANNED_PILL_ID } : {})
+        }
+    }
     case 'SUBMITTED':
         return { type: 'warning', label: 'Scanning…', title: 'Submitted to Dependency-Track, awaiting scan results' }
     default:

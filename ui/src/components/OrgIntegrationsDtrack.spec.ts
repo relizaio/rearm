@@ -61,6 +61,8 @@ let moveCheck: any
 let kinds: any
 /** the batches at rest; an Error is a failed query */
 let batches: any
+/** how many components are not sent; an Error is a failed query, by default as of a backend that does not say it */
+let notScanned: any
 /** the package exclusions; an Error is a refused query, by default as of a backend without them */
 let exclusions: any
 /** the entries of that list by package URL, likewise */
@@ -86,6 +88,7 @@ beforeEach(() => {
     moveCheck = new Error('Validation error')
     kinds = []
     batches = []
+    notScanned = new Error('Validation error')
     exclusions = new Error('Validation error: packageExclusions')
     patterns = new Error('Validation error')
     query.mockImplementation(async (o: any) => {
@@ -105,6 +108,9 @@ beforeEach(() => {
         case 'dependencyTrackBucketsAtRest':
             if (batches instanceof Error) throw batches
             return { data: { dependencyTrackBucketsAtRest: await batches } }
+        case 'dependencyTrackComponentsNotScanned':
+            if (notScanned instanceof Error) throw notScanned
+            return { data: { dependencyTrackComponentsNotScanned: await notScanned } }
         case 'packagePatterns':
             if (patterns instanceof Error) throw patterns
             return { data: { packagePatterns: patterns } }
@@ -777,6 +783,53 @@ describe('the Dependency-Track form', () => {
     })
 })
 
+describe('how many components of the organization are not scanned', () => {
+    const LINE = '[data-testid="dtrack-components-not-scanned"]'
+    const LOAD_ERROR = '[data-testid="dtrack-components-not-scanned-load-error"]'
+    const reads = () => query.mock.calls.filter(c => operation(c[0]) === 'dependencyTrackComponentsNotScanned').map(c => c[0])
+    const COUNTS = { notScanned: 3, partlyLookedUp: 1, oldest: '2026-12-20T10:00:00Z' }
+
+    it.each([['the internal', INTERNAL], ['an external', EXTERNAL]])('is said to an administrator with %s Dependency-Track', async (_name, served) => {
+        notScanned = COUNTS
+        const { card } = await mountCard(served)
+        expect(reads()).toMatchObject([{ variables: { org: ORG }, fetchPolicy: 'no-cache' }])
+        expect(card().find(LINE).text()).toMatch(/^3 components of this organization are not scanned by Dependency-Track\. 1 component is looked up without part of its data\./)
+        expect(card().find(LOAD_ERROR).exists()).toBe(false)
+    })
+
+    it('is not said when every component is sent, nor asked for somebody else or without a Dependency-Track', async () => {
+        notScanned = { notScanned: 0, partlyLookedUp: 0, oldest: null }
+        expect((await mountCard(INTERNAL)).card().find(LINE).exists()).toBe(false)
+        query.mockClear()
+        notScanned = COUNTS
+        expect((await mountCard(INTERNAL, { isOrgAdmin: false })).card().find(LINE).exists()).toBe(false)
+        expect((await mountCard(NONE)).card().find(LINE).exists()).toBe(false)
+        expect(reads()).toHaveLength(0)
+    })
+
+    it('nothing for a backend without it, and an error when it could not be read', async () => {
+        notScanned = Object.assign(new Error('Validation error'), { errors: [{ message: 'Validation error', extensions: { classification: 'ValidationError' } }] })
+        const older = (await mountCard(INTERNAL)).card()
+        expect([older.find(LINE).exists(), older.find(LOAD_ERROR).exists()]).toEqual([false, false])
+        notScanned = new Error('down')
+        const { card } = await mountCard(INTERNAL)
+        expect(card().find(LINE).exists()).toBe(false)
+        expect(card().find(LOAD_ERROR).text()).toBe('It could not be read how many components Dependency-Track is not sent.')
+    })
+
+    it('an answer for another organization is not shown', async () => {
+        let settle: (v: any) => void = () => undefined
+        notScanned = new Promise(resolve => { settle = resolve })
+        const { page, card } = await mountCard(INTERNAL)
+        notScanned = { notScanned: 0, partlyLookedUp: 0, oldest: null }
+        await page.setProps({ orguuid: 'second' })
+        await flushPromises()
+        settle(COUNTS)
+        await flushPromises()
+        expect(card().find(LINE).exists()).toBe(false)
+    })
+})
+
 describe('batches of packages at rest, for the administrators of the organization', () => {
     const LIST = '[data-testid="dtrack-batches-at-rest"]'
     const LOAD_ERROR = '[data-testid="dtrack-batches-load-error"]'
@@ -814,10 +867,10 @@ describe('batches of packages at rest, for the administrators of the organizatio
     })
 
     it('one with a reason that this UI does not know is listed with a neutral text', async () => {
-        batches = [batch(9, 'RUN_NOT_COMPLETED')]
+        batches = [batch(9, 'A_LATER_REASON')]
         const { card } = await mountCard(INTERNAL)
-        expect(text(card().find('[data-testid="dtrack-batches-RUN_NOT_COMPLETED"]')))
-            .toMatch(/^At rest for a reason this page does not describe \(RUN_NOT_COMPLETED\)\s*The backend log names these batches and says more\.\s*Batch 9:/)
+        expect(text(card().find('[data-testid="dtrack-batches-A_LATER_REASON"]')))
+            .toMatch(/^At rest for a reason this page does not describe \(A_LATER_REASON\)\s*The backend log names these batches and says more\.\s*Batch 9:/)
     })
 
     it('Refresh reads the list again', async () => {

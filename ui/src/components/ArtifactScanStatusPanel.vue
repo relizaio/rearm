@@ -15,6 +15,7 @@
                 <n-tag :type="line.tone" size="small" round>{{ line.label }}</n-tag>
                 <span data-testid="artifact-scan-status-state-text">{{ line.text }}</span>
             </div>
+            <components-not-scanned :status="status" />
             <div data-testid="artifact-scan-status-candidate" :data-candidate="String(status.inCandidateSet)">
                 Fan-out candidate: {{ candidate.flag }}<span class="subtle"> ({{ candidate.rule }})</span>
             </div>
@@ -54,6 +55,7 @@ import type { Ref } from 'vue'
 import { NAlert, NButton, NDataTable, NIcon, NSpin, NTag, NText } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { Clipboard } from '@vicons/tabler'
+import ComponentsNotScanned from '@/components/ComponentsNotScanned.vue'
 import { copyToClipboard } from '@/utils/uuidCopyColumn'
 import type { NotifyFn } from '@/utils/uuidCopyColumn'
 import { extractError } from '@/utils/notificationsCommon'

@@ -4,6 +4,7 @@
 // badge and no vulnerability or policy circles -- while a software release keeps both.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { resetNewestTierForTests, withoutNewestTier } from '@/utils/graphqlDriftFallback'
 
 // By kind, with the metrics a round stored before RD4-11 (the no-BOM anchor), as a server without the
 // NOT_APPLICABLE answer serves them: the kind alone must hide them.
@@ -116,6 +117,7 @@ describe('MostRecentReleasesWidget not-scannable state (TPF-127)', () => {
         commit.mockClear()
         state.artifactScanStateSupported = true
         state.releaseBomScanSupported = true
+        resetNewestTierForTests()
     })
 
     it('(a) sends the full documents first', async () => {
@@ -145,21 +147,19 @@ describe('MostRecentReleasesWidget not-scannable state (TPF-127)', () => {
     }
 
     it.each(TRIPLES)('(b) %s: one drift, then the document without bomScan; B committed once after it answered', async (_n, props, full, withoutBomScan) => {
-        driftThenServe(1, fourRows())
+        driftThenServe(2, fourRows())
         const lis = await mountRows(props)
         const calls = releaseCalls()
-        expect(calls).toHaveLength(2)
-        expect(calls[0].query).toBe(full)
-        expect(calls[1].query).toBe(withoutBomScan)
+        expect(calls.map((c: any) => c.query)).toEqual([full, withoutNewestTier(full), withoutNewestTier(withoutBomScan)])
         expect(commit).toHaveBeenCalledTimes(1)
         expect(commit).toHaveBeenCalledWith('SET_RELEASE_BOM_SCAN_SUPPORTED', false)
         expect(lis).toHaveLength(4)
     })
 
     it.each(TRIPLES)('(b1) %s: drift, drift, then the core; B then A committed', async (_n, props, full, withoutBomScan, core) => {
-        driftThenServe(2, fourRows())
+        driftThenServe(3, fourRows())
         const lis = await mountRows(props)
-        expect(releaseCalls().map((c: any) => c.query)).toEqual([full, withoutBomScan, core])
+        expect(releaseCalls().map((c: any) => c.query)).toEqual([full, withoutNewestTier(full), withoutNewestTier(withoutBomScan), core])
         expect(commit.mock.calls).toEqual([['SET_RELEASE_BOM_SCAN_SUPPORTED', false], ['SET_ARTIFACT_SCAN_STATE_SUPPORTED', false]])
         expect(lis).toHaveLength(4)
     })
@@ -169,7 +169,7 @@ describe('MostRecentReleasesWidget not-scannable state (TPF-127)', () => {
         answering([row('r1', [])])
         await mountRows(props)
         expect(releaseCalls()).toHaveLength(1)
-        expect(releaseCalls()[0].query).toBe(withoutBomScan)
+        expect(releaseCalls()[0].query).toBe(withoutNewestTier(withoutBomScan))
         expect(commit).not.toHaveBeenCalled()
     })
 
@@ -180,6 +180,17 @@ describe('MostRecentReleasesWidget not-scannable state (TPF-127)', () => {
         expect(releaseCalls()).toHaveLength(1)
         expect(releaseCalls()[0].query).toBe(core)
         expect(commit).not.toHaveBeenCalled()
+    })
+
+    it('a release with components that were not scanned keeps its numbers and says how many', async () => {
+        const metrics = (notScanned: number) => ({ ...ANCHORED, critical: 1, componentsNotScanned: { notScanned, partlyLookedUp: 1 } })
+        answering([row('r1', [scannedBom], metrics(2)), row('r2', [scannedBom], metrics(0))])
+        const [left, full] = await mountRows()
+        const note = (li: any) => li.findAll('[data-testid="release-not-scanned-note"]')
+        expect(left.findAll('.circle')).toHaveLength(8)
+        expect(note(left).map((n: any) => n.text())).toEqual(['2 components not scanned'])
+        expect(note(left)[0].attributes('title')).toContain('Findings of them can be missing')
+        expect(note(full)).toHaveLength(0)
     })
 
     it('(c) an all-marked anchored release reads zeros with the note; before the anchor, Scan pending', async () => {

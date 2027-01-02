@@ -34,7 +34,8 @@ const examples = arrayLines('const baseExampleDocs')
     .map(l => l.slice(1, -1).replace(/\\'/g, '\''))
 
 const BOM_SCAN_NAMES = ['release.bomScanState', 'release.scannableBoms', 'release.notScannableBoms', 'release.notScannableReasons']
-const REASONS = ['NO_COMPONENTS', 'ONLY_ROOT', 'ALL_TERMINAL', 'NO_PURL_OR_CPE']
+const COMPONENT_COUNTS = ['release.componentsNotScanned', 'release.componentsPartlyLookedUp']
+const REASONS = ['NO_COMPONENTS', 'ONLY_ROOT', 'ALL_TERMINAL', 'NO_PURL_OR_CPE', 'ALL_LEFT_OUT']
 
 /** Whether every item occurs in text, each after the one before it. */
 function inOrder (text: string, items: readonly string[]): boolean {
@@ -56,6 +57,7 @@ describe('the CEL help popover', () => {
             'release.unassignedVulns', 'release.securityViolations', 'release.operationalViolations',
             'release.licenseViolations',
             'release.bomScanState', 'release.scannableBoms', 'release.notScannableBoms', 'release.notScannableReasons',
+            'release.componentsNotScanned', 'release.componentsPartlyLookedUp',
             'release.approvals', 'release.anyApproved', 'release.anyDisapproved', 'release.component',
             'release.dependencies', 'release.dependencies[].lifecycle', 'release.dependencies[].maturity',
             'release.dependencies[].supported', 'release.dependencies[].specification',
@@ -81,9 +83,9 @@ describe('the CEL help popover', () => {
         expect(names.filter(n => n === name)).toHaveLength(1)
     })
 
-    it('puts the four BOM scan rows between release.licenseViolations and release.approvals', () => {
+    it('puts the four BOM scan rows and the two counts of components between release.licenseViolations and release.approvals', () => {
         const at = names.indexOf('release.licenseViolations')
-        expect(names.slice(at, at + 6)).toEqual(['release.licenseViolations', ...BOM_SCAN_NAMES, 'release.approvals'])
+        expect(names.slice(at, at + 8)).toEqual(['release.licenseViolations', ...BOM_SCAN_NAMES, ...COMPONENT_COUNTS, 'release.approvals'])
     })
 
     it('describes the states, the reasons, the pairing and the creation answer', () => {
@@ -94,12 +96,24 @@ describe('the CEL help popover', () => {
         expect(descOf('release.scannableBoms')).toContain('refuses creation')
     })
 
-    it('lists the three BOM scan examples right after the firstScanned example', () => {
+    it('says what the two counts of components mean, and who can raise the second', () => {
+        const notScanned = descOf('release.componentsNotScanned')
+        expect(notScanned).toContain('The release still reads firstScanned true')
+        expect(notScanned).toContain('for a product over its releases')
+        expect(descOf('release.componentsPartlyLookedUp')).toContain('Any SBOM of the organization that adds a CPE to a package can raise it '
+            + 'for every release with this package, of every team')
+        // an example must not lead to a rule that another team can make fail
+        expect(examples.filter(e => e.includes('release.componentsNotScanned == 0'))).toHaveLength(1)
+        expect(examples.filter(e => e.includes('componentsPartlyLookedUp'))).toEqual([])
+    })
+
+    it('lists the BOM scan examples right after the firstScanned example', () => {
         const at = examples.findIndex(e => e.includes('release.firstScanned == true'))
         expect(at).toBeGreaterThanOrEqual(0)
-        expect(examples.slice(at + 1, at + 4)).toEqual([
+        expect(examples.slice(at + 1, at + 5)).toEqual([
             'release.bomScanState == "ALL_NOT_SCANNABLE"',
             'release.scannableBoms >= 1',
+            'release.firstScanned == true && release.scannableBoms >= 1 && release.componentsNotScanned == 0 && release.criticalVulns == 0',
             'release.bomScanState == "ALL_NOT_SCANNABLE" && !("NO_COMPONENTS" in release.notScannableReasons)'
         ])
     })
@@ -123,6 +137,12 @@ describe('the docs pages list the same BOM scan inputs', () => {
         expect(at).toEqual([...at].sort((a, b) => a - b))
         expect(inOrder(rowOf('release.bomScanState')[0], BOM_SCAN_STATES)).toBe(true)
         expect(inOrder(rowOf('release.notScannableReasons')[0], REASONS)).toBe(true)
+    })
+
+    it('both pages list the two counts of components', () => {
+        for (const page of ['githubValidate.md', 'githubActionsTriggers.md']) {
+            for (const name of COMPONENT_COUNTS) expect(doc(page), `${page} ${name}`).toContain(`\`${name}\``)
+        }
     })
 
     it('githubActionsTriggers.md has one line with the inputs, the states and the reasons, each in order', () => {

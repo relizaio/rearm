@@ -63,10 +63,10 @@ describe('fetchUnderlyingArtifacts', () => {
     })
 
     it('falls back to the core twin on a schema-drift refusal, as the release documents do', async () => {
-        query.mockRejectedValueOnce(drift())
+        query.mockRejectedValueOnce(drift()).mockRejectedValueOnce(drift())
         query.mockResolvedValueOnce({ data: { release: { uuid: 'r1', parentReleases: [] } } })
         await store.dispatch('fetchUnderlyingArtifacts', { release: 'r1', org: 'O' })
-        expect(query.mock.calls[1][0].query).toBe(graphqlQueries.UnderlyingArtifactsGqlCore)
+        expect(query.mock.calls[2][0].query).toBe(graphqlQueries.UnderlyingArtifactsGqlCore)
         expect(validate(ceSchema, graphqlQueries.UnderlyingArtifactsGqlCore).map((e) => e.message)).toEqual([])
     })
 })

@@ -68,7 +68,7 @@
                             :title="getPendingStatus(rel).title"
                             :style="{ display: 'inline-block', padding: '2px 10px', borderRadius: '12px', color: 'white', fontSize: '0.8em', whiteSpace: 'nowrap', flexShrink: 0, background: scanBadgeBackground(getPendingStatus(rel)) }"
                         >{{ getPendingStatus(rel).label }}</span>
-                        <n-space :size="1" v-else-if="getPendingStatus(rel).kind === 'ready' && rel.metrics?.lastScanned" style="flex-shrink: 0;">
+                        <n-space :size="1" v-else-if="getPendingStatus(rel).kind === 'ready' && rel.metrics?.lastScanned">
                             <span title="Critical Severity Vulnerabilities" class="circle" :style="{ background: constants.VulnerabilityColors.CRITICAL, cursor: 'pointer' }" @click="openVulnModal(rel, 'CRITICAL', ['Vulnerability', 'Weakness'])">{{ rel.metrics.critical }}</span>
                             <span title="High Severity Vulnerabilities" class="circle" :style="{ background: constants.VulnerabilityColors.HIGH, cursor: 'pointer' }" @click="openVulnModal(rel, 'HIGH', ['Vulnerability', 'Weakness'])">{{ rel.metrics.high }}</span>
                             <span title="Medium Severity Vulnerabilities" class="circle" :style="{ background: constants.VulnerabilityColors.MEDIUM, cursor: 'pointer' }" @click="openVulnModal(rel, 'MEDIUM', ['Vulnerability', 'Weakness'])">{{ rel.metrics.medium }}</span>
@@ -79,6 +79,7 @@
                             <span title="Security Policy Violations" class="circle" :style="{ background: constants.ViolationColors.SECURITY, cursor: 'pointer' }" @click="openVulnModal(rel, '', 'Violation')">{{ rel.metrics.policyViolationsSecurityTotal }}</span>
                             <span title="Operational Policy Violations" class="circle" :style="{ background: constants.ViolationColors.OPERATIONAL, cursor: 'pointer' }" @click="openVulnModal(rel, '', 'Violation')">{{ rel.metrics.policyViolationsOperationalTotal }}</span>
                             <span v-if="notScannableNote(rel)" :title="notScannableNote(rel)?.title" data-testid="release-not-scannable-note" :style="{ color: NOT_SCANNABLE_GREY, fontSize: '0.8em', whiteSpace: 'nowrap', alignSelf: 'center', marginLeft: '4px' }">{{ notScannableNote(rel)?.label }}</span>
+                            <span v-if="releaseNotScannedNote(rel)" :title="releaseNotScannedNote(rel)?.title" data-testid="release-not-scanned-note" :style="NOT_SCANNED_NOTE_STYLE">{{ releaseNotScannedNote(rel)?.label }}</span>
                         </n-space>
                     </div>
                 </li>
@@ -124,6 +125,8 @@ import { artifactScanStateLatch, releaseBomScanLatch, sendWithLatchedTiers } fro
 import GqlQueries from '@/utils/graphqlQueries'
 import constants from '@/utils/constants'
 import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService'
+import { releaseNotScannedNote } from '@/utils/componentsNotScanned'
+import { NOT_SCANNED_NOTE_STYLE } from '@/utils/releaseScanCells'
 import { isDtrackConfiguredForOrg, getReleaseScanStatus, showsScanBadge, scanBadgeBackground, ownNotScannableNote, NOT_SCANNABLE_GREY, type ReleaseScanStatus, type ReleaseNotScannableNote } from '@/utils/releaseScanStatus'
 import { SOFTWARE_KINDS } from '@/utils/agentDocumentsView'
 import { lifecycleLabel } from '@/utils/lifecycle'

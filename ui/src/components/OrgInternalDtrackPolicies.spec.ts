@@ -161,7 +161,8 @@ describe('who sees no rules', () => {
         expect(byId(w, 'license-policy').exists()).toBe(true)
         expect(byId(w, 'package-rules').exists()).toBe(false)
         await vi.advanceTimersByTimeAsync(60_000)
-        expect(calls(READ)).toHaveLength(1)
+        // with and without the field of a later version, and not again
+        expect(calls(READ)).toHaveLength(2)
         expect(fire).not.toHaveBeenCalled()
     })
 

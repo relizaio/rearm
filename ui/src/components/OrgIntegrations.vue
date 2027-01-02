@@ -177,7 +177,9 @@
                                     <!-- below the row, which is too narrow for them -->
                                     <n-alert v-for="a in scanAlerts" :key="a.kind" class="dtrack-scan-alert" type="warning" :show-icon="false" :data-testid="'dtrack-scan-alert-' + a.kind">{{ a.text }}</n-alert>
                                     <div v-if="scanAlertsError" class="instance-disabled-reason" data-testid="dtrack-scan-alerts-load-error">{{ scanAlertsError }}</div>
-                                    <DtrackBatchesAtRest :batches="batchesAtRest" :loading="batchesLoading" :error="batchesError" @refresh="loadBatches" />
+                                    <div v-if="orgNotScannedText(orgNotScanned)" class="muted-12 dtrack-org-not-scanned" data-testid="dtrack-components-not-scanned">{{ orgNotScannedText(orgNotScanned) }}</div>
+                                    <div v-if="orgNotScannedError" class="instance-disabled-reason" data-testid="dtrack-components-not-scanned-load-error">{{ orgNotScannedError }}</div>
+                                    <DtrackBatchesAtRest :batches="batchesAtRest" :loading="batchesLoading" :error="batchesError" @refresh="refreshBatches" />
                                     <!-- below the row, which is too narrow for them; the line of the members when the license policy cannot be read for editing -->
                                     <OrgInternalDtrackPolicies v-if="orgInstance?.assignment === 'ASSIGNED'" :key="orguuid" class="muted-12"
                                         :org="orguuid" :package-rules="isProEdition(installationType)" @instance="orgInstance = $event" @outdated="loadConfiguredIntegrations(false)">
@@ -232,7 +234,9 @@
                                         </template>
                                         <!-- a backend without the choice: there the delete of the integration is the move -->
                                         <div v-else-if="isDtrackMoveUnsupported && dtrackStatus?.internalState" class="muted-12" data-testid="dtrack-internal-available">{{ INTERNAL_FOLLOWS_TEXT }}</div>
-                                        <DtrackBatchesAtRest :batches="batchesAtRest" :loading="batchesLoading" :error="batchesError" @refresh="loadBatches" />
+                                        <div v-if="orgNotScannedText(orgNotScanned)" class="muted-12 dtrack-org-not-scanned" data-testid="dtrack-components-not-scanned">{{ orgNotScannedText(orgNotScanned) }}</div>
+                                        <div v-if="orgNotScannedError" class="instance-disabled-reason" data-testid="dtrack-components-not-scanned-load-error">{{ orgNotScannedError }}</div>
+                                        <DtrackBatchesAtRest :batches="batchesAtRest" :loading="batchesLoading" :error="batchesError" @refresh="refreshBatches" />
                                         <!-- both can be prepared before the organization uses the internal instance -->
                                         <OrgInternalDtrackPolicies v-if="dtrackStatus?.mode === 'EXTERNAL' && orgInstance?.assignment === 'ASSIGNED'"
                                             :key="orguuid" class="muted-12" :org="orguuid" :package-rules="isProEdition(installationType)"
@@ -940,6 +944,7 @@ import OrgInternalDtrackPolicies from './OrgInternalDtrackPolicies.vue'
 import DtrackBatchesAtRest from './DtrackBatchesAtRest.vue'
 import BearIntegrationDialog from './BearIntegrationDialog.vue'
 import PackageExclusions from './PackageExclusions.vue'
+import { loadOrgComponentsNotScanned, ORG_NOT_SCANNED_LOAD_ERROR, orgNotScannedText, type OrgComponentsNotScanned } from '../utils/componentsNotScanned'
 import { BATCHES_LOAD_ERROR, forceReuploadQuestion, loadBatchesAtRest, type BatchAtRest } from '../utils/incompleteScan'
 import WebhooksOfOrg from './WebhooksOfOrg.vue'
 import OrgGlobalPrValidationRules from './OrgGlobalPrValidationRules.vue'
@@ -2507,7 +2512,7 @@ async function loadConfiguredIntegrations(useCache: boolean) {
     void loadOrgInstance()
     void loadScanAlerts()
     void loadLicensePolicy()
-    void loadBatches()
+    refreshBatches()
     try {
         const resp = await graphqlClient.query({
             query: gql`
@@ -2663,6 +2668,41 @@ async function loadBatches() {
     } finally {
         if (isWanted()) batchesLoading.value = false
     }
+}
+
+// How many components Dependency-Track is not sent, for the same people; undefined from a backend that does not say it.
+const orgNotScanned: Ref<OrgComponentsNotScanned | undefined> = ref()
+const orgNotScannedError = ref('')
+let orgNotScannedOf = ''
+
+async function loadOrgNotScanned() {
+    const isWanted = startRead('notScanned')
+    const org = orguuid.value
+    const mode = dtrackStatus.value?.mode
+    const isAsked = isOrgAdmin.value && (mode === 'INTERNAL' || mode === 'EXTERNAL')
+    // a refresh keeps the numbers until the answer is there
+    if (!isAsked || orgNotScannedOf !== org) {
+        orgNotScanned.value = undefined
+        orgNotScannedError.value = ''
+    }
+    orgNotScannedOf = org
+    if (!isAsked) return
+    try {
+        const answer = await loadOrgComponentsNotScanned(graphqlClient, org)
+        if (!isWanted()) return
+        orgNotScanned.value = answer
+        orgNotScannedError.value = ''
+    } catch (err) {
+        console.error(err)
+        if (!isWanted()) return
+        orgNotScanned.value = undefined
+        orgNotScannedError.value = ORG_NOT_SCANNED_LOAD_ERROR
+    }
+}
+
+function refreshBatches() {
+    void loadBatches()
+    void loadOrgNotScanned()
 }
 
 // The license policy of the internal Dependency-Track that serves the organization: null when none is set, undefined

@@ -384,12 +384,16 @@ CEL expression evaluated server-side at fire time. The result must be a string t
 | `release.bomScanState` | string | `NO_BOMS` / `ALL_SCANNABLE` / `SOME_NOT_SCANNABLE` / `ALL_NOT_SCANNABLE`: how the release's BOMs stand with the scanner. A release whose BOMs are all not scannable still reads `firstScanned` true with zero findings |
 | `release.scannableBoms` | int | Count of BOMs the scanner can read (scanned or still pending) |
 | `release.notScannableBoms` | int | Count of BOMs with no component the scanner could match |
-| `release.notScannableReasons` | list of string | Distinct reasons of those BOMs: `NO_COMPONENTS` / `ONLY_ROOT` / `ALL_TERMINAL` / `NO_PURL_OR_CPE`; empty when none |
+| `release.notScannableReasons` | list of string | Distinct reasons of those BOMs: `NO_COMPONENTS` / `ONLY_ROOT` / `ALL_TERMINAL` / `NO_PURL_OR_CPE` / `ALL_LEFT_OUT`; empty when none |
+| `release.componentsNotScanned` | int | Count of components that were [not scanned by Dependency-Track](/integrations/dtrack#components-that-were-not-scanned), added up over the SBOMs of the release |
+| `release.componentsPartlyLookedUp` | int | Count of components that were looked up without one of their CPEs or without their license as stated. Any SBOM of the organization that adds a CPE to a package can raise it for every release with the package |
 | `release.approvals[uuid]` | string | `APPROVED` / `DISAPPROVED` / `UNSET` per approval entry |
 
 CEL integers are 64-bit, so use `string(release.criticalVulns)` to interpolate counts into a JSON string.
 
 A release with no BOM the scanner can read still reads `release.firstScanned` true; `release.scannableBoms >= 1` requires one, and `release.bomScanState == "ALL_NOT_SCANNABLE"` names a release the scanner could not read at all.
+
+A release with components that were not scanned reads `release.firstScanned` true as well, and findings of these components can be missing from its counts. `release.componentsNotScanned == 0` requires that there are none.
 
 ::: tip Use template buttons
 The trigger form has a **Use template** button next to each field that pre-fills a starting template you can edit. Clicking it overwrites whatever is currently in the field — clear the field first if you want to start fresh, or copy your work elsewhere before refilling.

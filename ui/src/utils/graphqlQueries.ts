@@ -36,6 +36,11 @@ export const CHILD_RELEASE_DELIVERABLE_SCAN_INPUTS_LINE = `variantDetails { uuid
 export const RELEASE_BOM_SCAN_LINE = `bomScan { state scannableBoms notScannableBoms reasons } #additive-field:bomScan`
 export const RELEASE_BOM_SCAN_LIST_LINE = `metrics { bomScan { state scannableBoms notScannableBoms reasons } } #additive-field:bomScan`
 
+// How many components of an SBOM, a release or a product Dependency-Track is not sent, or not in full. A tier of its own, newer
+// than all the others: a server without it is sent the document without this line and keeps what it has (newestTierFirst).
+export const COMPONENTS_NOT_SCANNED_LINE = `componentsNotScanned { notScanned partlyLookedUp } #additive-field:componentsNotScanned`
+export const COMPONENTS_NOT_SCANNED_LIST_LINE = `metrics { componentsNotScanned { notScanned partlyLookedUp } } #additive-field:componentsNotScanned`
+
 const MULTI_RELEASE_GQL_DATA = `
     createdDate
     org
@@ -187,6 +192,7 @@ const BRANCH_RELEASE_LIST_GQL_DATA = `
         policyViolationsLicenseTotal
         policyViolationsOperationalTotal
         ${RELEASE_BOM_SCAN_LINE}
+        ${COMPONENTS_NOT_SCANNED_LINE}
     }
     artifactDetails {
         enrichmentStatus
@@ -594,6 +600,7 @@ const DEPLOYED_RELEASE_DETAILS_GQL_DATA = `
                 policyViolationsLicenseTotal
                 policyViolationsOperationalTotal
                 bomScan { state scannableBoms notScannableBoms reasons }
+                ${COMPONENTS_NOT_SCANNED_LINE}
             }
             artifactDetails {
                 enrichmentStatus
@@ -1357,6 +1364,7 @@ const ARTIFACT_DETAIL_DATA = `
         lastScanned
         firstScanned
         ${ARTIFACT_NOT_SCANNABLE_LINE}
+        ${COMPONENTS_NOT_SCANNED_LINE}
         critical
         high
         medium
@@ -1661,6 +1669,7 @@ const singleReleaseDataNoParent = `
         policyViolationsSecurityTotal
         policyViolationsLicenseTotal
         policyViolationsOperationalTotal
+        ${COMPONENTS_NOT_SCANNED_LINE}
     }
     identifiers {
         idType
@@ -2237,6 +2246,7 @@ const singleReleaseProductNoParent = `
         policyViolationsSecurityTotal
         policyViolationsLicenseTotal
         policyViolationsOperationalTotal
+        ${COMPONENTS_NOT_SCANNED_LINE}
     }
     identifiers {
         idType
@@ -2283,6 +2293,7 @@ const SINGLE_RELEASE_PRODUCT_GQL_DATA = `
                 policyViolationsLicenseTotal
                 policyViolationsOperationalTotal
                 ${RELEASE_BOM_SCAN_LINE}
+                ${COMPONENTS_NOT_SCANNED_LINE}
             }
             tags {
                 key
@@ -2325,6 +2336,7 @@ const SINGLE_RELEASE_PRODUCT_GQL_DATA = `
                         policyViolationsLicenseTotal
                         policyViolationsOperationalTotal
                         ${RELEASE_BOM_SCAN_LINE}
+                        ${COMPONENTS_NOT_SCANNED_LINE}
                     }
                     tags {
                         key
@@ -2632,6 +2644,7 @@ query releasesByDateRange($org: ID!, $startDate: DateTime!, $endDate: DateTime!,
         ${ARTIFACT_NOT_SCANNABLE_LIST_LINE}
         ${ARTIFACT_SCAN_INCOMPLETE_LIST_LINE}
         ${RELEASE_BOM_SCAN_LIST_LINE}
+        ${COMPONENTS_NOT_SCANNED_LIST_LINE}
     }
 }`
 const RELEASES_BY_DATE_RANGE_GQL_CORE = withoutAdditiveFields(RELEASES_BY_DATE_RANGE_GQL)
@@ -2647,6 +2660,7 @@ query latestReleasesOfComponent($componentUuid: ID!, $limit: Int) {
         ${ARTIFACT_NOT_SCANNABLE_LIST_LINE}
         ${ARTIFACT_SCAN_INCOMPLETE_LIST_LINE}
         ${RELEASE_BOM_SCAN_LIST_LINE}
+        ${COMPONENTS_NOT_SCANNED_LIST_LINE}
         branchDetails {
             uuid
             name
@@ -2713,6 +2727,7 @@ query releasesByDateRangeAndPerspective($perspectiveUuid: ID!, $startDate: DateT
         ${ARTIFACT_NOT_SCANNABLE_LIST_LINE}
         ${ARTIFACT_SCAN_INCOMPLETE_LIST_LINE}
         ${RELEASE_BOM_SCAN_LIST_LINE}
+        ${COMPONENTS_NOT_SCANNED_LIST_LINE}
     }
 }`
 const RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL_CORE = withoutAdditiveFields(RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL)

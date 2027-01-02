@@ -371,6 +371,15 @@ describe('dtrackPillOf: one pill per scanState', () => {
         expect(dtrackPillOf(bom({ scanState, ...facts }), true, 'ASSEMBLED')).toMatchObject({ type, label, title })
     })
 
+    it('a scanned SBOM says how many components were not scanned', () => {
+        const pill = (notScanned: number, partlyLookedUp: number) => dtrackPillOf(bom({ scanState: 'SCANNED', componentsNotScanned: { notScanned, partlyLookedUp } }), true)
+        expect(pill(2, 0)).toEqual({ type: 'warning', label: 'Scanned, 2 components not scanned', testId: 'artifact-components-not-scanned',
+            title: 'Dependency-Track scan complete. 2 components of this SBOM are not sent to Dependency-Track, so findings of them can be missing. The scan status lists them.' })
+        // a part that was not sent is in the title only
+        expect(pill(0, 1)).toEqual({ type: 'success', label: 'Scan done', title: 'Dependency-Track scan complete. 1 component was looked up without part of its data. The scan status lists them.' })
+        expect(dtrackPillOf(bom({ scanState: 'SCANNED', componentsNotScanned: null }), true)).toEqual({ type: 'success', label: 'Scan done', title: 'Dependency-Track scan complete' })
+    })
+
     it('names stale data and the next retry of a failed refresh', () => {
         const pill = dtrackPillOf(bom({ scanState: 'FETCH_FAILED', firstScanned: AT, lastScanned: AT, dtrackFetchSkipUntil: AT }), true)
         expect(pill.label).toBe('Scan refresh failed')

@@ -53,6 +53,38 @@ Dependency-Track 5.1 and later say of each vulnerability whether one of the know
 - **What it names.** The mark has no source name. The dialog behind the KEV tag names a source only when a KEV catalog of the organization lists the CVE.
 - **Dependency-Track 4** has no such report. With it, findings are marked from the KEV catalogs only.
 
+## Components that were not scanned
+A component that Dependency-Track could not scan does not hold up the others: ReARM leaves it out and scans the rest. The SBOM and its release then count as scanned, and ReARM says what is missing. This is the same with an internal and with an external Dependency-Track.
+
+**Where it is shown**
+
+- **On an artifact.** The status reads `Scanned, 2 components not scanned`. Click it, or the icon `Explain scan status`, to see the components.
+- **On a release.** `2 components not scanned` stands beside the numbers of vulnerabilities. The number is the sum over the SBOMs of the release; for a product it is the sum over its releases.
+- **On the Integrations page.** An administrator of the organization sees on the Dependency-Track card how many components of the organization are concerned.
+
+**What the scan status lists**
+
+- **Components not scanned by Dependency-Track.** Their vulnerabilities and policy violations can be missing. Findings that were known before stay and are not updated.
+- **Components looked up without part of their data.** They are scanned, without one of their CPEs or without their license as the SBOM states it. What only the missing CPE would find is missing. License policies of Dependency-Track see the missing license only as a text, or not at all.
+
+Each entry gives the reason, and the date since when the component or the part is not sent.
+
+**When it ends**
+
+- ReARM tries an entry with a date one more time by itself, on a later day. After that it is tried again only after an update of Dependency-Track, a move to another one, a change of the license policy or the package rules of an internal Dependency-Track, or when an administrator of the organization clicks `Synchronize D-Track Projects` on the Integrations page.
+- For a component that is not scanned at all, it also ends with a new version of the SBOM that no longer has the component, or has it under a corrected package URL or CPE.
+- An entry without a date is about data that ReARM does not send, for example a CPE that names no product. It is not tried again.
+
+An SBOM of which none of the components could be looked up shows `No scannable components`.
+
+A ReARM rule can read both numbers: `release.componentsNotScanned` and `release.componentsPartlyLookedUp`. To approve a release only when all its components were scanned, add `release.componentsNotScanned == 0` beside `release.firstScanned == true`. Think twice before a rule requires `release.componentsPartlyLookedUp == 0`: any SBOM of the organization that adds a CPE to a package can raise this number for every release with the package, of every team.
+
+### When Dependency-Track does not finish
+ReARM sends components in batches. When Dependency-Track does not finish processing a batch, and ReARM cannot tell which component is the cause, the SBOMs with components of the batch show `Scan incomplete`, and the Integrations page lists the batch for the administrators of the organization.
+
+- **Dependency-Track does not finish processing the batch.** ReARM sends it again every hour.
+- **Dependency-Track has been processing the batch for more than a day.** ReARM sends nothing more of it until Dependency-Track has finished, and asks once an hour whether it has. If it does not finish, ask the administrator of Dependency-Track: a restart ends it.
+
 ## Internal Dependency-Track
 A ReARM installation can run its own Dependency-Track 5 next to ReARM and manage it. It is off by default, and it is turned on by whoever deploys ReARM, for the whole installation:
 
