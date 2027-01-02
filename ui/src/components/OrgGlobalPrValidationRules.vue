@@ -95,14 +95,18 @@ const draft = reactive({
 
 const editorTitle = computed(() => editingIndex.value === null ? 'Add rule' : 'Edit rule')
 
+// Only such an integration can be chosen, and a rule on any other one is skipped.
+const canValidate = (x: any) => x.type === 'GITHUB' && (x.capabilities || []).includes('PR_VALIDATE')
+
 const validationIntegrationsForSelect = computed(() => ciIntegrations.value
-    .filter((x: any) => x.type === 'GITHUB' && (x.capabilities || []).includes('PR_VALIDATE'))
+    .filter(canValidate)
     .map((x: any) => ({ label: x.note || x.identifier || x.uuid, value: x.uuid })))
 
 const integrationLabel = (uuid: string) => {
     if (!uuid) return '—'
     const found = ciIntegrations.value.find((x: any) => x.uuid === uuid)
-    return found ? (found.note || found.identifier || uuid) : uuid + ' (missing)'
+    if (!found) return uuid + ' (missing)'
+    return (found.note || found.identifier || uuid) + (canValidate(found) ? '' : ' (no PR Validate, rule is skipped)')
 }
 
 const canSave = computed(() => !!(draft.name && draft.uriPattern && draft.integration && draft.schedule))

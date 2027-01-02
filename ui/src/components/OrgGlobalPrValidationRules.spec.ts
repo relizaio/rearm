@@ -17,11 +17,11 @@ const schemaDir = join(process.cwd(), '../backend/src/main/resources/schema')
 const schema = buildSchema(readdirSync(schemaDir).filter((f) => f.endsWith('.graphqls')).sort()
     .map((f) => readFileSync(join(schemaDir, f), 'utf8')).join('\n'))
 
-const server = vi.hoisted(() => ({ rules: [] as any[], sent: [] as any[], fail: null as string | null, wait: null as Promise<void> | null }))
+const server = vi.hoisted(() => ({ integrations: [] as any[], rules: [] as any[], sent: [] as any[], fail: null as string | null, wait: null as Promise<void> | null }))
 const notification = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 
 const rootValue = {
-    ciIntegrations: () => [{ uuid: 'integration-1', identifier: 'TRIGGER_1', org: 'org-1', isEnabled: true, type: 'GITHUB', note: 'GitHub', capabilities: ['PR_VALIDATE'] }],
+    ciIntegrations: () => server.integrations,
     organizations: () => [
         { uuid: 'org-0', globalPrValidationTriggerRules: [] },
         { uuid: 'org-1', globalPrValidationTriggerRules: server.rules }
@@ -53,6 +53,10 @@ vi.mock('naive-ui', async (original) => ({ ...await original<any>(), useNotifica
 const { default: Store } = await import('../store')
 const { default: OrgGlobalPrValidationRules } = await import('./OrgGlobalPrValidationRules.vue')
 
+/** An integration that can validate pull requests, unless told otherwise. */
+const integration = (uuid: string, note: string, other = {}) =>
+    ({ uuid, identifier: `TRIGGER_${uuid}`, org: 'org-1', isEnabled: true, type: 'GITHUB', note, capabilities: ['PR_VALIDATE'], ...other })
+
 /** A rule with every field of its trigger set. */
 const rule = (name: string) => ({
     name, uriPattern: `github.com/${name}/.*`,
@@ -83,7 +87,7 @@ const type = async (field: number, text: string) => { page.findAllComponents(NIn
 const [NAME, URI, INSTALLATION, CHECK_NAME] = [0, 1, 2, 3]
 
 beforeEach(() => {
-    Object.assign(server, { rules: [rule('first'), rule('second'), rule('third')], sent: [], fail: null, wait: null })
+    Object.assign(server, { integrations: [integration('integration-1', 'GitHub')], rules: [rule('first'), rule('second'), rule('third')], sent: [], fail: null, wait: null })
     notification.success.mockClear()
     notification.error.mockClear()
 })
@@ -212,5 +216,30 @@ describe('PR validation rules: no save without the stored rules, no change witho
         await settled()
         expect(server.sent).toHaveLength(1)
         expect(names()).toEqual(['second', 'third'])
+    })
+})
+
+describe('PR validation rules: a rule that is skipped says so', () => {
+    const on = (name: string, uuid: string) => ({ ...rule(name), trigger: { ...rule(name).trigger, integration: uuid } })
+    const MARK = ' (no PR Validate, rule is skipped)'
+    const labels = () => page.findAll('tbody tr').map((row: any) => row.findAll('td')[3].text())
+
+    it('the integration without PR Validate is marked, a good one is not, an unknown one is missing', async () => {
+        server.integrations = [
+            integration('no-validate', 'Webhook only', { capabilities: ['WEBHOOK'] }),
+            integration('good', 'Good', { capabilities: ['WEBHOOK', 'PR_VALIDATE'] }),
+            integration('none', '', { capabilities: null }),
+            integration('other-type', 'Jenkins', { type: 'JENKINS' })
+        ]
+        server.rules = [on('a', 'no-validate'), on('b', 'good'), on('c', 'unknown'), on('d', 'none'), on('e', 'other-type')]
+        await open()
+        expect(labels()).toEqual(['Webhook only' + MARK, 'Good', 'unknown (missing)', 'TRIGGER_none' + MARK, 'Jenkins' + MARK])
+    })
+
+    it('the editor offers exactly the integrations that are not marked', async () => {
+        server.integrations = [integration('no-validate', 'Webhook only', { capabilities: [] }), integration('good', 'Good')]
+        await open()
+        await press('Add rule')
+        expect(page.findComponent({ name: 'Select' }).props('options')).toEqual([{ label: 'Good', value: 'good' }])
     })
 })
