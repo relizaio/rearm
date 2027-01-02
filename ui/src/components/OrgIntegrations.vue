@@ -755,6 +755,9 @@
                                 </n-space>
                             </n-checkbox-group>
                         </n-form-item>
+                        <n-text depth="3" style="font-size: 12px;">
+                            Actions of components that use this integration are not looked at when PR Validate is cleared: check them first.
+                        </n-text>
                         <!-- GitHub credential replacement (BEAR-style): default to
                              capabilities-only so the key isn't re-entered on every edit;
                              uncheck to reveal the key + App ID replacement fields. -->
@@ -838,6 +841,17 @@
                         <n-text v-if="editCiIntegrationObject.type === 'GITHUB'" depth="3" style="font-size: 12px;">
                             Test connection checks the saved key + App ID; save any edits first to test a replacement.
                         </n-text>
+                        <!-- Why the last save failed. It stays until it is closed or the next save. -->
+                        <n-alert
+                            v-if="editSaveError"
+                            type="error"
+                            :title="editSaveError.title"
+                            closable
+                            @close="editSaveError = null"
+                            data-testid="ci-edit-save-error"
+                        >
+                            {{ editSaveError.message }}
+                        </n-alert>
                         <n-space>
                             <n-button :loading="editCiIntegrationLoading" @click="saveEditCiIntegration" type="success">Save</n-button>
                             <n-button
@@ -874,6 +888,7 @@ import { FetchPolicy } from '@apollo/client'
 import Swal from 'sweetalert2'
 import graphqlClient from '../utils/graphql'
 import commonFunctions from '../utils/commonFunctions'
+import { graphqlErrorEntries, graphqlRefusalText } from '../utils/graphqlErrorText'
 import { extractError, isConflictError, webhookAuthOptions } from '../utils/notificationsCommon'
 import { loadWithSchemaDriftFallback } from '../utils/graphqlDriftFallback'
 import WebhooksOfOrg from './WebhooksOfOrg.vue'
@@ -1007,6 +1022,7 @@ const editCiIntegrationObject: Ref<any> = ref({
     updateCapabilitiesOnly: true, secret: '', schedule: ''
 })
 const editCiIntegrationLoading = ref(false)
+const editSaveError = ref<{ title: string, message: string } | null>(null)
 // "Test connection" result banner state (GitHub edit modal).
 const editTestLoading = ref(false)
 const editTestResult = ref<any>(null) // { ok, message, installations } | null
@@ -1333,6 +1349,7 @@ function openEditCiIntegrationModal(row: any) {
     editUploadedSecretFileName.value = ''
     editTestResult.value = null
     editTestCredResult.value = null
+    editSaveError.value = null
     showCiEditModal.value = true
 }
 
@@ -1438,9 +1455,13 @@ async function addCiIntegration() {
 }
 
 async function saveEditCiIntegration() {
-    const replacingCreds = editCiIntegrationObject.value.type === 'GITHUB'
-        && !editCiIntegrationObject.value.updateCapabilitiesOnly
-    if (replacingCreds && !(editCiIntegrationObject.value.secret || '').trim()) {
+    editSaveError.value = null
+    // The dialog can be closed, or opened for another integration, while this save is running.
+    const edited = editCiIntegrationObject.value
+    const stillOpen = () => showCiEditModal.value && editCiIntegrationObject.value === edited
+    let credentialsSaved = false
+    const replacingCreds = edited.type === 'GITHUB' && !edited.updateCapabilitiesOnly
+    if (replacingCreds && !(edited.secret || '').trim()) {
         notify('error', 'GitHub App private key required',
             'Upload the .pem or paste the GitHub App private key, or re-check "Update capabilities only".')
         return
@@ -1456,12 +1477,13 @@ async function saveEditCiIntegration() {
                         updateGithubAppCredentials(uuid: $uuid, privateKey: $privateKey, appId: $appId) { uuid }
                     }`,
                 variables: {
-                    uuid: editCiIntegrationObject.value.uuid,
-                    privateKey: editCiIntegrationObject.value.secret,
-                    appId: String(editCiIntegrationObject.value.schedule ?? '').trim() || null
+                    uuid: edited.uuid,
+                    privateKey: edited.secret,
+                    appId: String(edited.schedule ?? '').trim() || null
                 },
                 fetchPolicy: 'no-cache'
             })
+            credentialsSaved = true
         }
         await graphqlClient.mutate({
             mutation: gql`
@@ -1469,17 +1491,23 @@ async function saveEditCiIntegration() {
                     updateIntegrationCapabilities(uuid: $uuid, capabilities: $capabilities) { uuid capabilities }
                 }`,
             variables: {
-                uuid: editCiIntegrationObject.value.uuid,
-                capabilities: editCiIntegrationObject.value.capabilities
+                uuid: edited.uuid,
+                capabilities: edited.capabilities
             },
             fetchPolicy: 'no-cache'
         })
-        showCiEditModal.value = false
+        if (stillOpen()) showCiEditModal.value = false
         await loadCiIntegrations(false)
         notify('success', 'Integration Updated',
             replacingCreds ? 'Credentials and capabilities saved.' : 'Capabilities saved.')
     } catch (e: any) {
-        notify('error', 'Failed to save integration', commonFunctions.parseGraphQLError(e?.message) || e?.message || String(e))
+        // Without an answer of the server nobody knows whether the capabilities were stored.
+        const title = !credentialsSaved ? 'Failed to save integration'
+            : graphqlErrorEntries(e).length ? 'Credentials saved, capabilities not changed'
+                : 'Credentials saved, capabilities not confirmed'
+        const message = graphqlRefusalText(e)
+        if (stillOpen()) editSaveError.value = { title, message }
+        else notify('error', title, message)
     } finally {
         editCiIntegrationLoading.value = false
     }
