@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 //
 // The package exclusions of an organization: what stands on the card, what the open list says and shows, and how a change is
-// checked, confirmed, saved and refused. The texts, case by case, are in packageExclusions.spec.ts.
+// checked, confirmed, saved and refused. The backend here knows entries by namespace or name only; PackageExclusionsPatterns.spec.ts
+// has one that knows entries by package URL too. The texts, case by case, are in packageExclusions.spec.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { NInput, NSelect } from 'naive-ui'
-import { EXCLUSIONS_NOTES, exclusionsIntro, exclusionsStateText } from '@/utils/packageExclusions'
+import { exclusionsIntro, exclusionsNotes, exclusionsStateText } from '@/utils/packageExclusions'
 
 const query = vi.fn()
 const mutate = vi.fn()
@@ -64,7 +65,7 @@ beforeEach(() => {
     stored = list('APPLIED')
     preview = undefined
     saved = undefined
-    query.mockImplementation(async (o: any) => operation(o) === 'packageExclusions' ? answer('packageExclusions', stored)
+    query.mockImplementation(async (o: any) => operation(o) === 'packagePatterns' ? answer('packagePatterns', new Error('Validation error')) : operation(o) === 'packageExclusions' ? answer('packageExclusions', stored)
         : answer('packageExclusionPreview', preview ?? { ...stored, exclusions: o.variables.exclusions.map((e: any) => ({ ...e, matchCount: 3 })), revision: 'of-the-preview' }))
     mutate.mockImplementation(async (o: any) => answer('setPackageExclusions', saved ?? list('WAITING', o.variables.exclusions.map((e: any) => ({ ...e, matchCount: 3 })), { revision: 'r2' })))
     fire.mockResolvedValue({ isConfirmed: true })
@@ -99,26 +100,28 @@ describe('on the card', () => {
     it('is read again when the page is, and an older answer does not replace a later one', async () => {
         const w = await show({ follows: 0 })
         let late: (v: any) => void = () => undefined
-        query.mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+        const others = query.getMockImplementation()!
+        let isHeld = false
+        query.mockImplementation((o: any) => operation(o) === 'packageExclusions' && !isHeld ? new Promise(resolve => { isHeld = true; late = resolve }) : others(o))
         await w.setProps({ follows: 1 })
         stored = list('WAITING')
         await w.setProps({ follows: 2 })
         await flushPromises()
         late({ data: { packageExclusions: list('SHARED') } })
         await flushPromises()
-        expect(w.text()).toContain('Not yet on the internal Dependency-Track.')
+        expect(w.text()).toContain('not yet on the internal Dependency-Track.')
     })
 })
 
 describe('on a shared instance', () => {
     const isWarning = (id: string) => inWindow(id).length === 1 && inWindow(id)[0].classList.contains('n-alert')
-    it.each([['with entries', [entry('@acme')], 'The entries are kept.'], ['with an empty list', [], 'An entry made here is kept and does nothing there.']])('%s: a warning on the card and at the top of the open list', async (_name, entries, end) => {
+    it.each([['with entries', [entry('@acme')], 'The entries are kept.'], ['with an empty list', [], 'An entry by namespace or name made here is kept and does nothing there.']])('%s: a warning on the card and at the top of the open list', async (_name, entries, end) => {
         stored = list('SHARED', entries)
         await open()
         for (const id of ['package-exclusions-state', 'editor-state']) {
             expect(isWarning(id), id).toBe(true)
             const text = textsOf(id)[0]
-            expect(text).toContain('Not applied: this organization is on a shared internal Dependency-Track')
+            expect(text).toContain('Entries by namespace or name are not applied: this organization is on a shared internal Dependency-Track')
             expect(text).toContain('The names of all packages of this organization are still sent to public package registries and, if a Trivy server is configured, to that server.')
             expect(text).toContain('needs an internal Dependency-Track of its own: ask a global administrator.')
             expect(text.endsWith(end)).toBe(true)
@@ -132,7 +135,7 @@ describe('on a shared instance', () => {
             stored = list(state, entries)
             await open()
             for (const id of ['package-exclusions-state', 'editor-state']) expect(isWarning(id), id).toBe(false)
-            expect(document.body.textContent).not.toContain('Not applied')
+            expect(document.body.textContent).not.toContain('not applied')
             mounted.splice(0).forEach(w => w.unmount())
             document.body.innerHTML = ''
         }
@@ -148,9 +151,11 @@ describe('the open list', () => {
         expect(order).toEqual([...order].sort((a, b) => a - b))
         expect(order).not.toContain(-1)
         expect(textsOf('editor-intro')).toEqual([exclusionsIntro('APPLIED')])
-        expect(textsOf('editor-note')).toEqual(EXCLUSIONS_NOTES)
+        expect(textsOf('editor-note')).toEqual(exclusionsNotes('APPLIED', false))
         expect(textsOf('exclusions-help')[0]).toContain('Never the host alone: github.com covers nearly every Go module')
-        expect(document.body.textContent).not.toContain('After an entry is added')
+        expect(document.body.textContent).not.toContain('After an entry by namespace or name is added')
+        // nothing of the other kind, and no headings for one kind alone
+        for (const id of ['exclusions-part', 'add-pattern', 'exclusion-acts-on', 'exclusion-proposals']) expect(inWindow(id), id).toEqual([])
     })
 
     it('shows beside each entry how many packages it matches, a warning for none, and what the list covers', async () => {
@@ -159,7 +164,7 @@ describe('the open list', () => {
         expect(textsOf('exclusion-matches')).toEqual(['Matches 3 of 40 packages.', 'Matches none of the 40 packages of this organization. Check the field and the '
             + 'spelling, or no such package has been uploaded yet.'])
         expect(inWindow('exclusion-matches').map(e => e.classList.contains('n-alert'))).toEqual([false, true])
-        expect(textsOf('exclusions-covered')).toEqual(['The list covers 3 of the 40 packages of this organization.'])
+        expect(textsOf('exclusions-covered')).toEqual(['The entries by namespace or name cover 3 of the 40 packages of this organization.'])
     })
 
     it.each([['no packages', 0, 0, []], ['packages that were not counted', null, null, ['Not counted.']]])('with %s', async (_name, matchCount, packageCount, texts) => {
@@ -213,7 +218,7 @@ describe('a change of the list', () => {
         // the window is closed, and the card shows what the save answered
         expect(inWindow('package-exclusions-editor')).toEqual([])
         expect(w.text()).toContain('(3 entries)')
-        expect(w.text()).toContain('Not yet on the internal Dependency-Track.')
+        expect(w.text()).toContain('not yet on the internal Dependency-Track.')
     })
 
     it('without an assigned instance: an entry can be made, and the state says that it is kept and waits', async () => {
@@ -225,7 +230,7 @@ describe('a change of the list', () => {
         await press('save-exclusions')
         expect(sent('setPackageExclusions')).toHaveLength(1)
         expect(w.text()).toContain('(1 entry)')
-        expect(w.text()).toContain('The entries are kept. When one is assigned')
+        expect(w.text()).toContain('The entries by namespace or name are kept. When one is assigned')
     })
 
     it('asks with the numbers of the list as it would be; cancelled, nothing is sent and the entries stay with their numbers', async () => {
@@ -240,12 +245,12 @@ describe('a change of the list', () => {
         expect(fire.mock.calls[0][0]).toMatchObject({ titleText: 'Save the package exclusions?', showCancelButton: true, confirmButtonText: 'Yes, save' })
         expect(fire.mock.calls[0][0]).not.toHaveProperty('html')
         const text = fire.mock.calls[0][0].text
-        for (const part of ['The list covers 3 of the 41 packages', 'Matches none of the 41 packages of this organization: namespace "@beta".', 'After an entry is added',
-            'After an entry is removed', 'What was sent before an entry existed stays sent.']) expect(text).toContain(part)
+        for (const part of ['The entries by namespace or name cover 3 of the 41 packages', 'Matches none of the 41 packages of this organization: namespace "@beta".', 'After an entry by namespace or name is added',
+            'After one is removed', 'What was sent before an entry existed stays sent.']) expect(text).toContain(part)
         expect(mutate).not.toHaveBeenCalled()
         expect(rows()).toHaveLength(2)
         expect(textsOf('exclusion-matches')).toHaveLength(2)
-        expect(textsOf('exclusions-covered')).toEqual(['The list covers 3 of the 41 packages of this organization.'])
+        expect(textsOf('exclusions-covered')).toEqual(['The entries by namespace or name cover 3 of the 41 packages of this organization.'])
     })
 
     it('a refusal stands at the entry it is about until that is corrected', async () => {

@@ -11,12 +11,13 @@
                     @update:value="(on: boolean) => save(on)" />
                 <span data-testid="registry-hash-label">{{ REGISTRY_HASH_LABEL }}</span>
             </n-space>
-            <div data-testid="registry-hash-help" class="text-muted registry-hash-line">{{ REGISTRY_HASH_HELP }}</div>
+            <div data-testid="registry-hash-help" class="text-muted registry-hash-line">{{ hasOlderFields ? REGISTRY_HASH_HELP_WITH_PATTERNS : REGISTRY_HASH_HELP }}</div>
             <div v-if="!state.available" data-testid="registry-hash-not-available" class="text-muted registry-hash-line">
                 {{ REGISTRY_HASH_NOT_AVAILABLE }}</div>
             <div v-else-if="!isOrgAdmin" data-testid="registry-hash-admin-note" class="text-muted registry-hash-line">
                 {{ REGISTRY_HASH_ADMIN_NOTE }}</div>
-            <div class="registry-hash-line">
+            <div v-if="!hasOlderFields" class="registry-hash-line" data-testid="registry-hash-patterns-moved">{{ SKIP_PATTERNS_MOVED }} {{ EXCLUSIONS_PLACE }}</div>
+            <div v-else class="registry-hash-line">
                 <div style="font-size: 13px; margin-bottom: 4px;">{{ REGISTRY_HASH_PATTERNS_LABEL }}</div>
                 <n-input v-model:value="patternsText" type="textarea" :rows="4" :disabled="disabled"
                     placeholder="@acme/" data-testid="registry-hash-patterns" />
@@ -31,17 +32,20 @@
 
 <script setup lang="ts">
 // The organization's package registry hash setting in Organization Settings, Regulatory tab (task FDAW-168 3.11).
-// Its own read (no-cache) and its own mutation, which always sends the switch and the patterns together; a refusal
-// shows the server's sentence as text and leaves the read state. Disabled with the "not available" sentence while
-// the installation does not offer the lookups, and for anyone but an organization administrator.
+// Its own read (no-cache) and its own mutation, which sends the switch alone; the patterns are entries of the package
+// exclusions. On a backend without these entries they are entered here and go with the switch. A refusal shows the
+// server's sentence as text and leaves the read state. Disabled with the "not available" sentence while the installation
+// does not offer the lookups, and for anyone but an organization administrator.
 import { computed, onMounted, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { NAlert, NButton, NInput, NSpace, NSwitch, useNotification } from 'naive-ui'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
-import { REGISTRY_HASH_ADMIN_NOTE, REGISTRY_HASH_HELP, REGISTRY_HASH_LABEL, REGISTRY_HASH_NOT_AVAILABLE,
-    REGISTRY_HASH_PATTERNS_LABEL, REGISTRY_HASH_SETTINGS_QUERY, REGISTRY_HASH_UNREAD, SET_REGISTRY_HASH_SETTINGS,
-    parseSkipPatterns, registryHashSettingsOf, skipPatternsText } from '@/utils/registryHashSettings'
+import { useOlderPatternFields } from '@/utils/packageExclusionsApi'
+import { EXCLUSIONS_PLACE, SKIP_PATTERNS_MOVED } from '@/utils/packagePatterns'
+import { REGISTRY_HASH_ADMIN_NOTE, REGISTRY_HASH_HELP, REGISTRY_HASH_HELP_WITH_PATTERNS, REGISTRY_HASH_LABEL,
+    REGISTRY_HASH_NOT_AVAILABLE, REGISTRY_HASH_PATTERNS_LABEL, REGISTRY_HASH_SETTINGS_QUERY, REGISTRY_HASH_UNREAD,
+    SET_REGISTRY_HASH_SETTINGS, SET_REGISTRY_HASH_SWITCH, parseSkipPatterns, registryHashSettingsOf, skipPatternsText } from '@/utils/registryHashSettings'
 import type { RegistryHashSettingsState } from '@/utils/registryHashSettings'
 
 const props = withDefaults(defineProps<{
@@ -53,6 +57,7 @@ const props = withDefaults(defineProps<{
 })
 
 const notification = useNotification()
+const hasOlderFields = useOlderPatternFields(() => props.orgUuid)
 const state: Ref<RegistryHashSettingsState | null> = ref(null)
 const patternsText = ref('')
 const loadError = ref(false)
@@ -92,9 +97,11 @@ async function save (enabled: boolean) {
     saveError.value = null
     saving.value = true
     try {
-        const resp: any = await graphqlClient.mutate({ mutation: SET_REGISTRY_HASH_SETTINGS,
-            variables: { orgUuid: props.orgUuid, enabled, skipPatterns: parseSkipPatterns(patternsText.value) },
-            fetchPolicy: 'no-cache' })
+        const resp: any = await graphqlClient.mutate(hasOlderFields.value
+            ? { mutation: SET_REGISTRY_HASH_SETTINGS,
+                variables: { orgUuid: props.orgUuid, enabled, skipPatterns: parseSkipPatterns(patternsText.value) },
+                fetchPolicy: 'no-cache' }
+            : { mutation: SET_REGISTRY_HASH_SWITCH, variables: { orgUuid: props.orgUuid, enabled }, fetchPolicy: 'no-cache' })
         const next = registryHashSettingsOf(resp?.data?.setRegistryHashSettings)
         if (next) take(next)
         notification.success({ content: 'Saved', duration: 2000 })

@@ -166,7 +166,7 @@ Dependency-Track evaluates a rule for one package at a time. The rule can read t
 | `resolved_license` | the license, if Dependency-Track knows it: `id`, `name`, `groups`, `is_osi_approved`, `is_fsf_libre`, `is_deprecated_id`, `is_custom` |
 | `license_name` | the name of a license that Dependency-Track does not know |
 | `license_expression` | a license expression, for example `MIT OR Apache-2.0` |
-| `published_at`, `latest_version`, `latest_version_published_at` | filled only when Dependency-Track could look the package up, and for a new package often only after its first check, see [After you save](#after-you-save). Empty for a package that the [package exclusions](/integrations/dtrack#private-packages) of its organization cover. |
+| `published_at`, `latest_version`, `latest_version_published_at` | filled only when Dependency-Track could look the package up, and for a new package often only after its first check, see [After you save](#after-you-save). Not looked up any more for a package that the [package exclusions](/integrations/dtrack#private-packages) of its organization cover. |
 | `is_internal` | true only for a package that the [package exclusions](/integrations/dtrack#private-packages) of its organization cover |
 | `classifier` | always `LIBRARY` |
 | hashes, `properties`, `scope` | always empty |
@@ -297,7 +297,7 @@ A release shows one violation for each package and violation type. In the findin
 Each organization can do the following for itself:
 
 - **Accept a violation** with a [finding analysis](/workflows/auditing-findings#auditing-triaging-findings-creating-an-analysis). This is done for a package and a violation type, not for a rule. An accepted operational violation of a package covers every rule of type `Operational` for that package, also a rule added later.
-- **Ignore packages** with the [violation ignore patterns](/workflows/auditing-findings#violation-ignore-patterns). There is one list of patterns for each violation type.
+- **Ignore packages** with the [violation ignore patterns](/workflows/auditing-findings#violation-ignore-patterns). There is one list of patterns for each violation type; the one for license violations is edited under [Package exclusions](/integrations/dtrack#entries-by-package-url).
 
 ## Use the result in a ReARM rule
 

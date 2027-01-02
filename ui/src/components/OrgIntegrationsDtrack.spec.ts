@@ -63,6 +63,8 @@ let kinds: any
 let batches: any
 /** the package exclusions; an Error is a refused query, by default as of a backend without them */
 let exclusions: any
+/** the entries of that list by package URL, likewise */
+let patterns: any
 
 const mounted: VueWrapper[] = []
 async function mountCard (served: any, props: Record<string, any> = {}) {
@@ -85,6 +87,7 @@ beforeEach(() => {
     kinds = []
     batches = []
     exclusions = new Error('Validation error: packageExclusions')
+    patterns = new Error('Validation error')
     query.mockImplementation(async (o: any) => {
         switch (operation(o)) {
         case 'dependencyTrackStatus':
@@ -102,6 +105,9 @@ beforeEach(() => {
         case 'dependencyTrackBucketsAtRest':
             if (batches instanceof Error) throw batches
             return { data: { dependencyTrackBucketsAtRest: await batches } }
+        case 'packagePatterns':
+            if (patterns instanceof Error) throw patterns
+            return { data: { packagePatterns: patterns } }
         case 'packageExclusions':
             if (exclusions instanceof Error) throw exclusions
             return { data: { packageExclusions: exclusions } }
@@ -236,7 +242,7 @@ describe('the license policy line of the internal instance (UI-15)', () => {
             'Licenses that are not on the list, and components without license information, are reported as violations.',
             'An entry for a license does not cover the same license with an exception, such as GPL-2.0-only WITH Classpath-exception-2.0.',
             'The license policy is set by the administrators of the organizations that use this Dependency-Track, or of this ReARM installation. To accept a violation for a release, a branch, a '
-            + 'component or the organization, use its analysis; to ignore packages by name, use the violation ignore patterns in the organization settings.']) {
+            + 'component or the organization, use its analysis; to ignore packages by name, use the license violation ignore patterns under Package exclusions.']) {
             expect(modal.textContent).toContain(text)
         }
         expect(modal.textContent).not.toContain('Add the whole expression')
@@ -1165,6 +1171,41 @@ describe('package exclusions on the card', () => {
         expect(card().find('[data-testid="open-package-exclusions"]').text()).toBe('Show')
     })
 
+    describe('with entries by package URL', () => {
+        const PATTERNS = { patterns: [{ kind: 'SUBSTRING', value: '@acme/', effects: ['NO_ENRICHMENT_LOOKUP'], matchCounts: [], matchesEverything: false, missingScopeSpelling: null }],
+            revision: 'p1', enrichment: 'READY', registryHashesOn: false, packageCount: null }
+        const COUNT = '[data-testid="package-exclusions-count"]'
+        const bearCard = (page: VueWrapper) => page.findAll('.card').find(c => c.find('.card-name').text().includes('BEAR'))!
+        async function withConnection () {
+            exclusions = LIST
+            patterns = PATTERNS
+            const others = query.getMockImplementation()!
+            query.mockImplementation(async (o: any) => operation(o) === 'getBearIntegration'
+                ? { data: { getBearIntegration: { uri: 'https://bear.example', configured: true, skipPatterns: [] } } } : others(o))
+            return mountCard(INTERNAL)
+        }
+
+        it('deleting the enrichment connection says that its skip patterns go with it, and the list is read again', async () => {
+            const { page, card } = await withConnection()
+            expect(card().find(COUNT).text()).toBe('(2 entries)')
+            fire.mockResolvedValue({ isConfirmed: true })
+            patterns = { ...PATTERNS, patterns: [], enrichment: 'NOT_SET_UP' }
+            await bearCard(page).find('[title^="Delete BEAR"]').trigger('click')
+            await flushPromises()
+            expect(fire.mock.calls[0][0].text).toBe('This will remove the BEAR integration configuration. The enrichment skip patterns of this organization are removed with it.')
+            expect(mutationsSent()).toEqual(['deleteBearIntegration'])
+            expect(card().find(COUNT).text()).toBe('(1 entry)')
+        })
+
+        it('on a backend without them the question stays as it was', async () => {
+            const { page } = await withConnection()
+            patterns = new Error('Validation error')
+            await bearCard(page).find('[title^="Delete BEAR"]').trigger('click')
+            await flushPromises()
+            expect(fire.mock.calls[0][0].text).toBe('This will remove the BEAR integration configuration.')
+        })
+    })
+
     it('another organization starts with its own', async () => {
         exclusions = LIST
         const { page, card } = await mountCard(INTERNAL)
@@ -1183,7 +1224,7 @@ describe('package exclusions on the card', () => {
         mutate.mockImplementation(async () => { status = INTERNAL; return { data: { useInternalDependencyTrack: true } } })
         await card().find('[data-testid="dtrack-use-internal"]').trigger('click')
         await flushPromises()
-        expect(fire.mock.calls[0][0].text).toMatch(/are not carried over\. The entry under Package exclusions is not yet in effect on the internal Dependency-Track\. Wait until that block reads applied before you switch\.$/)
+        expect(fire.mock.calls[0][0].text).toMatch(/are not carried over\. The entry by namespace or name under Package exclusions is not yet in effect on the internal Dependency-Track\. Wait until that block reads applied before you switch\.$/)
         expect(reads()).toHaveLength(3)
         expect(card().find(BLOCK).text()).toContain('Uploads of this organization wait')
     })

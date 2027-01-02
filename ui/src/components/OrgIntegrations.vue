@@ -210,7 +210,7 @@
                                                 <n-icon v-if="isOrgAdmin" class="instance-icon" size="20" title="Synchronize D-Track Projects" @click="syncDtrackProjects"><Refresh /></n-icon>
                                                 <n-icon v-if="isOrgAdmin" class="instance-icon" size="20" title="Force re-upload all data to D-Track (re-submits every project and re-analyses — heavy)" @click="forceReuploadDtrack"><CloudUpload /></n-icon>
                                             </template>
-                                            <n-icon v-if="card.id === 'BEAR'" class="instance-icon" size="20" title="Edit BEAR Integration" @click="openBearEditModal"><EditIcon /></n-icon>
+                                            <n-icon v-if="card.id === 'BEAR'" class="instance-icon" size="20" title="Edit BEAR Integration" @click="showBearModal = true"><EditIcon /></n-icon>
                                             <n-icon v-if="card.id === 'VULNCHECK_KEV'" class="instance-icon" size="20" title="Replace VulnCheck API token" @click="openVulncheckModal"><EditIcon /></n-icon>
                                             <!-- Notification channel (Slack/Teams): jump to this channel's delivery log. -->
                                             <n-icon v-if="isChannelCard(card)" class="instance-icon" size="20" title="View delivery history for this channel" @click="viewChannelDeliveries(channelRowsForCard(card)[0]?.uuid)"><History /></n-icon>
@@ -272,7 +272,8 @@
                         <!-- whatever scans the organization: the list can be entered before an internal Dependency-Track is there. One
                              element for every form of the card, so that a change of the form does not close its window -->
                         <PackageExclusions v-if="card.id === 'DEPENDENCYTRACK'" :key="orguuid" class="muted-12" :org="orguuid" :editable="isOrgAdmin"
-                            :uses-internal="dtrackStatus?.mode === 'INTERNAL'" :follows="scanningReads" />
+                            :uses-internal="dtrackStatus?.mode !== 'EXTERNAL' && dtrackStatus?.mode !== 'NONE'" :has-registry-hashes="regulatoryPackagesAvailable(installationType)"
+                            :follows="scanningReads + enrichmentChanges" />
 
                         <!-- Once a messaging channel is configured, events only
                              reach it when a subscription routes them there.
@@ -637,30 +638,7 @@
         </n-modal>
 
         <!-- BEAR -->
-        <n-modal v-model:show="showBearModal" preset="dialog" :show-icon="false">
-            <n-card style="width: 600px" size="huge" :title="bearIntegration && bearIntegration.configured ? 'Edit BEAR Integration' : 'Add BEAR Integration'" :bordered="false" role="dialog" aria-modal="true">
-                <n-form>
-                    <n-form-item v-if="bearIntegration && bearIntegration.configured" label="Update Mode">
-                        <n-checkbox v-model:checked="bearForm.updateSkipPatternsOnly">
-                            Update skip patterns only (don't modify URI/API Key)
-                        </n-checkbox>
-                    </n-form-item>
-                    <n-form-item v-if="!bearForm.updateSkipPatternsOnly || !bearIntegration || !bearIntegration.configured" label="BEAR URI">
-                        <n-input v-model:value="bearForm.uri" required placeholder="Enter BEAR URI" />
-                    </n-form-item>
-                    <n-form-item v-if="!bearForm.updateSkipPatternsOnly || !bearIntegration || !bearIntegration.configured" label="API Key">
-                        <n-input type="password" v-model:value="bearForm.apiKey" required placeholder="Enter BEAR API Key" />
-                    </n-form-item>
-                    <n-form-item label="Skip Patterns">
-                        <n-dynamic-input v-model:value="bearForm.skipPatterns" placeholder="Enter skip pattern" />
-                    </n-form-item>
-                    <n-space>
-                        <n-button @click="onSetBearIntegration" type="success">Submit</n-button>
-                        <n-button @click="resetBearForm" type="error">Reset</n-button>
-                    </n-space>
-                </n-form>
-            </n-card>
-        </n-modal>
+        <BearIntegrationDialog v-model:show="showBearModal" :org="orguuid" :connection="bearIntegration" @saved="onBearSaved" @outdated="loadBearIntegration" />
 
         <!-- VulnCheck KEV token (per-org, ORG_ADMIN) -->
         <n-modal v-model:show="showVulncheckModal" preset="dialog" :show-icon="false">
@@ -954,11 +932,13 @@ import {
 } from '../utils/internalDtrack'
 import { readMoveCheck, scanningChanges } from '../utils/internalDtrackApi'
 import type { PackageExclusions as PackageExclusionList } from '../utils/packageExclusions'
-import { readPackageExclusions } from '../utils/packageExclusionsApi'
+import { arePatternsUnknown, readPackageExclusions } from '../utils/packageExclusionsApi'
+import { regulatoryPackagesAvailable } from '../utils/packageSettings'
 import { DEPENDENCY_TRACK_LICENSE_POLICY_QUERY, type LicensePolicy } from '../utils/licensePolicy'
 import LicensePolicyLine from './LicensePolicyLine.vue'
 import OrgInternalDtrackPolicies from './OrgInternalDtrackPolicies.vue'
 import DtrackBatchesAtRest from './DtrackBatchesAtRest.vue'
+import BearIntegrationDialog from './BearIntegrationDialog.vue'
 import PackageExclusions from './PackageExclusions.vue'
 import { BATCHES_LOAD_ERROR, forceReuploadQuestion, loadBatchesAtRest, type BatchAtRest } from '../utils/incompleteScan'
 import WebhooksOfOrg from './WebhooksOfOrg.vue'
@@ -1071,12 +1051,8 @@ watch(secretInputMode, () => {
     uploadedSecretFileName.value = ''
 })
 
-const bearForm = ref({
-    uri: '',
-    apiKey: '',
-    skipPatterns: [] as string[],
-    updateSkipPatternsOnly: true
-})
+/** Counts the connections made and deleted here: where an entry of the package exclusions can act depends on them. */
+const enrichmentChanges = ref(0)
 
 const showVulncheckModal = ref(false)
 const vulncheckForm = ref({ token: '' })
@@ -1388,28 +1364,13 @@ function openAddForCard(card: CardConfig) {
     if (card.id === 'SENTINEL') { openAddSentinelChannel(); return }
     if (card.id === 'MSTEAMS') { openAddTeamsChannel(); return }
     if (card.id === 'DEPENDENCYTRACK') { showDtModal.value = true; return }
-    if (card.id === 'BEAR') { openBearAddModal(); return }
+    if (card.id === 'BEAR') { showBearModal.value = true; return }
     if (card.id === 'CISA_KEV') { confirmToggleCisaKev(); return }
     if (card.id === 'VULNCHECK_KEV') { openVulncheckModal(); return }
     // CI types
     resetCreateIntegrationObject()
     createIntegrationObject.value.type = card.id
     showCiAddModal.value = true
-}
-
-function openBearAddModal() {
-    bearForm.value = { uri: '', apiKey: '', skipPatterns: [], updateSkipPatternsOnly: false }
-    showBearModal.value = true
-}
-
-function openBearEditModal() {
-    bearForm.value = {
-        uri: bearIntegration.value?.uri || '',
-        apiKey: '',
-        skipPatterns: bearIntegration.value?.skipPatterns || [],
-        updateSkipPatternsOnly: true
-    }
-    showBearModal.value = true
 }
 
 function openEditCiIntegrationModal(row: any) {
@@ -1444,15 +1405,6 @@ function resetCreateIntegrationObject() {
     }
     uploadedSecretFileName.value = ''
     createTestCredResult.value = null
-}
-
-function resetBearForm() {
-    bearForm.value = {
-        uri: bearIntegration.value?.uri || '',
-        apiKey: '',
-        skipPatterns: bearIntegration.value?.skipPatterns || [],
-        updateSkipPatternsOnly: true
-    }
 }
 
 async function onSecretFileChange(options: any) {
@@ -1760,53 +1712,20 @@ async function useInternalDtrack() {
     }
 }
 
-async function onSetBearIntegration() {
-    try {
-        let resp
-        if (bearForm.value.updateSkipPatternsOnly && bearIntegration.value?.configured) {
-            resp = await graphqlClient.mutate({
-                mutation: gql`
-                    mutation updateBearSkipPatterns($org: ID!, $skipPatterns: [String]) {
-                        updateBearSkipPatterns(org: $org, skipPatterns: $skipPatterns) {
-                            uri configured skipPatterns
-                        }
-                    }`,
-                variables: { org: orguuid.value, skipPatterns: bearForm.value.skipPatterns }
-            })
-            if (resp.data?.updateBearSkipPatterns) bearIntegration.value = resp.data.updateBearSkipPatterns
-            notify('success', 'Success', 'BEAR skip patterns updated.')
-        } else {
-            resp = await graphqlClient.mutate({
-                mutation: gql`
-                    mutation setBearIntegration($org: ID!, $uri: String!, $apiKey: String!, $skipPatterns: [String]) {
-                        setBearIntegration(org: $org, uri: $uri, apiKey: $apiKey, skipPatterns: $skipPatterns) {
-                            uri configured skipPatterns
-                        }
-                    }`,
-                variables: {
-                    org: orguuid.value,
-                    uri: bearForm.value.uri,
-                    apiKey: bearForm.value.apiKey,
-                    skipPatterns: bearForm.value.skipPatterns
-                }
-            })
-            if (resp.data?.setBearIntegration) bearIntegration.value = resp.data.setBearIntegration
-            notify('success', 'Success', 'BEAR integration configured.')
-        }
-        showBearModal.value = false
-        bearForm.value.apiKey = ''
-    } catch (err: any) {
-        notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
-    }
+function onBearSaved(connection: any) {
+    bearIntegration.value = connection
+    enrichmentChanges.value++
 }
 
 // BEAR isn't part of the IntegrationType enum (it has its own
 // setBearIntegration / deleteBearIntegration mutations), so the BEAR row's
 // trash icon routes here instead of onDeleteBaseInstance.
 async function deleteBearIntegration() {
+    const hasOlderFields = await arePatternsUnknown(orguuid.value)
     const confirm = await Swal.fire({
         title: 'Delete BEAR Integration?',
-        text: 'This will remove the BEAR integration configuration.',
+        text: 'This will remove the BEAR integration configuration.'
+            + (hasOlderFields ? '' : ' The enrichment skip patterns of this organization are removed with it.'),
         icon: 'warning', showCancelButton: true, confirmButtonText: 'Yes, delete it'
     })
     if (!confirm.isConfirmed) return
@@ -1817,7 +1736,7 @@ async function deleteBearIntegration() {
             variables: { org: orguuid.value }
         })
         bearIntegration.value = null
-        bearForm.value = { uri: '', apiKey: '', skipPatterns: [], updateSkipPatternsOnly: true }
+        enrichmentChanges.value++
         notify('success', 'Deleted', 'BEAR integration removed.')
     } catch (err: any) {
         notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
@@ -2841,13 +2760,7 @@ async function loadBearIntegration() {
             variables: { org: orguuid.value },
             fetchPolicy: 'network-only'
         })
-        if (resp.data?.getBearIntegration) {
-            bearIntegration.value = resp.data.getBearIntegration
-            if (bearIntegration.value.configured) {
-                bearForm.value.uri = bearIntegration.value.uri || ''
-                bearForm.value.skipPatterns = bearIntegration.value.skipPatterns || []
-            }
-        }
+        if (resp.data?.getBearIntegration) bearIntegration.value = resp.data.getBearIntegration
     } catch (err) {
         console.error(err)
     }
@@ -2864,6 +2777,7 @@ onMounted(async () => {
 
 watch(() => props.orguuid, async () => {
     // those of the former organization
+    bearIntegration.value = null
     orgInstance.value = undefined
     dtrackMoveCheck.value = undefined
     isDtrackMoveUnsupported.value = false

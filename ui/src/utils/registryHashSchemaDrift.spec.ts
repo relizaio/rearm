@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parse, validate, type GraphQLSchema } from 'graphql'
 import { LOOK_UP_REGISTRY_HASHES, RELEASE_SBOM_HASHLESS_QUERY, RELEASE_SBOM_HASHLESS_REGISTRY_QUERY }
     from './releaseSbomHashJustification'
-import { REGISTRY_HASH_SETTINGS_QUERY, SET_REGISTRY_HASH_SETTINGS } from './registryHashSettings'
+import { REGISTRY_HASH_SETTINGS_QUERY, SET_REGISTRY_HASH_SETTINGS, SET_REGISTRY_HASH_SWITCH } from './registryHashSettings'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 // FDAW-168 3.7 / 3.11: the registry hash documents validate against the Pro schema (rearm-core checkout or
@@ -12,7 +12,8 @@ const PRO_DOCUMENTS: Array<[string, any]> = [
     ['RELEASE_SBOM_HASHLESS_REGISTRY_QUERY', RELEASE_SBOM_HASHLESS_REGISTRY_QUERY],
     ['LOOK_UP_REGISTRY_HASHES', LOOK_UP_REGISTRY_HASHES],
     ['REGISTRY_HASH_SETTINGS_QUERY', REGISTRY_HASH_SETTINGS_QUERY],
-    ['SET_REGISTRY_HASH_SETTINGS', SET_REGISTRY_HASH_SETTINGS]
+    ['SET_REGISTRY_HASH_SETTINGS', SET_REGISTRY_HASH_SETTINGS],
+    ['SET_REGISTRY_HASH_SWITCH', SET_REGISTRY_HASH_SWITCH]
 ]
 
 function errorsAgainst (schema: GraphQLSchema, doc: any): string[] {

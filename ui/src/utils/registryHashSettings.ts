@@ -1,6 +1,7 @@
 // The organization's package registry hash setting (FDAW-168 3.7, 3.11): Organization Settings > Admin Settings >
-// Regulatory. The installation makes the lookups available; an organization administrator turns them on and keeps
-// the skip patterns that stop a private name being sent to a public registry.
+// Regulatory. The installation makes the lookups available; an organization administrator turns them on. The skip
+// patterns that stop a private name being sent to a public registry are entries of the package exclusions; only a
+// backend without these entries has the patterns entered here.
 
 import gql from 'graphql-tag'
 
@@ -22,9 +23,21 @@ export const SET_REGISTRY_HASH_SETTINGS = gql`
         }
     }`
 
+/** The switch alone: the patterns stay as they are stored. */
+export const SET_REGISTRY_HASH_SWITCH = gql`
+    mutation setRegistryHashSwitch($orgUuid: ID!, $enabled: Boolean!) {
+        setRegistryHashSettings(orgUuid: $orgUuid, enabled: $enabled) {
+            available enabled skipPatterns
+        }
+    }`
+
 export const REGISTRY_HASH_LABEL = 'Package registry hashes'
-export const REGISTRY_HASH_HELP = 'When on, ReARM sends the name and version of each component without a hash to npm,'
-    + ' PyPI or Maven Central (or this installation\'s mirrors) to read its published hash. Add a pattern for every'
+const REGISTRY_HASH_ON = 'When on, ReARM sends the name and version of each component without a hash to npm,'
+    + ' PyPI or Maven Central (or this installation\'s mirrors) to read its published hash.'
+export const REGISTRY_HASH_HELP = REGISTRY_HASH_ON + ' Add an entry under Package exclusions for every private package'
+    + ' namespace, for example package URL contains @acme/, so its name is never sent to a public registry.'
+/** While the patterns are entered here. */
+export const REGISTRY_HASH_HELP_WITH_PATTERNS = REGISTRY_HASH_ON + ' Add a pattern for every'
     + ' private package namespace, for example @acme/, so its name is never sent to a public registry.'
 /** The server's refusal text (RegistryHashTexts.NOT_AVAILABLE), shown while the installation does not offer it. */
 export const REGISTRY_HASH_NOT_AVAILABLE = 'Package registry lookups are not available on this installation'
