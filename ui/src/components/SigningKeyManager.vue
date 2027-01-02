@@ -24,15 +24,13 @@
 
         <n-modal v-model:show="showEditIdentity" preset="card" title="Edit signing-key identity" style="width: 560px;">
             <n-form label-placement="top">
-                <n-form-item label="Allowed-signers principal (identity)">
+                <n-form-item label="Identity">
                     <n-input v-model:value="identityDraft" placeholder="e.g. agent@your-org.example"/>
                 </n-form-item>
                 <p class="id-hint">
-                    The allowed-signers principal used to build the verification trust
-                    store. <strong>This is not</strong> what your commits are stamped with —
-                    the git author email comes from the agent's local git config. For SSH
-                    keys the verifier sweeps all enrolled principals, so this is primarily a
-                    display/label value today; it must stay non-blank for SSH.
+                    A label for this key, for example the email of its owner. Signatures are
+                    checked against the key itself, so the label does not change a verdict.
+                    SSH keys need one, in one word.
                 </p>
             </n-form>
             <template #footer>
@@ -215,7 +213,7 @@ const columns = computed<DataTableColumns<any>>(() => [
                 label,
                 h(NIcon, {
                     size: 15, class: 'edit-id-btn',
-                    title: 'Edit allowed-signers principal',
+                    title: 'Edit identity',
                     onClick: () => openEditIdentity(row),
                 }, { default: () => h(EditIcon) }),
             ])

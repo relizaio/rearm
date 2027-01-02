@@ -45,7 +45,7 @@ In the ReARM UI go to **Organization Settings → Committers → New committer**
 
 Open the committer, then under **Signing keys** click **+ Enrol key**:
 
-- **SSH** — paste the single-line public key (`ssh-ed25519 AAAA… user@host`). The allowed-signers principal defaults to the committer's email.
+- **SSH** — paste the public key (`ssh-ed25519 AAAA… user@host`): one line with the type, the key and a comment, without options in front. SSH certificates are not supported. A key stands for one committer. Its identity is a label in one word and defaults to the committer's email; when you type another one, take one that no other committer has.
 - **GPG** — paste the full ASCII-armoured block (`-----BEGIN PGP PUBLIC KEY BLOCK-----` … `-----END … -----`). The block holds one key, with its subkeys: the output of `gpg --armor --export <key id>`.
 
 A committer can hold several keys (e.g. an SSH and a GPG key, or a rotated pair). Revoking an enrolment leaves the verdicts that exist as they are, and commits checked after that are no longer verified with it. The same GPG key can be enrolled more than once with fingerprints of different length, for example once with its 16-character key id and once with its full fingerprint, for one owner or for a committer and an agent; it counts until every enrolment of it is revoked.
