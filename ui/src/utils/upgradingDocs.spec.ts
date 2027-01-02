@@ -152,9 +152,10 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
         expect(readFileSync(resolve(DOCS, 'workflows/exporting-compliance-artifacts.md'), 'utf8')).toContain(rule)
     })
 
-    it('14. step 3 names the four migrations and the two indexes with their statements (FDAW-469, design case 13; FDAW-544)', () => {
+    it('14. step 3 names the five migrations and the two indexes with their statements (FDAW-469, design case 13; FDAW-544)', () => {
         const it3 = item('**Database and first start.**')
-        for (const w of ['Four database migrations run on their own at start. Two of them come with these changes and change no data.',
+        for (const w of ['Five database migrations run on their own at start. Two of them come with these changes and change no data.',
+            'The fifth comes with [Property Patterns](#property-patterns-2026-12)',
             'builds two indexes on existing tables', '](#url-credentials-own-roots-2026-12)',
             'CREATE INDEX CONCURRENTLY IF NOT EXISTS sbom_components_org_lower_name_idx',
             "WHERE octet_length(record_data->>'name') <= 512;",
@@ -162,9 +163,11 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
         expect(section).not.toContain('changes no existing table')
         expect(section).not.toContain('One database migration')
         expect(section).not.toContain('neither changes data')
+        expect(section).not.toMatch(/four database migrations|the other two migrations/i)
         const rb = item('**Rollback.**')
         expect(rb).toContain('the column that step 3 of [the URL credential and own-root changes](#url-credentials-own-roots-2026-12) adds')
         expect(rb).not.toContain('the column of step 3')
+        expect(rb).toContain('see the Rollback paragraph of [Property Patterns](#property-patterns-2026-12)')
     })
 
     it('15. step 5 names the draft change and still refuses Confirm and Finalize (FDAW-469, design case 14)', () => {
@@ -210,7 +213,9 @@ describe('Upgrading to the release with the Safety impact report (FDAW-493)', ()
         expect(sir).toContain('of its own')
         expect(sir).toContain('](#fda-premarket-workflow-2026-12)')
         expect(sir).toContain('](#url-credentials-own-roots-2026-12)')
-        expect(sir).toContain('four database migrations')
+        expect(sir).toContain('](#property-patterns-2026-12)')
+        expect(sir).toContain('five database migrations in all')
+        expect(sir).not.toMatch(/four database migrations/i)
         expect(sir).not.toContain('two database migrations')
     })
 })
@@ -311,5 +316,73 @@ describe('Upgrading to the release with URL credentials removed (FDAW-544)', () 
         }
         expect(spdx).not.toContain('no longer carries it')
         expect(sub).not.toMatch(/no longer carries|carries no (URL )?credential|has no credentials/i)
+    })
+
+    it('N10. step 3 counts five migrations and links the FDA and Property Patterns subsections', () => {
+        const s3 = step('**Database and first start.**')
+        expect(s3).toContain("Two of the release's five database migrations")
+        expect(s3).toContain('](#fda-premarket-workflow-2026-12)')
+        expect(s3).toContain('](#property-patterns-2026-12)')
+        expect(sub).not.toMatch(/four database migrations/i)
+    })
+})
+
+describe('Upgrading to the release with Property Patterns', () => {
+    const PP = '### Upgrading to the release with Property Patterns {#property-patterns-2026-12}'
+    const at = page.indexOf(PP)
+    const after = page.slice(at + PP.length)
+    const end = after.search(/^### /m)
+    const pp = at < 0 ? '' : PP + (end < 0 ? after : after.slice(0, end))
+
+    it('P1. sits once inside Upgrading, first of its subsections', () => {
+        expect(page.split(PP).length - 1).toBe(1)
+        const upgrading = page.indexOf('\n## Upgrading\n')
+        expect(upgrading).toBeGreaterThan(-1)
+        expect(at).toBeGreaterThan(upgrading)
+        expect(page.slice(upgrading + '\n## Upgrading\n'.length, at)).not.toMatch(/^##+ /m)
+        expect(at).toBeLessThan(page.indexOf('### Upgrading to the release that gives rebom its own encryption key'))
+    })
+
+    it('P2. gives one rollback rule for the release, the one of the FDA Rollback step', () => {
+        for (const w of ['five in all', 'one backup serves all of them',
+            'Rollback: do not roll back below this release once it has run.',
+            'restore the database backup taken before the upgrade; that loses everything written since the upgrade',
+            'the Rollback step of the [FDA premarket workflow changes](#fda-premarket-workflow-2026-12)',
+            'Running an older version over this release\'s data is not a supported rollback.']) expect(pp, w).toContain(w)
+        expect(pp).not.toContain('There are no steps to take by hand')
+        expect(pp).not.toContain('Rollback: an older version leaves')
+    })
+
+    it('P3. keeps the notification hand step and the Property Patterns and repository property effects as additions', () => {
+        for (const w of ['remove Feature set membership changed from every notification subscription and from every team\'s excluded notification types',
+            'Then stop the backend and, before an older version starts, delete the events of that type with their deliveries and read marks, in one transaction',
+            'BEGIN;', 'COMMIT;', 'write down the Property Patterns of your Feature Sets and delete them',
+            'A `rearm syncgithubproperties` run against an older version writes nothing',
+            '`rearm setproperties` against an older version writes nothing and reports that the server does not support setting repository properties from CI',
+            'The `CI_KEY` and `CI_FEDERATED` sets come back with each pipeline\'s next run after upgrading again.']) expect(pp, w).toContain(w)
+        expect(pp.split("'FEATURE_SET_MEMBERSHIP_CHANGED'").length - 1).toBe(3)
+        expect(pp.indexOf('Notifications.')).toBeGreaterThan(pp.indexOf('Rollback: do not roll back'))
+    })
+
+    it('P4. links resolve to an anchor on the page or a page heading', () => {
+        const local = [...pp.matchAll(/\]\(#([\w-]+)\)/g)]
+        expect(local.length).toBeGreaterThanOrEqual(3)
+        for (const [, anchor] of local) expect(page, anchor).toContain('{#' + anchor + '}')
+        const pages = [...pp.matchAll(/\]\(\.\.\/workflows\/([\w-]+)#([\w-]+)\)/g)]
+        expect(pages.length).toBeGreaterThanOrEqual(1)
+        for (const [, file, anchor] of pages) {
+            const path = resolve(DOCS, 'workflows', file + '.md')
+            expect(existsSync(path), file).toBe(true)
+            const heads = readFileSync(path, 'utf8').split('\n').filter(l => /^#{1,6} /.test(l))
+            const ok = heads.some(h => slug(h.replace(/^#+ /, '')) === anchor || h.includes('{#' + anchor + '}'))
+            expect(ok, file + '#' + anchor).toBe(true)
+        }
+    })
+
+    it('P5. holds nothing internal and is ASCII', () => {
+        for (const re of [/FDAW-/, /[A-Z]{3,}-\d+/, /V1[0-9][0-9]/, /\bCE\b/, /\{\{/]) {
+            expect(pp, String(re)).not.toMatch(re)
+        }
+        expect(pp).toMatch(/^[\x00-\x7F]*$/)
     })
 })
