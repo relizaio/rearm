@@ -52,9 +52,9 @@ Once integrated, ReARM will automatically receive violation data whenever a SBOM
 
 Refer to the [Auditing Findings](./auditing-findings) workflow for details on how to view and manage license violations.
 
-### Admin Settings — License Violation Ignore Patterns
+### License Violation Ignore Patterns
 
-Organization admins can configure regex patterns to automatically exclude the license violations of specific packages from all reports. Navigate to **Org Settings → Admin Settings → Violation Ignore Regexes → License Violation Ignore Patterns**.
+Organization admins can configure regex patterns to automatically exclude the license violations of specific packages from all reports. The patterns are edited under `Package exclusions`, on the Dependency-Track card of the organization's Integrations page: add an entry by package URL and choose `Package URL matches the regular expression`. See [Entries by package URL](/integrations/dtrack#entries-by-package-url).
 
 Enter Java-compatible regex patterns. A pattern is compared with the [PURL](https://github.com/package-url/purl-spec) of the component, not with its license, and must match the whole PURL. Any matching violation will be excluded organization-wide.
 
@@ -72,4 +72,4 @@ A few characters must be written differently in a pattern than ReARM shows them 
 
 Other special characters can be encoded in the same way. If the exact version does not matter, end the pattern with `@.*` instead of writing the version. The `.*` at the end of the last two patterns covers the part after `?`.
 
-Click **Save Ignore Patterns** to apply.
+Press `Save` to apply.

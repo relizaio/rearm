@@ -174,7 +174,7 @@ describe('before an organization uses the internal Dependency-Track', () => {
         expect(useInternalText(true, { ...CHECK, targetHasData: false, licenseList: 'NO_LIST' }, true, shared).split('\n\n').at(-1)).toBe(REGISTRIES
             + ' This organization is on a shared internal Dependency-Track: package exclusions are not applied there, so this holds for all its packages.')
         expect(useInternalText(false, CHECK, false, { ...shared, dependencyTrackState: 'APPLIED' }).split('\n\n').at(-1)).toBe(REGISTRIES
-            + ' This organization has no package exclusions. Enter the namespaces and names of your private packages under Package exclusions before you switch.')
+            + ' This organization has no entries by namespace or name under Package exclusions. Enter the namespaces and names of your private packages there before you switch.')
     })
     it('an edition with package rules names those of the instance, one without them says nothing', () => {
         expect(useInternalText(false, CHECK, true).split('\n\n')[3]).toBe(policies(', and its package rules apply'))

@@ -23,8 +23,10 @@ Configure API token as described in the [BEAR documentation](https://github.com/
 2. In the Integrations section, click on "Add BEAR Integration" button.
 3. Enter your BEAR URI (if you are a ReARM Pro user, this will be provided to you by Reliza).
 4. Enter your BEAR API Key (if you are a ReARM Pro user, this will be provided to you by Reliza).
-5. Optionally, configure skip patterns - these are patterns to match on your organization internal components for which you would like to avoid BEAR enrichment (such components will not be sent to BEAR service for enrichment).
+5. Optionally, configure skip patterns - these are patterns to match on your organization internal components for which you would like to avoid BEAR enrichment (such components will not be sent to BEAR service for enrichment). Enter them now: enrichment begins with the connection, also for SBOMs that are stored already. For an npm scope enter both spellings, `@acme/` and `%40acme/`.
 6. Click `Submit` - your BEAR integration is now configured.
+
+Afterwards the skip patterns are edited under `Package exclusions`, on the Dependency-Track card of the same page, see [Entries by package URL](/integrations/dtrack#entries-by-package-url). Changing the address or the key of the integration leaves them as they are. Deleting the integration removes them.
 
 ## ReARM CLI Part
 The ReARM CLI enriches a BOM file with BEAR before you upload it: `rearm bomutils enrich`,

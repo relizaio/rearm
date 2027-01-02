@@ -122,7 +122,7 @@ export const NOT_ASSIGNED_TEXT = 'This organization does not use an internal Dep
 export const EDIT_UNASSIGNED_TITLE = 'Assign the instance to an organization, or set it to shared, first'
 
 const MEMBER_REST = 'To accept a violation for a release, a branch, a component or the organization, use its analysis; to ignore '
-    + 'packages by name, use the violation ignore patterns in the organization settings.'
+    + 'packages by name, use the license violation ignore patterns under Package exclusions.'
 
 const SYNC_STATE_TEXT: Record<string, string> = {
     INSTANCE_NOT_READY: 'The internal Dependency-Track is not ready. The policy is applied when it is.',

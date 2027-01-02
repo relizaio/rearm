@@ -160,7 +160,7 @@ Check once more that you have the address and the key of step 1, and that your p
 
 - **Do not delete the integration first.** The button removes it itself. A deleted integration leaves the organization unscanned until the button is pressed.
 - **If the dialog says that no license list is in effect,** or that one is not in effect yet, cancel and go back to step 7. If you want no list, this is expected, and no license violation will be reported.
-- **If it says that there are no package exclusions, or that entries keep nothing back or are not yet in effect,** and you have private packages, cancel and do first what it says. See [Private packages](/integrations/dtrack#private-packages).
+- **If it says that there are no entries by namespace or name, or that entries keep nothing back or are not yet in effect,** and you have private packages, cancel and do first what it says. See [Private packages](/integrations/dtrack#private-packages).
 - **If it says that the vulnerability data is not loaded yet,** cancel and wait, unless you accept what step 1 says about it.
 
 Confirm with `Yes, use it`.

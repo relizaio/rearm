@@ -93,6 +93,8 @@ A package can also show vulnerabilities that do not apply to it: if its purl has
 ### Private packages
 By default an internal Dependency-Track asks the public registry of a package's type about every package with a package URL, by name. It sends every such package to the Trivy server as well, if one is configured. An organization can list its private packages, so that neither happens for them: `Package exclusions` on the Dependency-Track card of its Integrations page, open to the organization's administrators.
 
+This section is about entries by namespace or name. The same window has [entries by package URL](#entries-by-package-url), which act on other places.
+
 An entry names a namespace or a name, exactly or by its beginning. ReARM compares it with the package URL only: a group or a name that only the SBOM states is not read. The list can be entered at any time, also before an internal Dependency-Track is deployed or assigned.
 
 **When the list is applied.** When the organization is alone on its instance. While entries are not on the instance yet, ReARM uploads nothing of the organization to it, so a package that is uploaded for the first time after its entry was saved is kept back from the start. For a package that was uploaded earlier, the questions to registries stop about a minute after the save. Trivy stops receiving it once Dependency-Track has marked its stored packages, which the card shows. What was sent before stays sent.
@@ -130,7 +132,7 @@ Upper and lower case make no difference. The list shows for each entry how many 
 ::: warning On a shared instance the list is not applied
 Dependency-Track keeps one set of patterns for all organizations on an instance. The names of all packages of an organization on a [shared instance](#sharing-an-instance) are therefore sent to public registries and, if a Trivy server is configured, to that server. The entries are kept, and the card says that they are not applied.
 
-A global administrator can cause this without the organization, by assigning or moving it to a shared instance or by setting its instance to shared. All its names then leave with the next uploads. The global administrator reads this in the confirmation, the organization on the card afterwards. If the instance named `default` was set to shared while nobody used it, an organization that is then assigned to it automatically is told only on the card.
+A global administrator can cause this without the organization, by assigning or moving it to a shared instance or by setting its instance to shared. All its names can then leave within minutes, also without a new upload. The global administrator reads this in the confirmation, the organization on the card afterwards. If the instance named `default` was set to shared while nobody used it, an organization that is then assigned to it automatically is told only on the card.
 
 What helps: an instance of its own for the organization. Where that is not possible, whoever deploys ReARM can do without a Trivy server outside the installation, and can keep the API server from the package registries with a network rule (the [chart README](https://github.com/relizaio/rearm/tree/main/deploy/helm/rearm-helm#internal-dependency-track) lists their hosts). The rule costs the latest version and the publication date of all packages.
 :::
@@ -139,11 +141,40 @@ What helps: an instance of its own for the organization. Where that is not possi
 
 **What else to know:**
 
-- The list acts on the internal Dependency-Track only. [BEAR enrichment](/integrations/bear) and registry hash lookups have skip patterns of their own, and both send package names outside the installation when they are turned on.
+- An entry by namespace or name acts on the internal Dependency-Track only. It does not stop enrichment or registry hash lookups. Both send package names outside the installation when they are turned on, and [entries by package URL](#entries-by-package-url) hold packages back from them.
 - Dependency-Track writes the group and the name of each package whose mark changes into the log of its API server (level INFO). If that log is sent elsewhere, the names go with it.
 - An upload that was on its way when an entry was saved can leave a package unmarked. It is then still sent to Trivy until the packages are marked again, which ReARM has done every six hours.
 - On an instance without an organization, ReARM does not repair the patterns if somebody changes them there.
-- Every change of the list has all packages of the organization analyzed again.
+- Every change of the entries by namespace or name has all packages of the organization analyzed again.
+- On request, the window proposes what the organization's own components, products and releases name as their package URL. A proposal means that your organization names the package as its own, and not that the package is private. A listed package is no longer checked by Trivy. Nothing is added by itself: `Add to the list` makes an entry, and `Save` stores it.
+
+### Entries by package URL
+The window `Package exclusions` has a second kind of entry. It is compared with the whole package URL and holds packages back from [BEAR enrichment](/integrations/bear), from [registry hash lookups](/workflows/regulatory-packages#hashes-from-package-registries), or from the report of [license violations](/workflows/license-compliance#license-violation-ignore-patterns). These entries never act on a Dependency-Track, and they act whether or not the organization uses an internal one.
+
+| Entry | Acts on | A package matches when |
+|---|---|---|
+| Package URL contains | Enrichment: not sent to the enrichment service | the package URL as the SBOM writes it contains the text |
+| Package URL contains | Registry hashes: not looked up at the package registry | the package URL, as written or decoded, contains the text |
+| Package URL matches the regular expression | License violations: not reported | the whole package URL matches the Java regular expression |
+
+The text in `Package URL contains` is compared without regard to case, and one entry can act on enrichment, on registry hashes, or on both.
+
+- Enrichment compares with the package URL as the SBOM writes it. Registry hash lookups also compare with the decoded package URL. For an npm scope, `@acme/` stops registry hash lookups for both spellings and enrichment only where the SBOM writes `@`; add `%40acme/` for the other.
+- A regular expression must match the whole package URL. It hides license violations only; security and operational violations have [ignore patterns of their own](/workflows/auditing-findings#violation-ignore-patterns) in the organization settings. Some characters are written differently than in the findings, see [Special characters in a PURL](/workflows/license-compliance#special-characters-in-a-purl).
+- An entry by namespace or name acts on the internal Dependency-Track only. It does not stop enrichment or registry hash lookups. To keep a private npm scope from all three, enter the namespace `@acme`, and the texts `@acme/` and `%40acme/`.
+- Packages whose package URL contains `pkg:generic/` are never sent to the enrichment service. This is built in and not in the list.
+
+**While something is not set up.** An entry can act on enrichment only once the organization has a [BEAR integration](/integrations/bear): the first skip patterns are entered together with it, and they are removed when it is deleted. An entry for registry hashes is kept while the lookups are off and acts when they are on.
+
+**The numbers.** Each entry says, for each place it acts on, how many of the organization's packages it matches in the package URLs ReARM has stored. ReARM stores them without most qualifiers, so an entry on a qualifier such as `repository_url` can act and still match none there. An SBOM can also spell a package URL differently than ReARM stores it, so the number is no promise about one package. An entry that matches everything gets a warning.
+
+**From when a change acts:**
+
+- Enrichment: from the next SBOM on. An SBOM whose enrichment has begun is finished with the old patterns. What was sent before stays sent, and licenses filled in before stay. After an entry is removed, SBOMs that were enriched in the meantime keep their gaps until somebody has them enriched again.
+- Registry hashes: a package that already waits for its lookup can still be asked for after the save. Hashes found earlier for a package that matches are left out of the SBOMs ReARM serves from then on. After an entry is removed, its packages can be looked up with the next release SBOM, or when somebody starts a lookup.
+- License violations: when ReARM next reads the results from Dependency-Track. Until then the violations stay as they are.
+
+When an entry for enrichment or registry hashes is removed, the names of its packages can be sent outside the installation, which cannot be undone.
 
 ### What ReARM does on first contact
 ReARM connects to the instance within about a minute of the instance answering. It then:
@@ -359,7 +390,7 @@ ReARM applies the policy within about a minute and then has Dependency-Track che
 The policy is the same for every organization on the instance. For itself, an organization can:
 
 - **Accept a violation** with a [finding analysis](/workflows/auditing-findings#auditing-triaging-findings-creating-an-analysis) for a release, a branch, a component or product, or the whole organization. In the state False Positive, Not Affected or Resolved the violation stays in the list of findings as closed and is no longer counted. The analysis is for one version of a package and covers its license violation whatever the license is; a new version of the package is a new violation.
-- **Ignore packages** with the [violation ignore patterns](/workflows/auditing-findings#violation-ignore-patterns) in the organization settings. A pattern is compared with the purl of the component, not with its license. Write `@` where ReARM shows `%40`, and see [the other special characters](/workflows/license-compliance#special-characters-in-a-purl). An ignored violation is neither shown nor counted, from the next time ReARM reads the results from Dependency-Track. A new pattern does not remove a violation that is [kept](#after-you-save) while a policy is not applied yet; it does so once the component has been checked with the policy.
+- **Ignore packages** with the [license violation ignore patterns](#entries-by-package-url) under `Package exclusions`. A pattern is compared with the purl of the component, not with its license. Write `@` where ReARM shows `%40`, and see [the other special characters](/workflows/license-compliance#special-characters-in-a-purl). An ignored violation is neither shown nor counted, from the next time ReARM reads the results from Dependency-Track. A new pattern does not remove a violation that is [kept](#after-you-save) while a policy is not applied yet; it does so once the component has been checked with the policy.
 
 Neither works for a component that has only a CPE and no purl: its violation stays and is counted, even if an analysis was saved for it.
 

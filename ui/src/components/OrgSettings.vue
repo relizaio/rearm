@@ -1055,40 +1055,7 @@
                 <n-tabs type="segment" :value="adminSubTab" @update:value="handleAdminSubTabSwitch" size="medium" animated style="margin-bottom: 16px;">
                     <n-tab-pane name="general" tab="General">
                         <div class="adminSettingsBlock mt-4">
-                            <h5>Violation Ignore Regexes</h5>
-                            <p class="text-muted">Configure regex patterns to ignore specific violations. Matching violations will be excluded from reports. A pattern is compared with the purl of the component, not with its license, and must match all of it.</p>
-                    
-                            <n-form>
-                                <n-form-item label="License Violation Ignore Patterns">
-                                    <n-dynamic-input
-                                        v-model:value="ignoreViolation.licenseViolationRegexIgnore"
-                                        placeholder="Enter regex pattern"
-                                        :min="0"
-                                    />
-                                </n-form-item>
-                        
-                                <n-form-item label="Security Violation Ignore Patterns">
-                                    <n-dynamic-input
-                                        v-model:value="ignoreViolation.securityViolationRegexIgnore"
-                                        placeholder="Enter regex pattern"
-                                        :min="0"
-                                    />
-                                </n-form-item>
-                        
-                                <n-form-item label="Operational Violation Ignore Patterns">
-                                    <n-dynamic-input
-                                        v-model:value="ignoreViolation.operationalViolationRegexIgnore"
-                                        placeholder="Enter regex pattern"
-                                        :min="0"
-                                    />
-                                </n-form-item>
-                        
-                                <n-space>
-                                    <n-button type="primary" @click="saveIgnoreViolation" :loading="savingIgnoreViolation">
-                                        Save Ignore Patterns
-                                    </n-button>
-                                </n-space>
-                            </n-form>
+                            <ViolationIgnorePatterns :org="orgResolved" :stored="myorg?.ignoreViolation" @saved="keepIgnoreViolation" />
                         </div>
                         <div class="adminSettingsBlock mt-4" v-if="isOrgAdmin">
                             <h5>Agent Review Items</h5>
@@ -1618,6 +1585,7 @@ import PackageSettingsEditor from './PackageSettingsEditor.vue'
 import SubmissionSecondConfirmerSetting from './SubmissionSecondConfirmerSetting.vue'
 import FdaPremarketSwitchSetting from './FdaPremarketSwitchSetting.vue'
 import RegistryHashSetting from './RegistryHashSetting.vue'
+import ViolationIgnorePatterns from './ViolationIgnorePatterns.vue'
 import OverlayRulesPanel from './OverlayRulesPanel.vue'
 import { rulePrefillFromQuery } from '@/utils/supportGaps'
 import { orgRulesWrite } from '@/utils/overlayRules'
@@ -1749,7 +1717,6 @@ async function loadTabSpecificData (tabName: string) {
     } else if (tabName === "perspectives") {
         loadPerspectives()
     } else if (tabName === "adminSettings") {
-        loadIgnoreViolation()
         loadOrgSettings()
         loadAdminSubTabData(adminSubTab.value)
     }
@@ -1884,14 +1851,6 @@ const showAddComponentToPerspectiveModal = ref(false)
 const showAddProductToPerspectiveModal = ref(false)
 const selectedComponentToAdd: Ref<string> = ref('')
 const selectedProductToAdd: Ref<string> = ref('')
-
-// Admin Settings - Ignore Violation Regexes
-const ignoreViolation = reactive({
-    licenseViolationRegexIgnore: [] as string[],
-    securityViolationRegexIgnore: [] as string[],
-    operationalViolationRegexIgnore: [] as string[]
-})
-const savingIgnoreViolation = ref(false)
 
 // Admin Settings - Organization Settings
 type SidPurlMode = 'DISABLED' | 'ENABLED_STRICT' | 'ENABLED_FLEXIBLE'
@@ -4173,51 +4132,9 @@ async function createApp() {
     }
 }
 
-async function loadIgnoreViolation() {
-    if (!myorg.value?.ignoreViolation) return
-    const iv = myorg.value.ignoreViolation
-    ignoreViolation.licenseViolationRegexIgnore = iv.licenseViolationRegexIgnore || []
-    ignoreViolation.securityViolationRegexIgnore = iv.securityViolationRegexIgnore || []
-    ignoreViolation.operationalViolationRegexIgnore = iv.operationalViolationRegexIgnore || []
-}
-
-async function saveIgnoreViolation() {
-    savingIgnoreViolation.value = true
-    try {
-        const resp = await graphqlClient.mutate({
-            mutation: gql`
-                mutation updateOrganizationIgnoreViolation($orgUuid: ID!, $ignoreViolation: IgnoreViolationInput!) {
-                    updateOrganizationIgnoreViolation(orgUuid: $orgUuid, ignoreViolation: $ignoreViolation) {
-                        uuid
-                        ignoreViolation {
-                            licenseViolationRegexIgnore
-                            securityViolationRegexIgnore
-                            operationalViolationRegexIgnore
-                        }
-                    }
-                }`,
-            variables: {
-                orgUuid: orgResolved.value,
-                ignoreViolation: {
-                    licenseViolationRegexIgnore: ignoreViolation.licenseViolationRegexIgnore,
-                    securityViolationRegexIgnore: ignoreViolation.securityViolationRegexIgnore,
-                    operationalViolationRegexIgnore: ignoreViolation.operationalViolationRegexIgnore
-                }
-            },
-            fetchPolicy: 'no-cache'
-        })
-        
-        const result = (resp.data as any)?.updateOrganizationIgnoreViolation
-        if (result) {
-            notify('success', 'Ignore Patterns Saved', 'Violation ignore patterns updated successfully.')
-        } else {
-            notify('warning', 'Save Warning', 'Save completed but no response received.')
-        }
-    } catch (err: any) {
-        notify('error', 'Save Failed', err.message || 'Failed to save violation ignore patterns.')
-    } finally {
-        savingIgnoreViolation.value = false
-    }
+/** The editor starts from the stored organization each time its tab is opened. */
+function keepIgnoreViolation(ignoreViolation: any) {
+    store.commit('UPDATE_ORGANIZATION', { ...myorg.value, ignoreViolation })
 }
 
 // Default view is a Pro-only org setting fetched by its own document (the

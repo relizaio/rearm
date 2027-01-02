@@ -270,8 +270,8 @@ Enable **Justification Mandatory** to require users to select a justification wh
 
 Configure regex patterns to automatically exclude the violations of specific packages from all reports. A pattern is compared with the PURL of the component and must match the whole PURL. Some characters are written differently in a pattern than in the findings, for example `@` where ReARM shows `%40`: see [Special characters in a PURL](./license-compliance.md#special-characters-in-a-purl).
 
-- **License Violation Ignore Patterns** - for license violations; refer to [License Compliance](./license-compliance.md) for examples
+- **License Violation Ignore Patterns** - for license violations; edited under `Package exclusions`, see [Entries by package URL](/integrations/dtrack#entries-by-package-url); refer to [License Compliance](./license-compliance.md) for examples
 - **Security Violation Ignore Patterns** - for security violations
 - **Operational Violation Ignore Patterns** - for operational violations
 
-Any violation matching a configured pattern is excluded organization-wide. Click **Save Ignore Patterns** to apply.
+Any violation matching a configured pattern is excluded organization-wide. Click **Save Ignore Patterns** to apply the patterns for security and operational violations.
