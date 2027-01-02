@@ -113,14 +113,15 @@ describe('OrgSettings: Policy-Wide Actions', () => {
     it('row 13: a new policy-wide TEA_PUBLISH is confirmed on a fresh read before it is saved', () => {
         const add = body(code, 'async function addGlobalOutputEvent () {')
         expectInOrder(add, ['validateOutputTrigger(', "eventToPush.type === 'TEA_PUBLISH'", 'loadTeaOrgExposure()',
-            'return', 'teaOrgPublicSources(', 'Swal.fire(', 'globalOutputEvents.value.push', 'saveGlobalOutputEvents()'])
+            'return null', 'teaOrgPublicSources(', 'Swal.fire(', 'saveGlobalOutputEvents('])
+        expect(count(add, 'saveGlobalOutputEvents(')).toBe(1)
         const load = body(code, 'async function loadTeaOrgExposure (): Promise<TeaOrgExposureRead | null> {')
         expectInOrder(load, ['teaProfilesAvailable(', 'isWritable', 'graphqlQueries.TeaProfileEditorViewGql', "scope: 'ORGANIZATION'",
             'graphqlQueries.TeaProfilesOfOrgGql', 'teaOrgPublicSources('])
         expect(load).toContain("fetchPolicy: 'no-cache'")
         // the badge follows a policy select and every saved list
         expect(body(code, 'function selectPolicyForGlobalEvents(')).toContain('loadTeaOrgExposure()')
-        expect(body(code, 'async function saveGlobalOutputEvents () {')).toContain('loadTeaOrgExposure()')
+        expect(body(code, 'async function saveGlobalOutputEvents (')).toContain('loadTeaOrgExposure()')
         expect(code).toContain(`<n-tab-pane name="policies" tab="Policies" v-if="myUser.installationType !== 'OSS'">`)
     })
 

@@ -1602,6 +1602,7 @@ import { teaConfirmBeforeMembership, teaMembershipDelta, teaPublicBanner, teaPro
 import { loadTeaDocument } from '@/utils/teaDocuments'
 import { outputEventTypeLabel, outputEventTypeOptionsForEdition, teaConfirmBeforeAutoPublish, TeaEditorView, teaPublicBadgeTitle,
     teaActionNames, teaPublishWiring, teaPublishWiringAdded } from '@/utils/teaOutputEvents'
+import { withNoRecipientsTag } from '@/utils/outputEventRecipients'
 import ComponentLocks from './ComponentLocks.vue'
 import ComponentRevisionConflict from './ComponentRevisionConflict.vue'
 import { loadComponentForForm, useComponentRevision, withExpectedRevision } from '@/utils/componentRevision'
@@ -4446,7 +4447,7 @@ const outputTriggerTableFields: DataTableColumns<any> = [
         render: (row: any) => {
             const label = outputEventTypeLabel(outputTriggerTypeOptions, row.type)
             const title = teaActionBadgeTitle(row)
-            if (!title) return label
+            if (!title) return withNoRecipientsTag(label, row)
             return h('span', [label, ' ', h(NTag, { size: 'small', type: 'error', bordered: false, title, 'data-testid': 'tea-public-badge' }, () => 'PUBLIC')])
         }
     },
@@ -4496,7 +4497,7 @@ const outputTriggerTableFieldsReadOnly: DataTableColumns<any> = [
         render: (row: any) => {
             const label = outputEventTypeLabel(outputTriggerTypeOptions, row.type)
             const title = teaActionBadgeTitle(row)
-            if (!title) return label
+            if (!title) return withNoRecipientsTag(label, row)
             return h('span', [label, ' ', h(NTag, { size: 'small', type: 'error', bordered: false, title, 'data-testid': 'tea-public-badge' }, () => 'PUBLIC')])
         }
     },
