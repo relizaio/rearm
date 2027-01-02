@@ -7,7 +7,7 @@ import {
     REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION, requeueArtifactScanFanOut, canRequeueScanFanOut
 } from './artifactScanStatus'
 import type { ArtifactNotScannable, ArtifactScanStatus, ScanBlocker } from './artifactScanStatus'
-import { isDriftRejected, withoutAdditiveFields } from './graphqlDriftFallback'
+import { isDriftRejected, withoutAdditiveFields, withoutNewestTier } from './graphqlDriftFallback'
 
 // TPF-122 (architecture-3 section 5, rows 19 and 20): the probing loader and the pure helpers.
 
@@ -370,6 +370,40 @@ describe('requeueArtifactScanFanOut (Re-apply findings)', () => {
     })
 })
 
+describe('a scanned SBOM with components that were not scanned', () => {
+    const scanned = { ...base, state: 'SCANNED' }
+
+    it('says how many, and is not shown as complete', () => {
+        expect(stateLine({ ...scanned, componentsNotScannedCount: 2 })).toMatchObject({ label: 'Scanned, 2 components not scanned', tone: 'warning' })
+        expect(stateLine({ ...scanned, componentsNotScannedCount: 1 }).label).toBe('Scanned, 1 component not scanned')
+    })
+
+    it('reads as scanned without any, when only a part was not sent, and from a server that does not say it', () => {
+        for (const counts of [{}, { componentsNotScannedCount: 0 }, { componentsNotScannedCount: 0, componentsPartlyLookedUpCount: 4 }]) {
+            expect(stateLine({ ...scanned, ...counts })).toMatchObject({ label: 'Scanned', tone: 'success' })
+        }
+    })
+
+    // the value has several causes, and the entries of the scan status have them
+    it('an SBOM none of whose components could be looked up says so, and no cause', () => {
+        const none = 'none of its components could be looked up'
+        expect(stateLine({ ...base, state: 'NO_MATCHABLE_COMPONENTS', noMatchableComponentsReason: 'ALL_LEFT_OUT' }).text).toContain(none)
+        const title = notScannableTitle({ reason: 'ALL_LEFT_OUT', at: null, components: 2, root: 1, terminal: 0, unmatchable: 0 })
+        expect(title).toContain(`Nothing to scan: ${none}`)
+        expect(title).toContain('the scan status names each with its reason')
+        expect(title).not.toMatch(/CPE|re-generate/)
+    })
+
+    it('components that are not sent did not appear since; one more than those did', () => {
+        const left = { ...base, state: 'NO_MATCHABLE_COMPONENTS', noMatchableComponentsReason: 'ALL_LEFT_OUT', matchableComponentCount: 2 }
+        for (const inCandidateSet of [true, false]) {
+            expect(stateLine({ ...left, inCandidateSet, componentsNotScannedCount: 2 }).text).not.toMatch(/appeared since|clearing pass/)
+        }
+        expect(stateLine({ ...left, inCandidateSet: true, componentsNotScannedCount: 1 }).text)
+            .toMatch(/; a matchable component appeared since; qualifies for a clearing pass$/)
+    })
+})
+
 describe('stateLine of an incomplete scan', () => {
     const incomplete = { ...base, state: 'SCAN_INCOMPLETE' }
     it('says what is not covered and which scan the findings are of', () => {
@@ -423,7 +457,7 @@ describe('whether the findings are those of the present Dependency-Track', () =>
     })
 
     const asksForIt = (doc: any) => doc.loc.source.body.includes('presentTargetRead')
-    it('a server without the two fields is asked again without them, for the status and after Re-apply findings', async () => {
+    it('a server without these fields is asked again without them, the newest first, for the status and after Re-apply findings', async () => {
         const sent: any[] = []
         const answer = async (doc: any, variables: any) => {
             sent.push([doc, variables])
@@ -434,8 +468,17 @@ describe('whether the findings are those of the present Dependency-Track', () =>
         expect(scanStatusSupported.value).toBe(true)
         expect(await requeueArtifactScanFanOut({ mutate: (o: any) => answer(o.mutation, o.variables) }, 'a1')).toBe(base)
         expect(sent).toEqual([
-            [ARTIFACT_SCAN_STATUS_QUERY, { artifactUuid: 'a1' }], [withoutAdditiveFields(ARTIFACT_SCAN_STATUS_QUERY), { artifactUuid: 'a1' }],
-            [REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION, { artifactUuid: 'a1' }], [withoutAdditiveFields(REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION), { artifactUuid: 'a1' }]])
+            [ARTIFACT_SCAN_STATUS_QUERY, { artifactUuid: 'a1' }], [withoutNewestTier(ARTIFACT_SCAN_STATUS_QUERY), { artifactUuid: 'a1' }], [withoutAdditiveFields(ARTIFACT_SCAN_STATUS_QUERY), { artifactUuid: 'a1' }],
+            [REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION, { artifactUuid: 'a1' }], [withoutNewestTier(REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION), { artifactUuid: 'a1' }],
+            [withoutAdditiveFields(REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION), { artifactUuid: 'a1' }]])
+    })
+
+    it('a server that only does not know the components that were not scanned keeps the other facts', async () => {
+        const read = { ...base, presentTargetRead: 'YES' }
+        const query = vi.fn().mockRejectedValueOnce(validationError('componentsNotScannedCount')).mockResolvedValueOnce({ data: { artifactScanStatus: read } })
+        expect(await loadArtifactScanStatus({ query }, 'a1')).toEqual({ status: read, supported: true })
+        expect(query.mock.calls[1][0].query).toBe(withoutNewestTier(ARTIFACT_SCAN_STATUS_QUERY))
+        expect(asksForIt(query.mock.calls[1][0].query)).toBe(true)
     })
 
     it('a requeue that is refused is not sent twice', async () => {

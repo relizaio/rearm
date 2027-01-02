@@ -6,6 +6,7 @@
 import { h } from 'vue'
 import { NSpace } from 'naive-ui'
 import constants from '@/utils/constants'
+import { releaseNotScannedNote, type ReleaseNotScannedNote } from '@/utils/componentsNotScanned'
 import { scanBadgeBackground, ownNotScannableNote, NOT_SCANNABLE_GREY, type ReleaseScanStatus, type ReleaseNotScannableNote } from '@/utils/releaseScanStatus'
 
 export type OpenVulnDetails = (row: any, severityFilter: string, typeFilter: string | string[]) => void
@@ -28,6 +29,13 @@ export function renderPendingBadge (status: ReleaseScanStatus) {
 export function renderNotScannableNote (note: ReleaseNotScannableNote) {
     return h('span', { title: note.title, 'data-testid': 'release-not-scannable-note', style: `color: ${NOT_SCANNABLE_GREY}; font-size: 0.8em; white-space: nowrap; align-self: center; margin-left: 4px;` }, note.label)
 }
+
+/** The note beside the circles of a release whose counts are without the components that Dependency-Track is not sent. */
+export function renderNotScannedNote (note: ReleaseNotScannedNote) {
+    return h('span', { title: note.title, 'data-testid': 'release-not-scanned-note', style: NOT_SCANNED_NOTE_STYLE }, note.label)
+}
+// dark enough to read on white; it can be long, so it wraps
+export const NOT_SCANNED_NOTE_STYLE = 'color: #8a5300; font-size: 0.8em; align-self: center; margin-left: 4px;'
 
 /** One count circle. Without a click handler it has no pointer cursor and no onClick: a circle that opens nothing is not clickable. */
 function circle (title: string, color: string, value: any, onClick?: () => void) {
@@ -67,7 +75,8 @@ export function kevCircle (m: any, open?: OpenCircleFindings) {
 /**
  * Vulnerabilities cell: nothing for a release that is never scanned (a board's document, RD4-11), a badge
  * when the scan is not ready, five severity circles otherwise, 'N/A' without metrics. Beside the circles,
- * the grey note when the row's own BOMs carry the not-scannable marker (TPF-127; one note per row, here).
+ * the grey note when the row's own BOMs carry the not-scannable marker (TPF-127; one note per row, here), and the note on the
+ * components that were not scanned.
  */
 export function renderVulnerabilityCells (row: any, status: ReleaseScanStatus, open: OpenVulnDetails) {
     if (status.kind === 'not-applicable') return []
@@ -75,9 +84,11 @@ export function renderVulnerabilityCells (row: any, status: ReleaseScanStatus, o
     if (!(row.metrics && row.metrics.lastScanned)) return [h('div'), 'N/A']
     const m = row.metrics
     const note = ownNotScannableNote(row)
+    const notScanned = releaseNotScannedNote(row)
     return [h(NSpace, { size: 1 }, () => [
         ...vulnerabilityCircles(m, (severity, type) => open(row, severity, type)),
-        ...(note ? [renderNotScannableNote(note)] : [])
+        ...(note ? [renderNotScannableNote(note)] : []),
+        ...(notScanned ? [renderNotScannedNote(notScanned)] : [])
     ])]
 }
 

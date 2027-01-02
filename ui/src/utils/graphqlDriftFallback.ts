@@ -29,6 +29,10 @@ export const ADDITIVE_FIELD_MARKER = '#additive-field'
 // tier, and a strip by a tier's own marker removes that tier alone.
 export const BOM_SCAN_FIELD_MARKER = '#additive-field:bomScan'
 
+// A third tier, newer than every other: the components that were not sent to Dependency-Track. What sends a document with one of
+// these lines leaves only them out first (newestTierFirst), so a server without them keeps the other tiers.
+export const COMPONENTS_NOT_SCANNED_FIELD_MARKER = '#additive-field:componentsNotScanned'
+
 /** The text without the lines that carry the marker (by default every #additive-field line, of any tier). */
 export function stripAdditiveFields (queryText: string, marker: string = ADDITIVE_FIELD_MARKER): string {
     return queryText.split('\n').filter((line) => !line.includes(marker)).join('\n')
@@ -224,8 +228,33 @@ export interface LatchedTiersOptions<T> {
     send: (doc: DocumentNode) => Promise<T>
 }
 
-/** served: the index of the tier that answered, or tiers.length for the core */
+/** served: the index of the caller's tier that answered, or tiers.length for the core */
 export interface LatchedTiersResult<T> { data: T, served: number }
+
+const hasNewestTier = (doc: DocumentNode): boolean => !!doc.loc?.source?.body.includes(COMPONENTS_NOT_SCANNED_FIELD_MARKER)
+/** What a server without the newest lines is sent; a document that has none is answered as it is. */
+export const withoutNewestTier = (doc: DocumentNode): DocumentNode =>
+    hasNewestTier(doc) ? withoutAdditiveFields(doc, COMPONENTS_NOT_SCANNED_FIELD_MARKER) : doc
+
+let newestRefusedAt = -Infinity
+export function resetNewestTierForTests (): void { newestRefusedAt = -Infinity }
+/** Shared by every document: a server that refuses the newest lines of one has none of them. Asked again after a while. */
+const newestTierLatch: LatchedFallbackLatch = {
+    supported: () => Date.now() - newestRefusedAt >= SCHEMA_DRIFT_RETRY_MS,
+    markUnsupported: (err: any) => {
+        console.error('componentsNotScanned not available on this backend; documents are sent without it', err)
+        newestRefusedAt = Date.now()
+    }
+}
+
+/**
+ * The caller's tiers with the newest lines as one more tier in front: the richest document with them, then each document
+ * without them. Nothing changes for documents that have none.
+ */
+function newestTierFirst (tiers: LatchedTier[]): LatchedTier[] {
+    if (!tiers.length || !hasNewestTier(tiers[0].doc)) return tiers
+    return [{ doc: tiers[0].doc, latch: newestTierLatch }, ...tiers.map(t => ({ ...t, doc: withoutNewestTier(t.doc) }))]
+}
 
 // The TPF-101 state machine over several tiers (TPF-127's sendWithLatchedFallback is the one-tier case).
 // Tiers are tried richest first. A tier is skipped while its own latch or a later tier's latch is
@@ -235,14 +264,16 @@ export interface LatchedTiersResult<T> { data: T, served: number }
 // remembered). Any other error of any document is rethrown unchanged, nothing else is sent and no
 // latch moves; an error of the core is rethrown unchanged and no latch moves.
 export async function sendWithLatchedTiers<T> (opts: LatchedTiersOptions<T>): Promise<LatchedTiersResult<T>> {
-    const { tiers, core, send } = opts
+    const { core, send } = opts
+    const tiers = newestTierFirst(opts.tiers)
+    const added = tiers.length - opts.tiers.length
     const refused: Array<{ latch: LatchedFallbackLatch, err: any }> = []
     for (let i = 0; i < tiers.length; i++) {
         if (!tiers.slice(i).every((t) => t.latch.supported())) continue
         try {
             const data = await send(tiers[i].doc)
             for (const r of refused) r.latch.markUnsupported(r.err)
-            return { data, served: i }
+            return { data, served: Math.max(0, i - added) }
         } catch (err: any) {
             if (!isSchemaDriftError(err)) throw err
             refused.push({ latch: tiers[i].latch, err })
@@ -250,7 +281,7 @@ export async function sendWithLatchedTiers<T> (opts: LatchedTiersOptions<T>): Pr
     }
     const data = await send(core)
     for (const r of refused) r.latch.markUnsupported(r.err)
-    return { data, served: tiers.length }
+    return { data, served: opts.tiers.length }
 }
 
 // The preferred document goes out while the latch holds. A schema-drift refusal (isSchemaDriftError)
@@ -266,7 +297,7 @@ export async function sendWithLatchedFallback<T> (opts: LatchedFallbackOptions<T
 }
 
 /**
- * Sends a document, and sends it again without its #additive-field lines when the backend does not know them. Nothing is
+ * Sends a document, and sends it again without its #additive-field lines, the newest first, when the backend does not know them. Nothing is
  * remembered: the next call tries the whole document again, so a page that stays open follows an upgrade of the backend.
  * A document that fails validation was not executed, so this serves mutations too.
  */
@@ -275,7 +306,7 @@ export async function sendOrWithoutAdditiveFields<T> (doc: DocumentNode, send: (
         return await send(doc)
     } catch (err: any) {
         if (!isSchemaDriftError(err)) throw err
-        return await send(withoutAdditiveFields(doc))
+        return hasNewestTier(doc) ? await sendOrWithoutAdditiveFields(withoutNewestTier(doc), send) : await send(withoutAdditiveFields(doc))
     }
 }
 

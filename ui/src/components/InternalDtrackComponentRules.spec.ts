@@ -94,12 +94,13 @@ describe('the block', () => {
         expect(byId(w, 'package-rules-state').exists()).toBe(false)
     })
 
-    it.each([['does not know the operation', NO_SUCH_FIELD], ['answers it with nothing', null]])('is absent on a backend that %s', async (_name, answer) => {
+    // one that does not know it is asked once more, without the field of a later version
+    it.each([['does not know the operation', NO_SUCH_FIELD, 2], ['answers it with nothing', null, 1]])('is absent on a backend that %s', async (_name, answer, asked) => {
         const w = await mountBlock(answer)
         expect(w.text()).toBe('')
         expect(byId(w, 'package-rules').exists()).toBe(false)
         await vi.advanceTimersByTimeAsync(60_000)
-        expect(reads()).toBe(1)
+        expect(reads()).toBe(asked)
     })
 
     it('says that the rules could not be loaded', async () => {

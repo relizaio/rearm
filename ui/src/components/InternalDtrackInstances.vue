@@ -78,7 +78,7 @@ import { PARAGRAPHS } from '@/utils/confirmation'
 import graphqlClient from '@/utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
-import { isSchemaDriftError } from '@/utils/graphqlDriftFallback'
+import { isSchemaDriftError, sendOrWithoutAdditiveFields } from '@/utils/graphqlDriftFallback'
 import InternalDtrackAssignDialog from './InternalDtrackAssignDialog.vue'
 import InternalDtrackComponentRules from './InternalDtrackComponentRules.vue'
 import InternalDtrackLicensePolicy from './InternalDtrackLicensePolicy.vue'
@@ -320,11 +320,8 @@ async function readPolicyState (name: string) {
 /** The state every rule shares that the instance is to have; null when it is to have none, and on a backend without package rules. */
 async function readRuleState (name: string) {
     try {
-        const resp = await graphqlClient.query<{ internalDtrackComponentRules: DtrackComponentRuleSet | null }>({
-            query: INTERNAL_DTRACK_COMPONENT_RULES_QUERY,
-            variables: { name },
-            fetchPolicy: 'no-cache'
-        })
+        const resp = await sendOrWithoutAdditiveFields(INTERNAL_DTRACK_COMPONENT_RULES_QUERY,
+            query => graphqlClient.query<{ internalDtrackComponentRules: DtrackComponentRuleSet | null }>({ query, variables: { name }, fetchPolicy: 'no-cache' }))
         const rules = resp.data?.internalDtrackComponentRules
         return rules ? stateRule(rules)?.syncState ?? null : null
     } catch (err: any) {

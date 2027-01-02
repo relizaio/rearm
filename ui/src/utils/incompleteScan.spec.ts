@@ -23,14 +23,20 @@ describe('why a scan is incomplete', () => {
     it.each([
         ['INGEST_ABORTED', 'the scan results of 12 packages, because the backend stopped twice while it read them. They are read again when an administrator'],
         ['PASS_ABORTED', 'the scan results of 12 packages, because the backend stopped twice while it processed them. They are read again when an administrator'],
-        ['INGEST_FAILED', 'the scan results of 12 packages, because reading them failed ten times in a row. It tries again once an hour.']
+        ['INGEST_FAILED', 'the scan results of 12 packages, because reading them failed ten times in a row. It tries again once an hour.'],
+        ['RUN_NOT_COMPLETED', 'the scan results of 12 packages, because Dependency-Track does not finish processing them. They are tried again every hour.'],
+        ['RUN_NOT_ENDED', 'the scan results of 12 packages, because Dependency-Track has been processing them for more than a day. Nothing more is sent until it '
+            + 'has finished. If it does not finish, ask the administrator of Dependency-Track; a restart ends it.']
     ])('%s', (reason, text) => {
         const title = scanIncompleteTitle(marker(reason))
         expect(title).toContain(text)
         expect(title).toMatch(/Findings may be missing; those found before are kept\. Noted 2026-12-26.*\.$/)
     })
 
-    it('counts one package as one', () => expect(scanIncompleteTitle(marker('INGEST_FAILED', 1))).toContain('of 1 package,'))
+    it('counts one package as one', () => {
+        expect(scanIncompleteTitle(marker('INGEST_FAILED', 1))).toContain('of 1 package,')
+        expect(scanIncompleteTitle(marker('RUN_NOT_COMPLETED', 1))).toContain('of 1 package, because Dependency-Track does not finish processing it. It is tried again every hour.')
+    })
 
     it('too many vulnerabilities through source packages: what is not written and what to do, and nothing about batches', () => {
         const title = scanIncompleteTitle(marker('SOURCE_FINDINGS_OVER_MAXIMUM'))
@@ -43,17 +49,17 @@ describe('why a scan is incomplete', () => {
     })
 
     it('a reason this UI does not know: a neutral text that names it', () => {
-        const title = scanIncompleteTitle(marker('RUN_NOT_COMPLETED'))
-        expect(title).toContain('for a reason this page does not describe (RUN_NOT_COMPLETED). Findings may be missing')
+        const title = scanIncompleteTitle(marker('A_LATER_REASON'))
+        expect(title).toContain('for a reason this page does not describe (A_LATER_REASON). Findings may be missing')
         expect(title).not.toMatch(/batch|Integrations|[Ss]ynchroni/)
     })
 
     it('a release names the one reason, and of several SBOMs each reason once', () => {
         expect(scanIncompleteReleaseTitle([scanned, incomplete('a', marker('INGEST_FAILED'))])).toBe(scanIncompleteTitle(marker('INGEST_FAILED')))
-        const title = scanIncompleteReleaseTitle([scanned, incomplete('a', marker('INGEST_FAILED')), incomplete('b', marker('INGEST_FAILED', 3)), incomplete('c', marker('RUN_NOT_COMPLETED'))])
+        const title = scanIncompleteReleaseTitle([scanned, incomplete('a', marker('INGEST_FAILED')), incomplete('b', marker('INGEST_FAILED', 3)), incomplete('c', marker('A_LATER_REASON'))])
         expect(title).toMatch(/^Scan incomplete for 3 SBOMs\./)
         expect(title.match(/failed ten times/g)).toHaveLength(1)
-        expect(title).toContain('(RUN_NOT_COMPLETED)')
+        expect(title).toContain('(A_LATER_REASON)')
     })
 })
 
@@ -174,10 +180,30 @@ describe('batches at rest', () => {
     })
 
     it('are grouped in the order of the reasons, an unknown one last with a neutral text', () => {
-        const groups = batchGroups([batch({ reason: 'RUN_NOT_COMPLETED' }), batch({ reason: 'INGEST_FAILED' }), batch({ bucketIndex: 1 }), batch({ bucketIndex: 2 })])
-        expect(groups.map(g => [g.reason, g.batches.length])).toEqual([['INGEST_ABORTED', 2], ['INGEST_FAILED', 1], ['RUN_NOT_COMPLETED', 1]])
-        expect(groups[2].title).toBe('At rest for a reason this page does not describe (RUN_NOT_COMPLETED)')
-        expect(groups[2].action).toBe('The backend log names these batches and says more.')
+        const groups = batchGroups([batch({ reason: 'A_LATER_REASON' }), batch({ reason: 'RUN_NOT_ENDED' }), batch({ reason: 'RUN_NOT_COMPLETED' }), batch({ reason: 'INGEST_FAILED' }), batch({ bucketIndex: 1 }), batch({ bucketIndex: 2 })])
+        expect(groups.map(g => [g.reason, g.batches.length])).toEqual([['INGEST_ABORTED', 2], ['INGEST_FAILED', 1], ['RUN_NOT_COMPLETED', 1], ['RUN_NOT_ENDED', 1], ['A_LATER_REASON', 1]])
+        expect(groups[2].title).toBe('Dependency-Track does not finish processing these batches')
+        expect(groups[2].action).toMatch(/^ReARM sends each of them again every hour; "Synchronize D-Track Projects" does it now\./)
+        expect(groups[3].title).toBe('Dependency-Track has been processing these batches for more than a day')
+        expect(groups[3].action).toBe('Nothing more of them is sent until it has finished. ReARM asks once an hour whether it has; "Synchronize D-Track Projects" asks now. '
+            + 'If it does not finish, ask the administrator of Dependency-Track; a restart ends it.')
+        expect(groups[4].title).toBe('At rest for a reason this page does not describe (A_LATER_REASON)')
+        expect(groups[4].action).toBe('The backend log names these batches and says more.')
+    })
+
+    it('a backend that does not say how many packages are not sent still lists them', async () => {
+        const query = vi.fn().mockRejectedValueOnce(REFUSED).mockResolvedValueOnce({ data: { dependencyTrackBucketsAtRest: [batch()] } })
+        expect(await loadBatchesAtRest({ query }, 'o')).toEqual([batch()])
+        expect(query.mock.calls.map(c => print(c[0].query).includes('componentsNotSent'))).toEqual([true, false])
+    })
+
+    it('say how many of their packages are not sent, and that the one without an end is only asked about', () => {
+        expect(batchText(batch({ componentsNotSent: 0 }))).not.toContain('not sent')
+        expect(batchText(batch({ componentsNotSent: 1 }))).toMatch(/; 1 of them is not sent, or not in full$/)
+        expect(batchText(batch({ componentsNotSent: 3, lastChecked: AT }))).toMatch(/, last tried .*; 3 of them are not sent, or not in full$/)
+        const unended = batchText(batch({ reason: 'RUN_NOT_ENDED', lastChecked: AT, nextAttempt: AT }))
+        expect(unended).toMatch(/, last asked .*, asked again /)
+        expect(unended).not.toMatch(/tried|try/)
     })
 
     it('are described with the dates that are known', () => {

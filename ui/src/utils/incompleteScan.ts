@@ -1,14 +1,14 @@
 import gql from 'graphql-tag'
 import { formatInstant } from './artifactScanStatus'
 import { dtrackScanStateOf } from './dtrackScanState'
-import { isSchemaDriftError } from './graphqlDriftFallback'
+import { isSchemaDriftError, sendOrWithoutAdditiveFields } from './graphqlDriftFallback'
 
 // Scans that are not complete because ReARM does not read the findings of some packages: the marker of an SBOM with its
 // reason, and the batches of packages that are at rest, for the administrators of the organization. A backend that does
 // not have them yet refuses the documents of this file, so each is sent on its own and never as a part of another one.
 
 /** Why a batch of packages is at rest. A newer backend can have more reasons: every text here has a default for them. */
-export type BatchRestReason = 'INGEST_ABORTED' | 'PASS_ABORTED' | 'INGEST_FAILED'
+export type BatchRestReason = 'INGEST_ABORTED' | 'PASS_ABORTED' | 'INGEST_FAILED' | 'RUN_NOT_COMPLETED' | 'RUN_NOT_ENDED'
 /**
  * Why the scan of an SBOM is incomplete: one of its batches rests, it would get too many vulnerabilities, or packages of it
  * wait for their first scan because the scanner was still loading its data.
@@ -30,6 +30,9 @@ const READ_AGAIN_BY_ADMINISTRATOR = 'They are read again when an administrator o
 const ONE_PACKAGE = '1 package'
 const packagesText = (n: number) => n === 1 ? ONE_PACKAGE : `${n} packages`
 
+const themOf = (packages: string) => packages === ONE_PACKAGE ? 'it' : 'them'
+const RESTART_ENDS_IT = 'If it does not finish, ask the administrator of Dependency-Track; a restart ends it.'
+
 const MARKER_REASON_TEXT: Record<IncompleteScanReason, (packages: string) => string> = {
     INGEST_ABORTED: packages => `ReARM does not have the scan results of ${packages}, because the backend stopped twice while it `
         + `read them. ${READ_AGAIN_BY_ADMINISTRATOR}`,
@@ -37,6 +40,10 @@ const MARKER_REASON_TEXT: Record<IncompleteScanReason, (packages: string) => str
         + `processed them. ${READ_AGAIN_BY_ADMINISTRATOR}`,
     INGEST_FAILED: packages => `ReARM does not have the scan results of ${packages}, because reading them failed ten times in a `
         + 'row. It tries again once an hour.',
+    RUN_NOT_COMPLETED: packages => `ReARM does not have the scan results of ${packages}, because Dependency-Track does not finish `
+        + `processing ${themOf(packages)}. ${packages === ONE_PACKAGE ? 'It is' : 'They are'} tried again every hour.`,
+    RUN_NOT_ENDED: packages => `ReARM does not have the scan results of ${packages}, because Dependency-Track has been processing `
+        + `${themOf(packages)} for more than a day. Nothing more is sent until it has finished. ${RESTART_ENDS_IT}`,
     // no batch rests for this one, so the text does not lead to the Integrations page
     SOURCE_FINDINGS_OVER_MAXIMUM: () => 'One SBOM gets at most 100,000 vulnerabilities through source packages. When it would get '
         + 'more, ReARM writes no new result for this SBOM, also not for vulnerabilities found under a package\'s own name. Updating '
@@ -165,23 +172,29 @@ export interface BatchAtRest {
     bucketIndex: number
     reason: BatchRestReason | string
     since: string
-    /** when a read last left it at rest; null when none was made since */
+    /** when a read last left it at rest, or when Dependency-Track was last asked about it for RUN_NOT_ENDED; null when neither was since */
     lastChecked: string | null
-    /** when ReARM reads it again by itself; INGEST_FAILED only */
+    /** when ReARM tries it again by itself, or asks about it for RUN_NOT_ENDED; null when it does not */
     nextAttempt: string | null
     /** how many packages are in it */
     components: number
+    /** how many of them are not sent, or not in full; not there from a backend that does not say it */
+    componentsNotSent?: number
 }
 
 export const BATCHES_AT_REST_QUERY = gql`
     query dependencyTrackBucketsAtRest($org: ID!) {
-        dependencyTrackBucketsAtRest(org: $org) { bucketIndex reason since lastChecked nextAttempt components }
+        dependencyTrackBucketsAtRest(org: $org) {
+            bucketIndex reason since lastChecked nextAttempt components
+            componentsNotSent #additive-field
+        }
     }`
 
 /** The batches at rest of the organization; undefined from a backend that does not list them yet. */
 export async function loadBatchesAtRest (client: { query: Function }, org: string): Promise<BatchAtRest[] | undefined> {
     try {
-        const resp = await client.query({ query: BATCHES_AT_REST_QUERY, variables: { org }, fetchPolicy: 'no-cache' })
+        const resp: any = await sendOrWithoutAdditiveFields(BATCHES_AT_REST_QUERY, query =>
+            client.query({ query, variables: { org }, fetchPolicy: 'no-cache' }))
         return resp.data.dependencyTrackBucketsAtRest
     } catch (err) {
         if (isSchemaDriftError(err)) return undefined
@@ -209,6 +222,16 @@ const GROUP_TEXT: Record<BatchRestReason, { title: string, action: string }> = {
         title: 'Reading these batches failed ten times in a row',
         action: `ReARM tries again once an hour; ${SYNCHRONIZE} tries now. When a read takes too long, the backend log names the `
             + 'setting for the time that ended it, which the administrator of this ReARM installation can raise.'
+    },
+    RUN_NOT_COMPLETED: {
+        title: 'Dependency-Track does not finish processing these batches',
+        action: `ReARM sends each of them again every hour; ${SYNCHRONIZE} does it now. If this lasts, the log of Dependency-Track `
+            + 'can say why.'
+    },
+    RUN_NOT_ENDED: {
+        title: 'Dependency-Track has been processing these batches for more than a day',
+        action: 'Nothing more of them is sent until it has finished. ReARM asks once an hour whether it has; '
+            + `${SYNCHRONIZE} asks now. ${RESTART_ENDS_IT}`
     }
 }
 
@@ -235,9 +258,12 @@ export function batchGroups (batches: BatchAtRest[]): BatchGroup[] {
 
 /** One batch in words. Its number is the one the backend log names. */
 export function batchText (b: BatchAtRest): string {
+    // nothing is sent for RUN_NOT_ENDED: ReARM only asks Dependency-Track whether it has finished
+    const [last, next] = b.reason === 'RUN_NOT_ENDED' ? ['last asked', 'asked again'] : ['last tried', 'next try']
     return `Batch ${b.bucketIndex}: ${packagesText(b.components)}, at rest since ${formatInstant(b.since)}`
-        + (b.lastChecked ? `, last tried ${formatInstant(b.lastChecked)}` : '')
-        + (b.nextAttempt ? `, next try ${formatInstant(b.nextAttempt)}` : '')
+        + (b.lastChecked ? `, ${last} ${formatInstant(b.lastChecked)}` : '')
+        + (b.nextAttempt ? `, ${next} ${formatInstant(b.nextAttempt)}` : '')
+        + (b.componentsNotSent ? `; ${b.componentsNotSent} of them ${b.componentsNotSent === 1 ? 'is' : 'are'} not sent, or not in full` : '')
 }
 
 const FORCE_REUPLOAD_QUESTION = 'Force re-upload ALL synthetic data to Dependency-Track? This re-submits every project and triggers '

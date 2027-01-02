@@ -147,7 +147,7 @@ describe('instance release row fragment (TPF-297)', () => {
         const selection = fragmentSelection(fragment)
         const metrics = fieldNamed(selection, 'metrics').selectionSet
         expect(namesOf(metrics)).toEqual(['dtrackFetchStatus', 'lastScanned', 'firstScanned', 'critical', 'high', 'medium', 'low',
-            'unassigned', 'policyViolationsSecurityTotal', 'policyViolationsLicenseTotal', 'policyViolationsOperationalTotal', 'bomScan'])
+            'unassigned', 'policyViolationsSecurityTotal', 'policyViolationsLicenseTotal', 'policyViolationsOperationalTotal', 'bomScan', 'componentsNotScanned'])
         expect(namesOf(fieldNamed(metrics, 'bomScan').selectionSet)).toEqual(['state', 'scannableBoms', 'notScannableBoms', 'reasons'])
         const everything = allNames(selection)
         for (const details of ['vulnerabilityDetails', 'violationDetails', 'weaknessDetails']) {
@@ -159,8 +159,10 @@ describe('instance release row fragment (TPF-297)', () => {
         expect(namesOf(selection)).toEqual(expect.arrayContaining(['lifecycle', 'branch']))
         expect(fieldNamed(selection, 'branch').selectionSet).toBeUndefined()
         expect(namesOf(fieldNamed(selection, 'componentDetails').selectionSet)).toEqual(['uuid', 'name', 'type'])
-        // the scan state with its reason is the one line that a server without them is not asked for
-        expect(fragment.split('\n').filter(l => l.includes('#additive-field')).map(l => l.trim())).toEqual(['metrics { scanState scanIncomplete { reason at components } } #additive-field'])
+        // the scan state with its reason and the components that were not scanned are the lines that a server without them is not asked for
+        expect(fragment.split('\n').filter(l => l.includes('#additive-field')).map(l => l.trim())).toEqual([
+            'componentsNotScanned { notScanned partlyLookedUp } #additive-field:componentsNotScanned',
+            'metrics { scanState scanIncomplete { reason at components } } #additive-field'])
     })
 
     it('T-1912 the product document selects the release keys and the fragment, and the core document stays without scan inputs', () => {

@@ -49,6 +49,26 @@ const slotOf = (cell: any): VNode[] => (cell.children as any).default()
 const circlesOf = (nodes: VNode[]) => nodes.filter((n: any) => n.props?.class === 'circle')
 const notesOf = (nodes: VNode[]) => nodes.filter((n: any) => n.props?.['data-testid'] === 'release-not-scannable-note')
 
+describe('the note on components that were not scanned', () => {
+    const noteOf = (row: any, kind: ReleaseScanStatus['kind'] = 'ready') => (renderVulnerabilityCells(row, status(kind), open) as VNode[])
+        .flatMap(c => c.type === 'span' ? [c] : slotOf(c)).filter((n: any) => n.props?.['data-testid'] === 'release-not-scanned-note')
+    const row = (notScanned: number, type = 'COMPONENT') => ({ componentDetails: { type }, metrics: { ...metrics, componentsNotScanned: { notScanned, partlyLookedUp: 1 } } })
+
+    it('stands beside the circles of a release and of a product', () => {
+        for (const type of ['COMPONENT', 'PRODUCT']) {
+            const [note] = noteOf(row(3, type))
+            expect(note.children).toBe('3 components not scanned')
+            expect((note.props as any).title).toContain('can be missing')
+        }
+    })
+
+    it('is not there without such components, from an older server, or beside a badge', () => {
+        expect(noteOf(row(0))).toEqual([])
+        expect(noteOf({ metrics })).toEqual([])
+        expect(noteOf(row(3), 'scan-pending')).toEqual([])
+    })
+})
+
 // TPF-308 (T-2614): a DOCUMENT release shows what the server answers. One that pins nothing draws nothing; a product
 // of documents only is scanned with 0 findings and draws circles that read 0.
 describe('release scan cells of DOCUMENT releases (TPF-308)', () => {

@@ -1,6 +1,7 @@
 import gql from 'graphql-tag'
 import { ref } from 'vue'
 import { isSchemaDriftError, markDriftRejected, sendOrWithoutAdditiveFields } from './graphqlDriftFallback'
+import type { ComponentsNotScannedOfStatus } from './componentsNotScanned'
 
 /**
  * TPF-122: why a BOM artifact is or is not scanned. One read-only document, sent when a user
@@ -21,6 +22,8 @@ export const ARTIFACT_SCAN_STATUS_QUERY = gql`
             notScannableAt
             presentTargetRead #additive-field
             presentTargetWaiting #additive-field
+            componentsNotScannedCount componentsPartlyLookedUpCount componentsNotScannedTruncated #additive-field:componentsNotScanned
+            componentsNotScanned { purl part cpe reason since lastRead readFromFormerTarget serverVersion triedAgainSince } #additive-field:componentsNotScanned
             blockerTotal blockersTruncated
             blockers { purl enrichment terminalReason bucketIndex bucketIngestState bucketLastUpdatedDate reason }
         }
@@ -44,6 +47,8 @@ export const REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION = gql`
             notScannableAt
             presentTargetRead #additive-field
             presentTargetWaiting #additive-field
+            componentsNotScannedCount componentsPartlyLookedUpCount componentsNotScannedTruncated #additive-field:componentsNotScanned
+            componentsNotScanned { purl part cpe reason since lastRead readFromFormerTarget serverVersion triedAgainSince } #additive-field:componentsNotScanned
             blockerTotal blockersTruncated
             blockers { purl enrichment terminalReason bucketIndex bucketIngestState bucketLastUpdatedDate reason }
         }
@@ -51,7 +56,7 @@ export const REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION = gql`
 
 export type ArtifactScanState = 'NOT_A_BOM' | 'UNMAPPED' | 'BLOCKED_ON_COVERAGE' | 'WAITING_FOR_FAN_OUT' | 'SCANNED' | 'SCAN_INCOMPLETE' | 'NO_MATCHABLE_COMPONENTS'
 export type ScanBlockerEnrichmentState = 'UNENRICHED' | 'ENRICHED' | 'TERMINAL'
-export type NoMatchableComponentsReason = 'NO_COMPONENTS' | 'ONLY_ROOT' | 'ALL_TERMINAL' | 'NO_PURL_OR_CPE'
+export type NoMatchableComponentsReason = 'NO_COMPONENTS' | 'ONLY_ROOT' | 'ALL_TERMINAL' | 'NO_PURL_OR_CPE' | 'ALL_LEFT_OUT'
 
 export interface ScanBlocker {
     purl: string
@@ -65,7 +70,7 @@ export interface ScanBlocker {
 
 export type ArtifactPresentTargetRead = 'NOTHING_TO_SCAN' | 'YES' | 'NOT_YET'
 
-export interface ArtifactScanStatus {
+export interface ArtifactScanStatus extends ComponentsNotScannedOfStatus {
     artifactUuid: string
     type: string
     state: ArtifactScanState | string
@@ -186,7 +191,8 @@ const REASON_LABELS: Record<NoMatchableComponentsReason, string> = {
     NO_COMPONENTS: 'no components',
     ONLY_ROOT: "only the BOM's own root component",
     ALL_TERMINAL: 'every dependency is enrichment-terminal',
-    NO_PURL_OR_CPE: 'components carry no purl or cpe'
+    NO_PURL_OR_CPE: 'components carry no purl or cpe',
+    ALL_LEFT_OUT: 'none of its components could be looked up'
 }
 
 export function reasonLabel (reason: NoMatchableComponentsReason | string | null | undefined): string {
@@ -204,6 +210,7 @@ export function notScannableTitle (marker: ArtifactNotScannable): string {
     if (marker.reason === 'ONLY_ROOT' || marker.reason === 'NO_PURL_OR_CPE') {
         text += '; components without a purl or cpe are not inventoried, so re-generate the SBOM with package coordinates'
     }
+    if (marker.reason === 'ALL_LEFT_OUT') text += '; the scan status names each with its reason'
     if (marker.reason === 'NO_COMPONENTS') text += '; an empty SBOM, or one whose parse has not landed yet'
     const when = formatInstant(marker.at)
     if (when) text += `; evaluated ${when}`
@@ -224,6 +231,18 @@ export function notScannableReleaseTitle (markers: ArtifactNotScannable[], notSc
 /** The grey note beside a list row's circles (TPF-127): how many of the BOMs the row holds carry the marker. */
 export function notScannableCountLabel (count: number): string {
     return `${count} BOM${count === 1 ? '' : 's'} not scannable`
+}
+
+export const componentsText = (n: number): string => n === 1 ? '1 component' : `${n} components`
+
+/** "1 component not scanned": the words for an artifact, a release and a product. */
+export function notScannedCountText (n: number): string {
+    return `${componentsText(n)} not scanned`
+}
+
+/** The label of a scanned SBOM; the plain word when Dependency-Track was sent every component of it. */
+export function scannedLabel (notScanned: number | null | undefined, plain: string): string {
+    return notScanned ? `Scanned, ${notScannedCountText(notScanned)}` : plain
 }
 
 export function candidateFlagText (inCandidateSet: boolean): string {
@@ -263,7 +282,8 @@ export function stateLine (status: ArtifactScanStatus, pendingReason: string | n
         if (status.noMatchableComponentsReason != null) {
             text += `; scan done, but no component was scannable (${reasonLabel(status.noMatchableComponentsReason)})`
         }
-        return { label: 'Scanned', tone: 'success', text }
+        const notScanned = status.componentsNotScannedCount
+        return { label: scannedLabel(notScanned, 'Scanned'), tone: notScanned ? 'warning' : 'success', text }
     }
     case 'SCAN_INCOMPLETE': {
         const facts: string[] = []
@@ -282,7 +302,8 @@ export function stateLine (status: ArtifactScanStatus, pendingReason: string | n
         if (typeof status.notScannableAt === 'string' && status.notScannableAt !== '') {
             text += `; marked not scannable at ${d(status.notScannableAt)}`
         }
-        if (status.matchableComponentCount > 0) {
+        // those that Dependency-Track is not sent are matchable too, and were there before
+        if (status.matchableComponentCount > (status.componentsNotScannedCount ?? 0)) {
             text += `; a matchable component appeared since; ${status.inCandidateSet ? 'qualifies for a clearing pass' : 'not a candidate for a clearing pass'}`
         }
         return { label: 'No scannable components', tone: 'warning', text }

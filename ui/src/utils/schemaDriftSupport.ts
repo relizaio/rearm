@@ -56,8 +56,12 @@ export const ceSchemaSdl: string = ceSdl
  * and can be removed.
  */
 function withFieldsAwaitingSync (schema: GraphQLSchema): GraphQLSchema {
-    if (schema.getType('DtrackScanState')) return schema
-    return extendSchema(schema, parse(`
+    if (schema.getType('ComponentsNotScanned')) return schema
+    const counts = parse(`
+        type ComponentsNotScanned { at: DateTime notScanned: Int! partlyLookedUp: Int! }
+        extend type DependencyTrackMetrics { componentsNotScanned: ComponentsNotScanned }`)
+    if (schema.getType('DtrackScanState')) return extendSchema(schema, counts)
+    return extendSchema(extendSchema(schema, counts), parse(`
         enum DtrackScanState { NOT_SUBMITTED SUBMITTED SCANNED SCAN_INCOMPLETE NOT_SCANNABLE SUBMISSION_FAILED FETCH_FAILED }
         enum BucketRestReason { INGEST_ABORTED PASS_ABORTED INGEST_FAILED RUN_NOT_COMPLETED RUN_NOT_ENDED DATA_NOT_LOADED }
         type ArtifactScanIncomplete { reason: BucketRestReason! at: DateTime! components: Int! }

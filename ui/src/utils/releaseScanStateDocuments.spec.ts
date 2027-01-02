@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Kind, parse, print, validate, type DocumentNode, type FieldNode, type GraphQLSchema, type OperationDefinitionNode, type SelectionSetNode } from 'graphql'
 import { ceSchema, proSchema } from './schemaDriftSupport'
-import { BOM_SCAN_FIELD_MARKER, stripAdditiveFields } from './graphqlDriftFallback'
+import { BOM_SCAN_FIELD_MARKER, COMPONENTS_NOT_SCANNED_FIELD_MARKER, stripAdditiveFields, withoutAdditiveFields, withoutNewestTier } from './graphqlDriftFallback'
 
 // TPF-127 test 3: the release documents that carry the artifact scan state (Artifact.metrics.notScannable,
 // on an #additive-field line) and their core twins (the same documents without the tagged lines). The
@@ -139,9 +139,10 @@ describe('release documents with the artifact scan state, and their core twins (
         // the artifact marker field, as a word: the tally's own notScannableBoms is selected here
         expect(fragment).not.toMatch(NOT_SCANNABLE_FIELD)
         const tagged = fragment.split('\n').filter((line) => line.includes(MARKER))
-        expect(tagged).toHaveLength(2)
+        expect(tagged).toHaveLength(3)
         expect(tagged[0].trim().endsWith(BOM_SCAN_FIELD_MARKER)).toBe(true)
-        expect(tagged[1].trim()).toBe(queries.ARTIFACT_SCAN_INCOMPLETE_LINE)
+        expect(tagged[1].trim()).toBe(queries.COMPONENTS_NOT_SCANNED_LINE)
+        expect(tagged[2].trim()).toBe(queries.ARTIFACT_SCAN_INCOMPLETE_LINE)
         expect(blockOf(fragment, 'artifactDetails {')).not.toMatch(/\btype\b/)
         const metrics = blockOf(fragment, 'metrics {')
         expect(metrics).toMatch(/^metrics \{\s*dtrackFetchStatus/)
@@ -286,5 +287,45 @@ describe('documents with the release BOM scan tally, the second tier (TPF-133)',
         expect(print(graphqlQueries.ReleaseSyntheticArtifactsGql)).not.toContain('bomScan')
         expect(print(graphqlQueries.SingleReleaseGqlLight)).not.toContain('bomScan')
         expect(print(graphqlQueries.SingleReleaseGql)).not.toContain('bomScan')
+    })
+})
+
+// The components that were not scanned: a tier of its own on top of the others, so an older server keeps what it has.
+describe('documents with the number of components that were not scanned', () => {
+    const FIELD = 'componentsNotScanned {'
+    const ALL: Array<[string, DocumentNode, DocumentNode]> = [
+        ...PAIRS,
+        ['FETCH_RELEASES_GQL', ...BRANCH_PAIR],
+        ...(['releases', 'targetReleases', 'productReleases'] as const).map((k): [string, DocumentNode, DocumentNode] =>
+            [`InstanceReleaseDetailsGql.${k}`, graphqlQueries.InstanceReleaseDetailsGql[k], withoutAdditiveFields(graphqlQueries.InstanceReleaseDetailsGql[k])])
+    ]
+
+    it('the two lines select the two numbers and are one tagged line each', () => {
+        for (const line of [queries.COMPONENTS_NOT_SCANNED_LINE, queries.COMPONENTS_NOT_SCANNED_LIST_LINE]) {
+            expect(line).toContain('componentsNotScanned { notScanned partlyLookedUp }')
+            expect(line.endsWith(COMPONENTS_NOT_SCANNED_FIELD_MARKER)).toBe(true)
+            expect(line).not.toContain('\n')
+        }
+    })
+
+    it.each(ALL)('%s selects them, its core twin does not, and without them nothing else is lost', (_name, full, core) => {
+        expect(print(full)).toContain(FIELD)
+        expect(print(core)).not.toContain('componentsNotScanned')
+        const older = print(withoutNewestTier(full))
+        expect(older).not.toContain('componentsNotScanned')
+        for (const field of ['notScannable {', 'bomScan {', 'scanIncomplete {']) expect(count(older, field), field).toBe(count(print(full), field))
+        expect(errorsAgainst(ceSchema, full)).toEqual([])
+    })
+
+    it.runIf(proSchema).each(ALL)('%s is valid on Pro with and without them', (_name, full) => {
+        for (const doc of [full, withoutNewestTier(full)]) expect(errorsAgainst(proSchema as GraphQLSchema, doc)).toEqual([])
+    })
+
+    it('the release documents select them on the release, on its artifacts and, for a product, on both levels of rows', () => {
+        const single = print(graphqlQueries.SingleReleaseGql)
+        expect(single).toMatch(/policyViolationsOperationalTotal\s+componentsNotScanned \{/)
+        expect(single).toMatch(/unmatchable\s+\}\s+componentsNotScanned \{/)
+        const children = between(print(graphqlQueries.SingleReleaseProductGql), 'parentReleases {', 'previousRelease {')
+        expect(count(children, FIELD)).toBeGreaterThanOrEqual(2)
     })
 })

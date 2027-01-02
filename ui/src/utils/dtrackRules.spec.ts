@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatTime } from './licensePolicy'
 import {
-    RULE_EXAMPLES, RULE_HELP, hasRefusedRule, isLongCheck, isRuleSetSettling, missesFurtherCpes, ruleConfirmText, ruleErrorText,
+    RULE_EXAMPLES, RULE_HELP, hasRefusedRule, isLongCheck, isRuleSetSettling, longCheckAdvice, missesFurtherCpes, ruleConfirmText, ruleErrorText,
     ruleNeedsConfirmation, ruleStateTagType, ruleStateText, stateRule, deleteRuleText, usedWorkText, workText,
     type DtrackComponentRule, type DtrackComponentRuleSet
 } from './dtrackRules'
@@ -90,12 +90,46 @@ describe('what a state says', () => {
         for (const state of ['PENDING', 'REFUSED', 'DISABLED']) expect(textOf(state, { dataLoading: true }), state).not.toContain('still loading')
     })
 
+    it('says how many packages no rule is evaluated for', () => {
+        expect(textOf('IN_EFFECT', { packagesNotSent: 0 })).toBe('In effect.')
+        expect(textOf('IN_EFFECT', { packagesNotSent: 1 })).toBe('In effect, except for 1 package. 1 package is not sent to this Dependency-Track, so no rule is '
+            + 'evaluated for it. The scan status of an SBOM names its own.')
+        expect(textOf('IN_EFFECT', { packagesNotSent: 1200 })).toContain('In effect, except for 1,200 packages. 1,200 packages are not sent to this Dependency-Track, so no rule is evaluated for them.')
+        expect(textOf('REEVALUATING', { packagesNotSent: 2 })).toContain('2 packages are not sent')
+        expect(textOf('PENDING', { packagesNotSent: 2 })).not.toContain('not sent')
+    })
+
+    it('a check that keeps failing can come from what is tried again, also when no whole package is left out', () => {
+        const ends = 'This state can come from that, and then it ends by itself. If it does not, and a rule was added or changed shortly before this began, switch it off'
+        for (const packagesNotSent of [0, 2]) {
+            const text = textOf('EVALUATION_FAILING', { packagesNotSent })
+            expect(text).toContain('Packages that are not sent, or are sent without a CPE or their license, are tried again')
+            expect(text).toContain(ends)
+        }
+        const older = textOf('EVALUATION_FAILING')
+        expect(older).toContain('are not updated. If a rule was added or changed shortly before this began, switch it off')
+        expect(older).not.toContain('ends by itself')
+    })
+
+    it('the advice on a long check makes an exception for what is tried again', () => {
+        for (const packagesNotSent of [0, 2]) {
+            const text = longCheckAdvice(set({ packagesNotSent }))
+            expect(text).toContain('the number can stand still for an hour or more, and it ends by itself')
+            expect(text).toContain('If that number has not gone down for 30 minutes, no vulnerability data is being loaded and no such '
+                + 'packages are being tried again, disable the rule')
+        }
+        const older = longCheckAdvice(set())
+        expect(older).toContain('If that number has not gone down for 30 minutes and no vulnerability data is being loaded, disable the rule')
+        expect(older).not.toContain('tried again')
+    })
+
     it('a state of a later backend by its name', () => expect(textOf('A_LATER_STATE')).toBe('A_LATER_STATE'))
 
     it('is green only when nothing is missing', () => {
         const type = (syncState: string, over: any = {}) => ruleStateTagType(rule({ syncState }), set(over))
         expect(type('IN_EFFECT')).toBe('success')
         expect(type('IN_EFFECT', { groupsAtRest: 1 })).toBe('warning')
+        expect(type('IN_EFFECT', { packagesNotSent: 1 })).toBe('warning')
         expect(['REFUSED', 'FAILED', 'EVALUATION_FAILING'].map(s => type(s))).toEqual(['error', 'error', 'error'])
         expect(['PENDING', 'REEVALUATING', 'INSTANCE_NOT_READY', 'A_LATER_STATE'].map(s => type(s))).toEqual(Array(4).fill('warning'))
         expect(type('DISABLED')).toBe('default')
