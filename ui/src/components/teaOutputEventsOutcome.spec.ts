@@ -3,6 +3,7 @@ import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import ts from 'typescript'
 import { withoutHtmlComments } from '@/utils/specText'
+import { withNoRecipientsTag } from '@/utils/outputEventRecipients'
 import { teaProfilesAvailable } from '@/utils/teaProfile'
 import { loadTeaDocument } from '@/utils/teaDocuments'
 import {
@@ -184,48 +185,62 @@ describe('OrgSettings: addGlobalOutputEvent after the fresh read (T-2)', () => {
         const fire = vi.fn(async (_opts: any) => o.answer)
         const notify = vi.fn()
         const loadTeaOrgExposure = vi.fn(async () => o.read ?? null)
-        const saveGlobalOutputEvents = vi.fn(() => Promise.resolve())
-        const refs = {
+        const saveGlobalOutputEvents = vi.fn(async (_policy: string, events: any[]) => events)
+        const refs: any = {
             teaProfilesAvailable, teaConfirmBeforeGlobalAutoPublish, teaOrgPublicSources,
             globalOutputEvent: { value: { ...o.draft } },
             commonFunctions: { deepCopy: (x: any) => JSON.parse(JSON.stringify(x)) },
             globalSnapshotMode: { value: 'NONE' },
             validateOutputTrigger: () => ({ valid: true }),
-            globalOutputEvents: { value: (o.stored ?? []).map(e => ({ ...e })) },
+            selectedPolicyUuid: { value: 'policy' },
+            globalOutputEvents: { value: o.stored ?? [] },
+            savingPolicyEvents: { value: false },
             myUser: { value: { installationType: o.edition ?? 'SAAS' } },
             loadTeaOrgExposure,
             Swal: { fire },
             notify,
             pendingActionAttachBranch: { value: null },
-            pendingActionAttachUuidsBefore: { value: [] },
             saveGlobalOutputEvents,
             globalInputEvent: { value: {} },
             resetGlobalOutputEvent: vi.fn(),
             showCreateGlobalOutputEventModal: { value: true },
         }
+        refs.changePolicyEvents = fnOf(code, 'async function changePolicyEvents (', 'changePolicyEvents', refs)
+        refs.withEvent = fnOf(code, 'function withEvent (', 'withEvent', refs)
         const add = fnOf(code, 'async function addGlobalOutputEvent () {', 'addGlobalOutputEvent', refs)
         return { add, refs, fire, notify, loadTeaOrgExposure, saveGlobalOutputEvents }
     }
-    const pushedAndSaved = (r: any) => r.saveGlobalOutputEvents.mock.calls.length === 1 && !r.refs.showCreateGlobalOutputEventModal.value
+    const savedAndClosed = (r: any) => r.saveGlobalOutputEvents.mock.calls.length === 1 && !r.refs.showCreateGlobalOutputEventModal.value
+    const savedNames = (r: any) => r.saveGlobalOutputEvents.mock.calls[0][1].map((e: any) => e.name)
     const newPublish = { name: 'Global publish', type: 'TEA_PUBLISH' }
 
-    it('Cancel on a PUBLIC organization keeps the modal open with nothing pushed and nothing saved', async () => {
+    it('Cancel on a PUBLIC organization keeps the modal open with nothing saved', async () => {
         for (const answer of [{ isConfirmed: false }, { isDismissed: true }, undefined]) {
             const r = rig({ draft: newPublish, read: PUBLIC_ORG, answer })
             await r.add()
             expect(r.fire).toHaveBeenCalledTimes(1)
             expect(r.fire.mock.calls[0][0].text).toContain("Policy-wide action 'Global publish'")
-            expect(r.refs.globalOutputEvents.value).toEqual([])
             expect(r.saveGlobalOutputEvents).not.toHaveBeenCalled()
             expect(r.refs.showCreateGlobalOutputEventModal.value).toBe(true)
         }
     })
 
-    it('confirm pushes and saves', async () => {
+    it('confirm saves', async () => {
         const r = rig({ draft: newPublish, read: PUBLIC_ORG, answer: { isConfirmed: true } })
         await r.add()
-        expect(r.refs.globalOutputEvents.value.map((e: any) => e.name)).toEqual(['Global publish'])
-        expect(pushedAndSaved(r)).toBe(true)
+        expect(savedNames(r)).toEqual(['Global publish'])
+        expect(savedAndClosed(r)).toBe(true)
+    })
+
+    it('a second press while the question is open asks nothing and saves nothing', async () => {
+        let answer!: (a: any) => void
+        const r = rig({ draft: newPublish, read: PUBLIC_ORG, answer: new Promise((done) => { answer = done }) })
+        const first = r.add()
+        await r.add()
+        answer({ isConfirmed: true })
+        await first
+        expect(r.fire).toHaveBeenCalledTimes(1)
+        expect(savedNames(r)).toEqual(['Global publish'])
     })
 
     it('a PRIVATE organization whose PUBLIC profiles are perspective rows only, or component rows only, asks (test run 2, T-7)', async () => {
@@ -236,12 +251,11 @@ describe('OrgSettings: addGlobalOutputEvent after the fresh read (T-2)', () => {
             expect(cancelled.fire, scope).toHaveBeenCalledTimes(1)
             expect(cancelled.fire.mock.calls[0][0].text).toContain(says)
             expect(cancelled.fire.mock.calls[0][0].text).not.toContain("The organization's TEA profile is PUBLIC")
-            expect(cancelled.refs.globalOutputEvents.value).toEqual([])
             expect(cancelled.saveGlobalOutputEvents).not.toHaveBeenCalled()
 
             const confirmed = rig({ draft: newPublish, read: { view: PRIVATE_ORG.view, rows: [row(scope)] }, answer: { isConfirmed: true } })
             await confirmed.add()
-            expect(pushedAndSaved(confirmed), scope).toBe(true)
+            expect(savedAndClosed(confirmed), scope).toBe(true)
         }
     })
 
@@ -250,7 +264,7 @@ describe('OrgSettings: addGlobalOutputEvent after the fresh read (T-2)', () => {
         await r.add()
         expect(r.loadTeaOrgExposure).toHaveBeenCalledTimes(1)
         expect(r.fire).not.toHaveBeenCalled()
-        expect(pushedAndSaved(r)).toBe(true)
+        expect(savedAndClosed(r)).toBe(true)
     })
 
     it('a failed read sends nothing and says so', async () => {
@@ -258,7 +272,6 @@ describe('OrgSettings: addGlobalOutputEvent after the fresh read (T-2)', () => {
         await r.add()
         expect(r.fire).not.toHaveBeenCalled()
         expect(r.notify.mock.calls.map((c: any[]) => c[0])).toEqual(['error'])
-        expect(r.refs.globalOutputEvents.value).toEqual([])
         expect(r.saveGlobalOutputEvents).not.toHaveBeenCalled()
         expect(r.refs.showCreateGlobalOutputEventModal.value).toBe(true)
     })
@@ -269,14 +282,13 @@ describe('OrgSettings: addGlobalOutputEvent after the fresh read (T-2)', () => {
         await kept.add()
         expect(kept.loadTeaOrgExposure).not.toHaveBeenCalled()
         expect(kept.fire).not.toHaveBeenCalled()
-        expect(kept.refs.globalOutputEvents.value.map((e: any) => e.name)).toEqual(['Renamed'])
-        expect(pushedAndSaved(kept)).toBe(true)
+        expect(savedNames(kept)).toEqual(['Renamed'])
+        expect(savedAndClosed(kept)).toBe(true)
 
         const retyped = rig({ draft: { uuid: 'p', name: 'Mail', type: 'TEA_PUBLISH' }, stored: [{ uuid: 'p', name: 'Mail', type: 'EMAIL_NOTIFICATION' }],
             read: PUBLIC_ORG, answer: { isConfirmed: false } })
         await retyped.add()
         expect(retyped.fire).toHaveBeenCalledTimes(1)
-        expect(retyped.refs.globalOutputEvents.value[0].type).toBe('EMAIL_NOTIFICATION')
         expect(retyped.saveGlobalOutputEvents).not.toHaveBeenCalled()
     })
 
@@ -285,7 +297,7 @@ describe('OrgSettings: addGlobalOutputEvent after the fresh read (T-2)', () => {
             await r.add()
             expect(r.loadTeaOrgExposure).not.toHaveBeenCalled()
             expect(r.fire).not.toHaveBeenCalled()
-            expect(pushedAndSaved(r)).toBe(true)
+            expect(savedAndClosed(r)).toBe(true)
         }
     })
 })
@@ -370,13 +382,14 @@ describe('the PUBLIC badge is on TEA_PUBLISH rows only, and per policy rule (T-5
         it('both action tables render the tag beside the label on a TEA_PUBLISH row only', () => {
             for (const table of ['const outputTriggerTableFields: DataTableColumns<any> = [', 'const outputTriggerTableFieldsReadOnly: DataTableColumns<any> = [']) {
                 const render = typeRenderOf(code, table, {
-                    outputEventTypeLabel, outputTriggerTypeOptions: OPTIONS, teaActionBadgeTitle: actionBadge(PUBLIC), h: hStub, NTag: 'NTag',
+                    outputEventTypeLabel, outputTriggerTypeOptions: OPTIONS, teaActionBadgeTitle: actionBadge(PUBLIC), withNoRecipientsTag, h: hStub, NTag: 'NTag',
                 })
                 const cell = render({ type: 'TEA_PUBLISH' })
                 expect(cell.children[0]).toBe('TEA Publish')
                 expect(tag(cell).props).toMatchObject({ type: 'error', 'data-testid': 'tea-public-badge' })
                 expect(render({ type: 'TEA_HIDE' })).toBe('TEA Hide')
-                expect(render({ type: 'EMAIL_NOTIFICATION' })).toBe('Email Notification')
+                expect(render({ type: 'EMAIL_NOTIFICATION', users: ['u'] })).toBe('Email Notification')
+                expect(render({ type: 'EMAIL_NOTIFICATION', users: [] }).children[2].props['data-testid']).toBe('no-recipients-tag')
             }
         })
 
@@ -392,7 +405,7 @@ describe('the PUBLIC badge is on TEA_PUBLISH rows only, and per policy rule (T-5
     describe('OrgSettings', () => {
         const code = source('./OrgSettings.vue')
         const render = (sources: any) => typeRenderOf(code, 'const globalOutputEventTableFields: DataTableColumns<any> = [', {
-            outputEventTypeLabel, outputTriggerTypeOptions: OPTIONS, teaOrgPublicBadgeTitle, teaOrgSources: { value: sources }, h: hStub, NTag: 'NTag',
+            outputEventTypeLabel, outputTriggerTypeOptions: OPTIONS, teaOrgPublicBadgeTitle, teaOrgSources: { value: sources }, withNoRecipientsTag, h: hStub, NTag: 'NTag',
         })
 
         it('the policy table renders the tag on a TEA_PUBLISH row only, while something is PUBLIC', () => {
@@ -401,7 +414,8 @@ describe('the PUBLIC badge is on TEA_PUBLISH rows only, and per policy rule (T-5
             expect(cell.children[0]).toBe('TEA Publish')
             expect(tag(cell).props).toMatchObject({ type: 'error', 'data-testid': 'tea-public-badge', title: 'Publishes to the public: the organization profile is PUBLIC.' })
             expect(onPublic({ type: 'TEA_HIDE' })).toBe('TEA Hide')
-            expect(onPublic({ type: 'EMAIL_NOTIFICATION' })).toBe('Email Notification')
+            expect(onPublic({ type: 'EMAIL_NOTIFICATION', users: ['u'] })).toBe('Email Notification')
+            expect(onPublic({ type: 'EMAIL_NOTIFICATION', users: [] }).children[2].props['data-testid']).toBe('no-recipients-tag')
             expect(render(null)({ type: 'TEA_PUBLISH' })).toBe('TEA Publish')
             const perspectivesOnly = render({ organization: false, perspectives: 1, components: 0, publishedReleases: 0 })
             expect(tag(perspectivesOnly({ type: 'TEA_PUBLISH' })).props.title).toBe('Publishes to the public: 1 perspective profile(s) are PUBLIC.')

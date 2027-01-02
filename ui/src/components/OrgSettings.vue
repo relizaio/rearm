@@ -42,10 +42,10 @@
                             @approvalPolicyCreated="approvalPolicyCreated"/>
                     </n-modal>
 
-                    <div v-if="!selectedPolicyUuid" class="text-muted" style="margin-top: 12px;">
+                    <div v-if="!selectedPolicy" class="text-muted" style="margin-top: 12px;">
                         Click an approval policy row above to manage its rules and actions.
                     </div>
-                    <template v-if="selectedPolicyUuid">
+                    <template v-if="selectedPolicy">
                     <h4>Policy-Wide Actions:
                         <Icon v-if="isWritable" class="clickable addIcon" size="25" title="Add Policy-Wide Action" @click="resetGlobalOutputEvent(); loadEnvironmentTypesForOutputEvents(); showCreateGlobalOutputEventModal = true">
                             <CirclePlus/>
@@ -170,6 +170,12 @@
                                     <n-form-item v-if="globalOutputEvent.type === 'INTEGRATION_TRIGGER'" label="Dynamic client payload (CEL string expression)" path="celClientPayload">
                                         <n-input v-model:value="globalOutputEvent.celClientPayload" style="font-family: monospace;" placeholder='"refs/tags/" + release.version' />
                                     </n-form-item>
+                                    <n-form-item v-if="globalOutputEvent.type === 'EMAIL_NOTIFICATION'" label="Users to notify" path="users"
+                                        :validation-status="globalOutputEvent.users.length ? undefined : 'warning'"
+                                        :feedback="globalOutputEvent.users.length ? undefined : 'Without recipients nobody gets this email.'">
+                                        <n-select v-model:value="globalOutputEvent.users" multiple filterable data-testid="email-recipients"
+                                            :options="emailRecipientOptions" :fallback-option="storedEmailRecipientOption" />
+                                    </n-form-item>
                                     <n-form-item v-if="globalOutputEvent.type === 'EMAIL_NOTIFICATION'" label="Email Message Contents" path="notificationMessage">
                                         <n-input v-model:value="globalOutputEvent.notificationMessage" placeholder="Email Message Contents" />
                                     </n-form-item>
@@ -240,7 +246,7 @@
                                             Defaults to this action's name.
                                         </template>
                                     </n-form-item>
-                                    <n-button @click="addGlobalOutputEvent" type="success">Save</n-button>
+                                    <n-button @click="addGlobalOutputEvent" type="success" :loading="savingPolicyEvents">Save</n-button>
                                 </n-space>
                             </n-form>
                         </n-modal>
@@ -335,7 +341,7 @@
                                         </n-space>
                                     </n-form-item>
                                     <n-space align="center" size="small">
-                                        <n-button @click="addGlobalInputEvent" type="success"
+                                        <n-button @click="addGlobalInputEvent" type="success" :loading="savingPolicyEvents"
                                             :disabled="globalRuleConditionIssues.length > 0 || globalRulePreconditionIssues.length > 0"
                                             data-testid="global-rule-save">Save</n-button>
                                         <span v-if="globalRuleConditionIssues.length > 0 || globalRulePreconditionIssues.length > 0" style="font-size: 12px; color: #d03050;">
@@ -1588,6 +1594,7 @@ import { buildUserGroupUpdateInput } from '../utils/userGroupUpdateInput'
 import { resolveApprovalRoles } from '../utils/approvalRoles'
 import { InputTriggerEvent, OutputTriggerEvent } from '../utils/triggerTypes'
 import { OUTPUT_EVENT_FIELDS_GQL, outputEventInput } from '../utils/outputEventFields'
+import { withNoRecipientsTag } from '../utils/outputEventRecipients'
 import { validateInputTrigger, validateOutputTrigger } from '../utils/triggerValidation'
 import CelExpressionBuilder from './CelExpressionBuilder.vue'
 import DownloadLogView from './DownloadLogView.vue'
@@ -4027,14 +4034,34 @@ function buildPredefinedCelExpression (event: any): string {
     return `${lifecyclePart} && ${approvalExpression}`
 }
 
+/** Reads the roles again: an earlier try or somebody else may have stored some that the page does not know. */
+async function fetchApprovalRoles () {
+    const response = await graphqlClient.query({
+        query: gql`
+            query approvalRolesOfOrg {
+                organizations {
+                    uuid
+                    approvalRoles {
+                        id
+                        displayView
+                    }
+                }
+            }`,
+        fetchPolicy: 'no-cache'
+    })
+    const stored = (response.data as any).organizations.find((org: any) => org.uuid === orgResolved.value)
+    store.commit('UPDATE_ORGANIZATION', { ...myorg.value, approvalRoles: stored.approvalRoles })
+}
+
 async function populateApprovalDefaults () {
     populateApprovalDefaultsProcessing.value = true
     try {
-        // Collect existing role ids so we don't try to recreate roles a user
-        // may already have set up manually. addApprovalRole would otherwise
-        // 4xx on duplicates and abort the whole population step.
-        const existingRoleIds = new Set<string>(
-            (myorg.value?.approvalRoles || []).map((r: any) => r.id)
+        // Collect existing role ids so we don't try to recreate roles that are
+        // stored already. addApprovalRole would otherwise 4xx on duplicates, which
+        // it finds without case, and abort the whole population step.
+        await fetchApprovalRoles()
+        const existingRoleIds = new Map<string, string>(
+            (myorg.value?.approvalRoles || []).map((r: any) => [r.id.toUpperCase(), r.id])
         )
         for (const role of defaultApprovalSetup.roles) {
             if (existingRoleIds.has(role.id)) continue
@@ -4051,53 +4078,52 @@ async function populateApprovalDefaults () {
         )
         for (const entry of defaultApprovalSetup.entries) {
             if (existingEntryNames.has(entry.approvalName)) continue
-            await gqlCreateApprovalEntryDirect(entry.approvalName, entry.approvalRoles)
+            await gqlCreateApprovalEntryDirect(entry.approvalName, entry.approvalRoles.map((id: string) => existingRoleIds.get(id) || id))
         }
 
         await fetchApprovalEntries()
 
-        // Existing policy names by lower-cased value — case-insensitive
-        // dedupe avoids "Internal Component" colliding with "internal
-        // component" while still letting users type cosmetically different
-        // names by hand if they really want.
-        const existingPolicyNames = new Set<string>(
-            (approvalPoliciesFullData.value || []).map((p: any) => (p.policyName || '').toLowerCase())
-        )
+        await fetchApprovalPolicies()
 
+        // Names are compared without case: "Internal Component" and "internal component" are one.
+        // A policy that an earlier, interrupted run left without actions or rules gets them now.
+        const storedPolicy = (name: string) => approvalPoliciesFullData.value
+            .find((p: any) => (p.policyName || '').toLowerCase() === name.toLowerCase())
         for (const policy of defaultApprovalSetup.policies) {
-            if (existingPolicyNames.has(policy.policyName.toLowerCase())) continue
-            const createdPolicy = await gqlCreateApprovalPolicyDirect(
-                policy.policyName,
-                policy.approvalEntries
-            )
+            if (!storedPolicy(policy.policyName)) {
+                await gqlCreateApprovalPolicyDirect(policy.policyName, policy.approvalEntries)
+                await fetchApprovalPolicies()
+            }
+            const target = storedPolicy(policy.policyName)
+            selectedPolicyUuid.value = target.uuid
 
-            await fetchApprovalPolicies()
-
-            selectPolicyForGlobalEvents(createdPolicy.uuid)
-
-            globalOutputEvents.value = defaultApprovalSetup.outputEvents.map((event: any) => ({
-                ...commonFunctions.deepCopy(event)
-            }))
-            await saveGlobalOutputEvents()
+            const actions = target.globalOutputEvents?.length
+                ? target.globalOutputEvents
+                : await saveGlobalOutputEvents(target.uuid, defaultApprovalSetup.outputEvents)
 
             const outputEventIdByName: Record<string, string> = {}
-            globalOutputEvents.value.forEach((event: any) => {
+            actions.forEach((event: any) => {
                 outputEventIdByName[event.name] = event.uuid
             })
 
-            globalInputEvents.value = getDefaultPolicyInputEvents(policy.approvalEntries).map((event: any) => ({
-                name: event.name,
-                celExpression: buildPredefinedCelExpression(event),
-                outputEvents: event.outputEvents.map((outputEventName: string) => outputEventIdByName[outputEventName]).filter(Boolean)
-            }))
-            await saveGlobalInputEvents()
+            if (!target.globalInputEvents?.length) {
+                await saveGlobalInputEvents(target.uuid, getDefaultPolicyInputEvents(policy.approvalEntries).map((event: any) => ({
+                    name: event.name,
+                    celExpression: buildPredefinedCelExpression(event),
+                    outputEvents: event.outputEvents.map((outputEventName: string) => outputEventIdByName[outputEventName]).filter(Boolean)
+                })))
+            }
         }
 
         await fetchApprovalPolicies()
         showPopulateApprovalDefaultsModal.value = false
         notify('success', 'Success', 'Default approval setup populated successfully.')
     } catch (err: any) {
-        notify('error', 'Error', commonFunctions.parseGraphQLError(err.message || String(err)))
+        await showStoredPolicies()
+        // it can have been closed meanwhile, and its button is gone once something is stored
+        showPopulateApprovalDefaultsModal.value = true
+        notify('error', 'Error', 'The default approval setup did not finish. Keep this window open and press Create Defaults again to add what is missing. '
+            + commonFunctions.parseGraphQLError(err.message || String(err)))
     } finally {
         populateApprovalDefaultsProcessing.value = false
     }
@@ -6050,16 +6076,15 @@ const approvalPoliciesFullData: Ref<any[]> = ref([])
 // Deep-link support: `?policy=<uuid>` on the OrgSettings URL pre-
 // selects an approval policy so links from ComponentView's
 // "Effective policy:" provenance line land directly on the right row.
-// The downstream loader (`loadApprovalPolicies()`) checks
-// `selectedPolicyUuid.value` after fetching and runs the side-panel
-// population for the matching policy automatically.
+// Its lists show up once fetchApprovalPolicies() has read the policies.
 const selectedPolicyUuid: Ref<string> = ref(route.query.policy as string || '')
-const globalOutputEvents: Ref<any[]> = ref([])
-const globalInputEvents: Ref<any[]> = ref([])
 
 const selectedPolicy = computed(() => {
     return approvalPoliciesFullData.value.find((p: any) => p.uuid === selectedPolicyUuid.value)
 })
+// What the server stores for the selected policy. Nothing changes these lists but its answers.
+const globalOutputEvents = computed((): any[] => selectedPolicy.value?.globalOutputEvents || [])
+const globalInputEvents = computed((): any[] => selectedPolicy.value?.globalInputEvents || [])
 
 const showCreateGlobalOutputEventModal = ref(false)
 const showCreateGlobalInputEventModal = ref(false)
@@ -6090,6 +6115,28 @@ const globalOutputEvent = ref({
 
 const globalSnapshotMode = ref<'NONE' | 'APPROVAL' | 'LIFECYCLE'>('NONE')
 
+// The members for the recipients of an email action, null until they are read.
+const orgMembers: Ref<any[] | null> = ref(null)
+const emailRecipientOptions = computed(() => (orgMembers.value || [])
+    .filter((u: any) => u.status !== 'INACTIVE')
+    .map((u: any) => ({ label: u.name || u.email, value: u.uuid })))
+
+/** How the field shows a stored recipient who is not among the options. */
+function storedEmailRecipientOption (uuid: string | number) {
+    const member = orgMembers.value?.find((u: any) => u.uuid === uuid)
+    const gone = orgMembers.value ? 'No longer a member' : 'Name not loaded'
+    return { label: member ? `${member.name || member.email} (inactive)` : gone, value: uuid }
+}
+
+watch(() => showCreateGlobalOutputEventModal.value && globalOutputEvent.value.type === 'EMAIL_NOTIFICATION', async (needed: boolean) => {
+    if (!needed) return
+    try {
+        orgMembers.value = await store.dispatch('fetchUsers', { orgUuid: orgResolved.value, includeInactive: true })
+    } catch (err: any) {
+        notify('error', 'Error', `Could not read the members of this organization: ${commonFunctions.parseGraphQLError(err.message)}`)
+    }
+})
+
 function resetGlobalOutputEvent () {
     globalOutputEvent.value = {
         uuid: '',
@@ -6116,6 +6163,7 @@ function resetGlobalOutputEvent () {
         lockReason: ''
     }
     globalSnapshotMode.value = 'NONE'
+    pendingActionAttachBranch.value = null
 }
 
 // Sample templates the user can pre-fill into the EXTERNAL_VALIDATION
@@ -6281,16 +6329,9 @@ const globalOutputEventsForInputForm = computed((): any => {
 function selectPolicyForGlobalEvents(policyUuid: string) {
     if (selectedPolicyUuid.value === policyUuid) {
         selectedPolicyUuid.value = ''
-        globalOutputEvents.value = []
-        globalInputEvents.value = []
         return
     }
     selectedPolicyUuid.value = policyUuid
-    const policy = approvalPoliciesFullData.value.find((p: any) => p.uuid === policyUuid)
-    if (policy) {
-        globalOutputEvents.value = policy.globalOutputEvents || []
-        globalInputEvents.value = policy.globalInputEvents || []
-    }
     loadTeaOrgExposure()
 }
 
@@ -6354,136 +6395,155 @@ async function fetchApprovalPolicies () {
                 approvalNames
             }
         })
-        // If a policy was selected (either via prior row click or via
-        // the `?policy=<uuid>` deep-link initialiser), populate the
-        // side panel directly. Do NOT call selectPolicyForGlobalEvents
-        // here — that function toggles when called with the already-
-        // selected uuid, which would clear the selection on a
-        // deep-link load.
-        if (selectedPolicyUuid.value) {
-            const policy = approvalPoliciesFullData.value.find((p: any) => p.uuid === selectedPolicyUuid.value)
-            if (policy) {
-                globalOutputEvents.value = policy.globalOutputEvents || []
-                globalInputEvents.value = policy.globalInputEvents || []
-            }
-            loadTeaOrgExposure()
-        }
+        if (selectedPolicyUuid.value) loadTeaOrgExposure()
     } else {
         approvalPolicyTableData.value = []
     }
 }
-async function saveGlobalOutputEvents () {
-    try {
-        const eventsToSave = globalOutputEvents.value.map(outputEventInput)
-        const resp = await graphqlClient.mutate({
-            mutation: gql`
-                mutation setGlobalOutputEvents($approvalPolicyUuid: ID!, $events: [ReleaseOutputEventInput!]!) {
-                    setGlobalOutputEvents(approvalPolicyUuid: $approvalPolicyUuid, events: $events) {
-                        uuid
-                        globalOutputEvents {
-                            ${OUTPUT_EVENT_FIELDS_GQL}
-                            scope
-                        }
+
+/** Puts the list of a save's answer on the page, in the policy that the answer names, and returns it. */
+function showStoredEvents (answer: any, list: 'globalOutputEvents' | 'globalInputEvents'): any[] {
+    if (!answer) throw new Error('The server did not confirm the change.')
+    const stored = answer[list] || []
+    approvalPoliciesFullData.value = approvalPoliciesFullData.value
+        .map((p: any) => p.uuid === answer.uuid ? { ...p, [list]: stored } : p)
+    return stored
+}
+
+/** Stores the whole list of a policy's actions and returns what is stored; throws when nothing was. */
+async function saveGlobalOutputEvents (policyUuid: string, events: any[]): Promise<any[]> {
+    const resp: any = await graphqlClient.mutate({
+        mutation: gql`
+            mutation setGlobalOutputEvents($approvalPolicyUuid: ID!, $events: [ReleaseOutputEventInput!]!) {
+                setGlobalOutputEvents(approvalPolicyUuid: $approvalPolicyUuid, events: $events) {
+                    uuid
+                    globalOutputEvents {
+                        ${OUTPUT_EVENT_FIELDS_GQL}
+                        scope
                     }
-                }`,
-            variables: {
-                approvalPolicyUuid: selectedPolicyUuid.value,
-                events: eventsToSave
-            }
-        })
-        if (resp.data && resp.data.setGlobalOutputEvents) {
-            globalOutputEvents.value = resp.data.setGlobalOutputEvents.globalOutputEvents || []
-            // Update full data cache
-            const policyIndex = approvalPoliciesFullData.value.findIndex((p: any) => p.uuid === selectedPolicyUuid.value)
-            if (policyIndex > -1) {
-                approvalPoliciesFullData.value[policyIndex].globalOutputEvents = globalOutputEvents.value
-            }
-            // TEA-13: the PUBLIC badge follows what was just saved.
-            loadTeaOrgExposure()
+                }
+            }`,
+        variables: {
+            approvalPolicyUuid: policyUuid,
+            events: events.map(outputEventInput)
         }
-        notify('success', 'Success', 'Policy-wide actions saved.')
+    })
+    const stored = showStoredEvents(resp.data?.setGlobalOutputEvents, 'globalOutputEvents')
+    // TEA-13: the PUBLIC badge follows what was just saved.
+    loadTeaOrgExposure()
+    return stored
+}
+
+/** Stores the whole list of a policy's rules and returns what is stored; throws when nothing was. */
+async function saveGlobalInputEvents (policyUuid: string, events: any[]): Promise<any[]> {
+    const resp: any = await graphqlClient.mutate({
+        mutation: gql`
+            mutation setGlobalInputEvents($approvalPolicyUuid: ID!, $events: [ReleaseInputEventInput!]!) {
+                setGlobalInputEvents(approvalPolicyUuid: $approvalPolicyUuid, events: $events) {
+                    uuid
+                    globalInputEvents {
+                        uuid
+                        name
+                        celExpression
+                        outputEvents
+                        outputEventsOnFalse
+                        scope
+                        enabled
+                        preconditionCelExpression
+                    }
+                }
+            }`,
+        variables: {
+            approvalPolicyUuid: policyUuid,
+            events: events.map((e: any) => ({
+                uuid: e.uuid || undefined,
+                name: e.name,
+                celExpression: e.celExpression || null,
+                outputEvents: e.outputEvents || [],
+                outputEventsOnFalse: e.outputEventsOnFalse || [],
+                enabled: e.enabled !== false,  // default true; preserve explicit false
+                preconditionCelExpression: e.preconditionCelExpression || null
+            }))
+        }
+    })
+    return showStoredEvents(resp.data?.setGlobalInputEvents, 'globalInputEvents')
+}
+
+/** After a failure: the answer may be lost, or somebody else may have stored something. False when this read fails too. */
+async function showStoredPolicies (): Promise<boolean> {
+    try {
+        await fetchApprovalPolicies()
+        return true
     } catch (err: any) {
-        notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
+        console.error(err)
+        return false
     }
 }
 
-async function saveGlobalInputEvents () {
+// Each save sends the whole list, so a second change waits until the first one is answered.
+const savingPolicyEvents = ref(false)
+
+/**
+ * Runs one change of a policy's actions or rules and says how it ended, in one message. Answers the
+ * stored list, or null when nothing was stored; `save` itself answers null when the person stopped it.
+ */
+async function changePolicyEvents (done: string, save: () => Promise<any[] | null>): Promise<any[] | null> {
+    if (savingPolicyEvents.value) return null
+    savingPolicyEvents.value = true
     try {
-        const eventsToSave = globalInputEvents.value.map((e: any) => ({
-            uuid: e.uuid || undefined,
-            name: e.name,
-            celExpression: e.celExpression || null,
-            outputEvents: e.outputEvents || [],
-            outputEventsOnFalse: e.outputEventsOnFalse || [],
-            enabled: e.enabled !== false,  // default true; preserve explicit false
-            preconditionCelExpression: e.preconditionCelExpression || null
-        }))
-        const resp = await graphqlClient.mutate({
-            mutation: gql`
-                mutation setGlobalInputEvents($approvalPolicyUuid: ID!, $events: [ReleaseInputEventInput!]!) {
-                    setGlobalInputEvents(approvalPolicyUuid: $approvalPolicyUuid, events: $events) {
-                        uuid
-                        globalInputEvents {
-                            uuid
-                            name
-                            celExpression
-                            outputEvents
-                            outputEventsOnFalse
-                            scope
-                            enabled
-                            preconditionCelExpression
-                        }
-                    }
-                }`,
-            variables: {
-                approvalPolicyUuid: selectedPolicyUuid.value,
-                events: eventsToSave
-            }
-        })
-        if (resp.data && resp.data.setGlobalInputEvents) {
-            globalInputEvents.value = resp.data.setGlobalInputEvents.globalInputEvents || []
-            const policyIndex = approvalPoliciesFullData.value.findIndex((p: any) => p.uuid === selectedPolicyUuid.value)
-            if (policyIndex > -1) {
-                approvalPoliciesFullData.value[policyIndex].globalInputEvents = globalInputEvents.value
-            }
-        }
-        notify('success', 'Success', 'Policy-wide rules saved.')
+        const stored = await save()
+        if (stored) notify('success', 'Success', done)
+        return stored
     } catch (err: any) {
-        notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
+        const lists = () => commonFunctions.stableStringify([globalOutputEvents.value, globalInputEvents.value])
+        const before = lists()
+        const hint = !await showStoredPolicies() ? 'The lists could not be read again. Reload the page to see what is stored. '
+            : lists() !== before ? 'The lists have changed. Look at them before you try again. ' : ''
+        notify('error', 'Error', hint + commonFunctions.parseGraphQLError(err.message))
+        return null
+    } finally {
+        savingPolicyEvents.value = false
     }
 }
 
-// "+ Create new action" inside the rule modal sets this to 'true' or
-// 'false' before opening the action-create modal. After save, the
-// addGlobalOutputEvent handler diffs the post-save uuid list against
-// this snapshot to find the new entry and appends its uuid back to
-// the rule's outputEvents / outputEventsOnFalse.
+/** The list with the entry in the place of the stored one, or at the end when it is new. */
+function withEvent (list: any[], event: any): any[] {
+    return event.uuid && list.some((e: any) => e.uuid === event.uuid)
+        ? list.map((e: any) => e.uuid === event.uuid ? event : e)
+        : [...list, event]
+}
+
+// "+ Create new action" inside the rule modal sets this to 'true' or 'false' before opening the
+// action-create modal. Once the action is stored, addGlobalOutputEvent appends its uuid to the
+// rule's outputEvents / outputEventsOnFalse. Every other way to open the modal clears it.
 const pendingActionAttachBranch = ref<null | 'true' | 'false'>(null)
-const pendingActionAttachUuidsBefore = ref<string[]>([])
 
 function openCreateActionFromRule (branch: 'true' | 'false') {
-    pendingActionAttachBranch.value = branch
-    pendingActionAttachUuidsBefore.value = globalOutputEvents.value
-        .map((e: any) => e.uuid)
-        .filter((u: any) => !!u)
     resetGlobalOutputEvent()
+    pendingActionAttachBranch.value = branch
     loadEnvironmentTypesForOutputEvents()
     showCreateGlobalOutputEventModal.value = true
 }
 
 async function addGlobalOutputEvent () {
+    // What the answer belongs to, whatever is chosen or opened while the save runs.
+    const draft = globalOutputEvent.value
+    const rule: any = globalInputEvent.value
+    const branch = pendingActionAttachBranch.value
+    const policyUuid = selectedPolicyUuid.value
+    const before = globalOutputEvents.value
+
+    const eventToPush = commonFunctions.deepCopy(draft)
     // The four lock fields are only meaningful on a LOCK action, and the draft carries defaults
     // for them the whole time a form is open. Sending them regardless would persist a scope, a
     // level and a requirement on every rejection and notification -- noise in the stored JSONB
     // that reads like configuration. The backend drops them too; this keeps the payload honest.
-    if (globalOutputEvent.value.type !== 'LOCK') {
-        globalOutputEvent.value.lockScope = undefined as any
-        globalOutputEvent.value.lockUnlockLevel = undefined as any
-        globalOutputEvent.value.lockAttestationRequirement = undefined as any
-        globalOutputEvent.value.lockReason = undefined as any
+    if (eventToPush.type !== 'LOCK') {
+        delete eventToPush.lockScope
+        delete eventToPush.lockUnlockLevel
+        delete eventToPush.lockAttestationRequirement
+        delete eventToPush.lockReason
     }
-
-    const eventToPush = commonFunctions.deepCopy(globalOutputEvent.value)
     if (eventToPush.type === 'VDR_SNAPSHOT_ARTIFACT') {
         if (globalSnapshotMode.value === 'NONE') {
             eventToPush.snapshotApprovalEntry = null
@@ -6507,58 +6567,42 @@ async function addGlobalOutputEvent () {
         notify('error', 'Validation Error', validation.error!)
         return
     }
-    // TEA-13: the public warning when a new policy-wide TEA_PUBLISH is configured (a new entry, or
-    // one whose stored type was not TEA_PUBLISH; design 3.5). Reads fresh and fails closed: nothing
-    // is pushed or saved on a failed read or a cancel, and the modal stays open.
-    const storedType = eventToPush.uuid ? globalOutputEvents.value.find((e: any) => e.uuid === eventToPush.uuid)?.type : null
-    if (eventToPush.type === 'TEA_PUBLISH' && storedType !== 'TEA_PUBLISH' && teaProfilesAvailable(myUser.value?.installationType)) {
-        const read = await loadTeaOrgExposure()
-        if (!read) {
-            notify('error', 'Error', 'Could not read the TEA profiles of this organization; nothing was saved.')
-            return
-        }
-        const c = teaConfirmBeforeGlobalAutoPublish(teaOrgPublicSources(read.view, read.rows), eventToPush.name)
-        if (c) {
-            const answer: any = await Swal.fire({ ...c, icon: 'warning', showCancelButton: true, cancelButtonText: 'Cancel' })
-            if (!answer?.isConfirmed) return
-        }
-    }
-    if (eventToPush.uuid) {
-        const existingIndex = globalOutputEvents.value.findIndex((e: any) => e.uuid === eventToPush.uuid)
-        if (existingIndex > -1) {
-            globalOutputEvents.value[existingIndex] = eventToPush
-        } else {
-            globalOutputEvents.value.push(eventToPush)
-        }
-    } else {
-        globalOutputEvents.value.push(eventToPush)
-    }
-    // Await save so we can read back the server-assigned uuid for any
-    // newly-created entry. Then if this modal was opened from a rule's
-    // "+ Create new action" button, attach the new uuid to the rule's
-    // outputEvents / outputEventsOnFalse list.
-    const branch = pendingActionAttachBranch.value
-    const beforeUuids = new Set(pendingActionAttachUuidsBefore.value)
-    pendingActionAttachBranch.value = null
-    pendingActionAttachUuidsBefore.value = []
-    saveGlobalOutputEvents().then(() => {
-        if (branch) {
-            const newOne = globalOutputEvents.value.find((e: any) => e.uuid && !beforeUuids.has(e.uuid))
-            if (newOne && newOne.uuid) {
-                const target = branch === 'true' ? 'outputEvents' : 'outputEventsOnFalse'
-                const list: string[] = globalInputEvent.value[target] || []
-                if (!list.includes(newOne.uuid)) {
-                    globalInputEvent.value[target] = [...list, newOne.uuid]
-                }
+    const stored = await changePolicyEvents('Policy-wide actions saved.', async () => {
+        // TEA-13: the public warning when a new policy-wide TEA_PUBLISH is configured (a new entry,
+        // or one whose stored type was not TEA_PUBLISH; design 3.5). Reads fresh and fails closed:
+        // nothing is saved on a failed read or a cancel, and the modal stays open.
+        const storedType = eventToPush.uuid ? before.find((e: any) => e.uuid === eventToPush.uuid)?.type : null
+        if (eventToPush.type === 'TEA_PUBLISH' && storedType !== 'TEA_PUBLISH' && teaProfilesAvailable(myUser.value?.installationType)) {
+            const read = await loadTeaOrgExposure()
+            if (!read) {
+                notify('error', 'Error', 'Could not read the TEA profiles of this organization; nothing was saved.')
+                return null
+            }
+            const c = teaConfirmBeforeGlobalAutoPublish(teaOrgPublicSources(read.view, read.rows), eventToPush.name)
+            if (c) {
+                const answer: any = await Swal.fire({ ...c, icon: 'warning', showCancelButton: true, cancelButtonText: 'Cancel' })
+                if (!answer?.isConfirmed) return null
             }
         }
+        return saveGlobalOutputEvents(policyUuid, withEvent(before, eventToPush))
     })
-    resetGlobalOutputEvent()
-    showCreateGlobalOutputEventModal.value = false
+    if (!stored) return
+    if (branch) {
+        const added = stored.find((e: any) => !before.some((b: any) => b.uuid === e.uuid))
+        const target = branch === 'true' ? 'outputEvents' : 'outputEventsOnFalse'
+        if (added) rule[target] = [...(rule[target] || []), added.uuid]
+    }
+    // Only the form that was saved closes, not one that was opened in the meantime.
+    if (globalOutputEvent.value === draft) {
+        resetGlobalOutputEvent()
+        showCreateGlobalOutputEventModal.value = false
+    }
 }
 
 function editGlobalOutputEvent (event: any) {
+    resetGlobalOutputEvent()
     globalOutputEvent.value = commonFunctions.deepCopy(event)
+    if (!globalOutputEvent.value.users) globalOutputEvent.value.users = []
     // Show the defaults actually in force rather than an empty radio group that looks like a
     // choice nobody made; the backend applies the same ones when these arrive null.
     if (!globalOutputEvent.value.lockScope) globalOutputEvent.value.lockScope = 'BRANCH'
@@ -6590,17 +6634,14 @@ async function deleteGlobalOutputEvent (uuid: string, name?: string) {
     // Reference check still happens here so the inline popconfirm
     // can't bypass it. If found, the row goes nowhere and we emit the
     // refusal toast (same as before).
-    const referencedBy = globalInputEvents.value.find((ie: any) => ie.outputEvents && ie.outputEvents.includes(uuid))
+    const referencedBy = globalInputEvents.value.find((ie: any) =>
+        ie.outputEvents?.includes(uuid) || ie.outputEventsOnFalse?.includes(uuid))
     if (referencedBy) {
         notify('error', 'Error', 'Cannot delete: this action is referenced by a policy-wide rule.')
         return
     }
-    const idx = globalOutputEvents.value.findIndex((e: any) => e.uuid === uuid)
-    if (idx > -1) {
-        globalOutputEvents.value.splice(idx, 1)
-        saveGlobalOutputEvents()
-        notify('success', 'Deleted', 'Policy-wide action deleted.')
-    }
+    await changePolicyEvents('Policy-wide action deleted.', () =>
+        saveGlobalOutputEvents(selectedPolicyUuid.value, globalOutputEvents.value.filter((e: any) => e.uuid !== uuid)))
 }
 
 // Quick-toggle helper bound to the per-row switch in the Policy-Wide
@@ -6608,14 +6649,13 @@ async function deleteGlobalOutputEvent (uuid: string, name?: string) {
 // so the on-row toggle behaves the same as opening the modal and
 // saving.
 function toggleGlobalInputEventEnabled (row: any, val: boolean) {
-    const idx = globalInputEvents.value.findIndex((e: any) => e.uuid === row.uuid)
-    if (idx < 0) return
-    globalInputEvents.value[idx] = { ...globalInputEvents.value[idx], enabled: val }
-    saveGlobalInputEvents()
+    changePolicyEvents('Policy-wide rules saved.', () =>
+        saveGlobalInputEvents(selectedPolicyUuid.value, withEvent(globalInputEvents.value, { ...row, enabled: val })))
 }
 
-function addGlobalInputEvent () {
-    const eventToPush = commonFunctions.deepCopy(globalInputEvent.value)
+async function addGlobalInputEvent () {
+    const draft = globalInputEvent.value
+    const eventToPush = commonFunctions.deepCopy(draft)
     const validation = validateInputTrigger(eventToPush)
     if (!validation.valid) {
         if (validation.field === 'celExpression') {
@@ -6626,19 +6666,12 @@ function addGlobalInputEvent () {
         return
     }
     globalCelExpressionError.value = ''
-    if (eventToPush.uuid) {
-        const existingIndex = globalInputEvents.value.findIndex((e: any) => e.uuid === eventToPush.uuid)
-        if (existingIndex > -1) {
-            globalInputEvents.value[existingIndex] = eventToPush
-        } else {
-            globalInputEvents.value.push(eventToPush)
-        }
-    } else {
-        globalInputEvents.value.push(eventToPush)
+    const stored = await changePolicyEvents('Policy-wide rules saved.', () =>
+        saveGlobalInputEvents(selectedPolicyUuid.value, withEvent(globalInputEvents.value, eventToPush)))
+    if (stored && globalInputEvent.value === draft) {
+        resetGlobalInputEvent()
+        showCreateGlobalInputEventModal.value = false
     }
-    saveGlobalInputEvents()
-    resetGlobalInputEvent()
-    showCreateGlobalInputEventModal.value = false
 }
 
 function editGlobalInputEvent (event: any) {
@@ -6649,12 +6682,8 @@ function editGlobalInputEvent (event: any) {
 
 // Caller has already confirmed via n-popconfirm.
 async function deleteGlobalInputEvent (uuid: string, _name?: string) {
-    const idx = globalInputEvents.value.findIndex((e: any) => e.uuid === uuid)
-    if (idx > -1) {
-        globalInputEvents.value.splice(idx, 1)
-        saveGlobalInputEvents()
-        notify('success', 'Deleted', 'Policy-wide rule deleted.')
-    }
+    await changePolicyEvents('Policy-wide rule deleted.', () =>
+        saveGlobalInputEvents(selectedPolicyUuid.value, globalInputEvents.value.filter((e: any) => e.uuid !== uuid)))
 }
 
 const globalOutputEventTableFields: DataTableColumns<any> = [
@@ -6668,7 +6697,7 @@ const globalOutputEventTableFields: DataTableColumns<any> = [
         render: (row: any) => {
             const label = outputEventTypeLabel(outputTriggerTypeOptions, row.type)
             const title = row.type === 'TEA_PUBLISH' ? teaOrgPublicBadgeTitle(teaOrgSources.value) : null
-            if (!title) return label
+            if (!title) return withNoRecipientsTag(label, row)
             return h('span', [label, ' ', h(NTag, { size: 'small', type: 'error', bordered: false, title, 'data-testid': 'tea-public-badge' }, () => 'PUBLIC')])
         }
     },
@@ -6694,6 +6723,7 @@ const globalOutputEventTableFields: DataTableColumns<any> = [
                     onClick: () => editGlobalOutputEvent(row)
                 }, () => h(EditIcon))
                 const deleteEl = h(NPopconfirm, {
+                    disabled: savingPolicyEvents.value,
                     onPositiveClick: () => deleteGlobalOutputEvent(row.uuid, row.name)
                 }, {
                     trigger: () => h(NIcon, {
@@ -6721,7 +6751,7 @@ const globalInputEventTableFields: DataTableColumns<any> = [
             const checked = row.enabled !== false
             return h(NSwitch, {
                 value: checked,
-                disabled: !isWritable.value,
+                disabled: !isWritable.value || savingPolicyEvents.value,
                 'onUpdate:value': (v: boolean) => toggleGlobalInputEventEnabled(row, v)
             })
         }
@@ -6787,6 +6817,7 @@ const globalInputEventTableFields: DataTableColumns<any> = [
                     onClick: () => editGlobalInputEvent(row)
                 }, () => h(EditIcon))
                 const deleteEl = h(NPopconfirm, {
+                    disabled: savingPolicyEvents.value,
                     onPositiveClick: () => deleteGlobalInputEvent(row.uuid, row.name)
                 }, {
                     trigger: () => h(NIcon, {
