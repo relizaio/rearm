@@ -13,7 +13,8 @@ import {
   extractRepositoryNameFromBom
 } from '../oci';
 import { computeBomDigest, augmentBomForStorage, getInitialEnrichmentStatus, enrichBomAsync, normalizeLicensesInBom, mintProcessedSerialNumber } from './bomProcessingService';
-import { canonicalizePurl } from './bomComponentExtractor';
+import { canonicalizePurl, COMPONENT_RULE_VERSION, hasNestedComponents, UPLOAD_NESTING_LEVELS, walkComponents } from './bomComponentExtractor';
+import { identityWithoutPurl } from './mergeNestedComponents';
 import { downgradeCycloneDxSpecIfNeeded, isProcessableCycloneDxSpec } from '../cyclonedx/cdxSpecDowngrade';
 import { REBOM_MERGE_MOD, UPLOAD_MOD, stripReleaseNodeStamps } from './releaseNodeStamp';
 import validateBom from '../../validateBom';
@@ -161,6 +162,38 @@ async function findBomByRawDigest(serialNumber: string, rawDigest: string, org: 
   return matchingBom || null;
 }
 
+/**
+ * The stored row of an identical file, with the digest the current rule gives. Rows are listed by their digest, so a
+ * row of a document that nests components takes the digest computed from the same content now, and the new artifact is
+ * read by the current rule. Only the newest version of a lineage can take it, because the content of a digest is read
+ * from the newest version; an older one is refused. A document without nesting never changes a row.
+ */
+async function existingRowForDuplicate(duplicate: BomRecord, document: any, digest: string, org: string, serialNumber: string): Promise<BomRecord> {
+  const storedDigest = duplicate.meta?.bomDigest;
+  if (storedDigest === digest || !hasNestedComponents(walkComponents(document))) return duplicate;
+
+  return withTransaction(async client => {
+    const lineageKey = BomLineageRepository.canonicalSerialNumber(serialNumber);
+    await BomLineageRepository.lockLineage(client, org, lineageKey);
+    const latest = await BomLineageRepository.latestStoredVersion(client, org, lineageKey);
+    const version = parseInt(duplicate.meta?.bomVersion) || 0;
+    const latestVersion = parseInt(latest?.bom_version ?? '') || 0;
+    if (latest && latestVersion > version) {
+      throw new BomVersionConflictError(
+        `This SBOM is stored as version ${version}, and version ${latestVersion} is stored too, so version ${version} is not read again. ` +
+        `Make the SBOM again with its tool, or upload it with a version above ${latestVersion}.`,
+        serialNumber, latestVersion, version, duplicate.uuid);
+    }
+    const updated = await BomRepository.replaceBomDigest(client, duplicate.uuid, org, storedDigest, digest);
+    if (updated) {
+      logger.info({ bomUuid: duplicate.uuid, org, storedDigest, bomDigest: digest }, 'digest of a stored BOM replaced: the same file was uploaded again');
+      return updated;
+    }
+    // Another upload was first, or the row is gone: the answer is what is stored now.
+    return (await BomRepository.bomOfOrg(client, duplicate.uuid, org)) ?? duplicate;
+  });
+}
+
 type LineageContext = {
   org: string,
   lineageKey: string,
@@ -246,6 +279,8 @@ async function insertBomRowWithLineage(ctx: LineageContext, queryText: string, q
 async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePolicy: LineagePolicy): Promise<AddBomOutcome> {
   // Step 1: Process and validate BOM
   const rawBom = bomInput.bomInput.bom;
+  // Before anything copies or reads the document: the steps below go down its tree by recursion.
+  if (origin === 'UPLOAD') walkComponents(rawBom, UPLOAD_NESTING_LEVELS);
   // CycloneDX 1.7 is published upstream but no library in our stack
   // (cyclonedx-go used by rearm-cli for BEAR enrichment, cyclonedx-core-java
   // used by ReARM backend for SBOM-component parsing, cyclonedx-javascript-library
@@ -276,7 +311,7 @@ async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePol
   let processedBom: any;
   if (processable) {
     const inputForProcessing = downgradeCycloneDxSpecIfNeeded(structuredClone(rawBom));
-    processedBom = withoutUploadedStamps(await processBomObj(inputForProcessing), origin);
+    processedBom = withoutUploadedStamps(await processBomObj(inputForProcessing, origin), origin);
   } else {
     logger.info({ specVersion: rawBom?.specVersion },
       'CycloneDX spec not supported by processing/validation stack — storing raw verbatim, skipping processing/validation/augmentation');
@@ -308,6 +343,9 @@ async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePol
   if (origin !== 'MERGE') {
     delete rebomOptions.nestedProductSerials;
     delete rebomOptions.listedRootKeys;
+    delete rebomOptions.componentRuleVersion;
+  } else {
+    rebomOptions.componentRuleVersion = COMPONENT_RULE_VERSION;
   }
 
   // Step 3: Set enrichment status and optionally augment with component context
@@ -363,7 +401,8 @@ async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePol
       existingVersion: duplicateBom.meta?.bomVersion
     }, "Duplicate CycloneDX BOM detected (identical raw file) - returning existing record");
     
-    return { record: duplicateBom, disposition: AddDisposition.EXISTING };
+    const record = await existingRowForDuplicate(duplicateBom, finalBom, rebomOptions.bomDigest!, bomInput.bomInput.org, serialNumber);
+    return { record, disposition: AddDisposition.EXISTING };
   }
 
   const lineage: LineageContext = {
@@ -597,6 +636,7 @@ async function addSpdxBom(bomInput: BomInput, lineagePolicy: LineagePolicy): Pro
     mergedOptions.mod = UPLOAD_MOD;
     delete mergedOptions.nestedProductSerials;
     delete mergedOptions.listedRootKeys;
+    delete mergedOptions.componentRuleVersion;
     
     let serialNumber: string;
     if (existingSerialNumber) {
@@ -695,7 +735,7 @@ async function addSpdxBom(bomInput: BomInput, lineagePolicy: LineagePolicy): Pro
   }
 }
 
-async function processBomObj(bom: any): Promise<any> {
+async function processBomObj(bom: any, origin: BomOrigin = 'UPLOAD'): Promise<any> {
   let processedBom: any = {}
 
   processedBom = await sanitizeBom(bom, {
@@ -733,7 +773,7 @@ async function processBomObj(bom: any): Promise<any> {
   let proceed: boolean = await validateBom(processedBom)
 
   if (proceed)
-    processedBom = deduplicateBom(processedBom)
+    processedBom = deduplicateBom(processedBom, origin)
 
   proceed = await validateBom(processedBom)
 
@@ -754,7 +794,7 @@ function purlIdentity(component: any): string {
   return JSON.stringify([purl, type, group, name, version, cpe])
 }
 
-export function deduplicateBom(bom: any): any {
+export function deduplicateBom(bom: any, origin: BomOrigin = 'UPLOAD'): any {
   let outBom: any = {
     'bomFormat': bom.bomFormat,
     'specVersion': bom.specVersion,
@@ -779,7 +819,10 @@ export function deduplicateBom(bom: any): any {
   let out_components: any[] = []
   if (bom.components && Array.isArray(bom.components)) {
     bom.components.forEach((component: any) => {
-      if ('purl' in component) {
+      if (Array.isArray(component.components) && component.components.length > 0) {
+        // A copy that holds components is more than a copy: dropping it would drop them.
+        out_components.push(component)
+      } else if ('purl' in component) {
         const identity = purlIdentity(component)
         if (!purlIdentities.has(identity)) {
           out_components.push(component)
@@ -788,7 +831,8 @@ export function deduplicateBom(bom: any): any {
           logger.info(`deduped comp by purl: ${component.purl}`)
         }
       } else if ('name' in component && 'version' in component) {
-        let nver: string = component.name + '_' + component.version
+        // What a merge holds is told apart as the merge does it, so the store drops nothing the merge kept.
+        const nver: string = origin === 'MERGE' ? identityWithoutPurl(component) : component.name + '_' + component.version
         if (!(nver in name_dedup_map)) {
           out_components.push(component)
           name_dedup_map[nver] = true

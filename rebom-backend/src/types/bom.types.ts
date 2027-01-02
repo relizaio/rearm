@@ -49,6 +49,7 @@ export type BomMetaDto = {
     keepPersonalData?: boolean,
     keepLocalPaths?: boolean,
     mergeVersion?: number,
+    componentRuleVersion?: number,
     enrichmentStatus?: EnrichmentStatus,
     enrichmentTimestamp?: string,
     enrichmentError?: string,
@@ -232,6 +233,9 @@ export type RebomOptions = {
     // listed inputs. Read by a product merge above to reserve a nested product's keys (ADR-4, ADR-5).
     nestedProductSerials?: string[],
     listedRootKeys?: string[],
+    // On merge rows, written by rebom like the two above: the number of the rule by which this rebom reads and merges
+    // components (COMPONENT_RULE_VERSION). Absent on uploads and on merges stored by a rebom without the number.
+    componentRuleVersion?: number,
     // Deduplication metadata
     isDuplicate?: boolean,
     duplicateOf?: string,  // UUID of the original BOM if this is a duplicate

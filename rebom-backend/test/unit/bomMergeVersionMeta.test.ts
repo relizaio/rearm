@@ -50,6 +50,19 @@ describe('mergeVersion in the stored meta', () => {
     });
 });
 
+describe('componentRuleVersion in the stored meta', () => {
+    it('is read back out on the meta DTO and through the nested meta, and absent stays absent', () => {
+        const meta = { ...createTestRebomOptions({}), componentRuleVersion: 1 };
+        expect(BomMapper.toMetaDto(record(meta)).componentRuleVersion).toBe(1);
+        expect(toNestedMeta(meta).merge?.componentRuleVersion).toBe(1);
+        expect(fromNestedMeta(toNestedMeta(meta)).componentRuleVersion).toBe(1);
+
+        const without = toNestedMeta(createTestRebomOptions({}));
+        expect(without.merge).not.toHaveProperty('componentRuleVersion');
+        expect(fromNestedMeta(without)).not.toHaveProperty('componentRuleVersion');
+    });
+});
+
 /** FDAW-19 row 6: the three keep options are stored on the merge row only when sent, and served. */
 describe('the keep options in the stored meta', () => {
     const KEEP = ['keepExcludedScope', 'keepPersonalData', 'keepLocalPaths'];

@@ -18,7 +18,8 @@ import * as SpdxRepository from '../../spdxRepository';
 import { getBearCredentials, getBearIntegration } from '../integrationService';
 import { SpdxService } from '../spdx';
 import { downgradeCycloneDxSpecIfNeeded } from '../cyclonedx/cdxSpecDowngrade';
-import { readWithoutTypeRule } from './bomComponentExtractor';
+import { ComponentEntry, hasNestedComponents, readWithoutTypeRule, STORED_NESTING_LEVELS, UPLOAD_NESTING_LEVELS, walkComponents } from './bomComponentExtractor';
+import { flatForEnrichment, withEnrichedComponents } from './enrichmentComponents';
 import { effectiveSkipPatterns } from './enrichmentSkipPatterns';
 import { buildEnrichmentChildEnv } from './enrichmentChildEnv';
 import { boundFailureText, ChildFailureKind, ChildProcessError } from '../../childFailure';
@@ -145,7 +146,7 @@ function devDropRule(component: any, dropOptional: boolean, dropExcluded: boolea
 /** Every node of a subtree, the node itself included. */
 function subtreeOf(component: any): any[] {
   const out: any[] = [component]
-  if (Array.isArray(component?.components)) for (const c of component.components) out.push(...subtreeOf(c))
+  if (Array.isArray(component?.components)) for (const c of component.components) for (const node of subtreeOf(c)) out.push(node)
   return out
 }
 
@@ -258,7 +259,7 @@ function dropFileComponents(components: any[], dropped: Set<string>, rootRef: st
     if (isFileComponent(component) && ref !== rootRef) {
       count++
       if (ref) dropped.add(ref)
-      if (nested) kept.push(...nested.kept)
+      if (nested) for (const c of nested.kept) kept.push(c)
     } else if (nested) {
       kept.push({ ...component, components: nested.kept })
     } else {
@@ -437,7 +438,7 @@ export type BomRefDedupResult = {
 /** Fields that never move from a duplicate onto its survivor (the survivor's stand). */
 const DEDUP_SKIPPED_FIELDS = new Set(['bom-ref', 'type', 'components'])
 
-function bomRefOf(component: any): string | undefined {
+export function bomRefOf(component: any): string | undefined {
   const ref = component?.['bom-ref']
   return typeof ref === 'string' && ref !== '' ? ref : undefined
 }
@@ -666,7 +667,7 @@ function dedupeComponentTree(root: any, components: any, specVersion?: string): 
   const fill = (survivor: any, children: any[]) => {
     const pending = open.get(survivor)
     if (pending) {
-      pending.push(...children)
+      for (const child of children) pending.push(child)
       return
     }
     if (!Array.isArray(survivor.components)) survivor.components = []
@@ -844,7 +845,7 @@ function componentBomRefs(bom: any): Set<string> {
 }
 
 /** A service's own bom-ref and those of the services nested inside it. */
-function serviceBomRefs(service: any, into: Set<string> = new Set<string>()): Set<string> {
+export function serviceBomRefs(service: any, into: Set<string> = new Set<string>()): Set<string> {
   if (!service || typeof service !== 'object') return into
   const ref = bomRefOf(service)
   if (ref) into.add(ref)
@@ -1383,7 +1384,7 @@ function renameList(list: any, renamed: Map<string, string>): any {
  * `.dependencies`, `vulnerabilities[].affects[].ref`, `annotations[].subjects`. Shallow copies on the
  * changed path only.
  */
-function renameReferences(bom: any, renamed: Map<string, string>): any {
+export function renameReferences(bom: any, renamed: Map<string, string>): any {
   const out: any = { ...bom }
   if (Array.isArray(bom.dependencies)) {
     out.dependencies = mapIfChanged(bom.dependencies, (dep: any) => {
@@ -3550,7 +3551,7 @@ export interface ListedLicenseDrop {
 }
 
 /** The key rearm-cli merge-boms folds a component by: its purl, else its bom-ref, else none. */
-function mergeBomsKey(component: any): string {
+export function mergeBomsKey(component: any): string {
   if (typeof component?.purl === 'string' && component.purl !== '') return component.purl
   if (typeof component?.['bom-ref'] === 'string') return component['bom-ref']
   return ''
@@ -3690,29 +3691,74 @@ export function recordListedLicenseDrops(bom: any, drops: ListedLicenseDrop[]): 
   return count
 }
 
+function componentIdentity(comp: any): any {
+  const identity: any = {}
+
+  if (comp.purl) identity.purl = comp.purl
+  if (comp['bom-ref']) identity['bom-ref'] = comp['bom-ref']
+  if (comp.name) identity.name = comp.name
+  if (comp.version) identity.version = comp.version
+  if (comp.group) identity.group = comp.group
+  if (comp.type) identity.type = comp.type
+  if (comp.hashes) identity.hashes = comp.hashes
+  if (comp.licenses) identity.licenses = comp.licenses
+
+  return identity
+}
+
 function extractComponentIdentity(components: any[]): any[] {
   if (!components || !Array.isArray(components)) return []
   
-  return components.map(comp => {
-    const identity: any = {}
-    
-    if (comp.purl) identity.purl = comp.purl
-    if (comp['bom-ref']) identity['bom-ref'] = comp['bom-ref']
-    if (comp.name) identity.name = comp.name
-    if (comp.version) identity.version = comp.version
-    if (comp.group) identity.group = comp.group
-    if (comp.type) identity.type = comp.type
-    if (comp.hashes) identity.hashes = comp.hashes
-    if (comp.licenses) identity.licenses = comp.licenses
-    
-    return identity
-  })
+  return components.map(componentIdentity)
 }
 
+const byRefOrPurl = (a: any, b: any) =>
+  (a['bom-ref'] || a.purl || '').localeCompare(b['bom-ref'] || b.purl || '')
+
+/**
+ * The identities of a document that nests components: those of the top level, and those of what the root holds. The
+ * identity of a component also has its CPE and, in `components`, the identities of what it holds itself.
+ */
+function nestedComponentIdentity(entries: ComponentEntry[]): { components: any[], rootComponents?: any[] } {
+  const components: any[] = []
+  const lists: any[][] = [components]
+  const identities = new Map<ComponentEntry, any>()
+  for (const entry of entries) {
+    // The root is no part of the digest; its object only takes what it holds.
+    const identity = entry.isRoot ? {} : componentIdentity(entry.component)
+    if (!entry.isRoot && entry.component.cpe) identity.cpe = entry.component.cpe
+    identities.set(entry, identity)
+    if (entry.holder !== null) {
+      // A holder comes before what it holds.
+      const holder = identities.get(entry.holder)
+      if (!holder.components) lists.push(holder.components = [])
+      holder.components.push(identity)
+    } else if (!entry.isRoot) {
+      components.push(identity)
+    }
+  }
+  lists.forEach(list => list.sort(byRefOrPurl))
+  const root = entries.find(entry => entry.isRoot)
+  return { components, rootComponents: root && identities.get(root).components }
+}
+
+/**
+ * The digest by which two SBOMs count as the same content: the identities of the components and the dependency
+ * entries, without the root. In a document that nests components it covers every level, who holds what, and the CPE of
+ * each component; a document without nesting has neither in its digest.
+ */
 export function computeBomDigest(bom: any): string {
   let bomForDigest: any = {}
   
-  bomForDigest["components"] = extractComponentIdentity(bom["components"])
+  const entries = walkComponents(bom, STORED_NESTING_LEVELS)
+  const nested = hasNestedComponents(entries)
+  if (nested) {
+    const { components, rootComponents } = nestedComponentIdentity(entries)
+    bomForDigest["components"] = components
+    if (rootComponents) bomForDigest["rootComponents"] = rootComponents
+  } else {
+    bomForDigest["components"] = extractComponentIdentity(bom["components"])
+  }
   bomForDigest["dependencies"] = bom["dependencies"] ? JSON.parse(JSON.stringify(bom["dependencies"])) : []
   
   const ROOT_PLACEHOLDER = '__ROOT_COMPONENT__'
@@ -3727,8 +3773,10 @@ export function computeBomDigest(bom: any): string {
   // These are entries in dependencies whose ref is not in the components list
   // (e.g. the Maven JAR of the app itself: pkg:maven/io.reliza/rearm-pro-backend@26.04.x?type=jar)
   // which cdxgen adds for container image BOMs but does not include in the components array.
+  // The root is never in it, so a second dependency entry of the root is one of these too.
+  const known: any[] = nested ? entries.filter(entry => !entry.isRoot).map(entry => entry.component) : (bom["components"] || [])
   const componentRefSet = new Set<string>(
-    (bom["components"] || []).map((c: any) => c['bom-ref'] || c.purl || '').filter((r: string) => r !== '')
+    known.map((c: any) => c['bom-ref'] || c.purl || '').filter((r: string) => r !== '')
   )
   for (const dep of bomForDigest["dependencies"]) {
     if (dep.ref !== ROOT_PLACEHOLDER && !componentRefSet.has(dep.ref)) {
@@ -3751,9 +3799,7 @@ export function computeBomDigest(bom: any): string {
   )
   
   if (bomForDigest["components"]) {
-    bomForDigest["components"].sort((a: any, b: any) => 
-      (a['bom-ref'] || a.purl || '').localeCompare(b['bom-ref'] || b.purl || '')
-    )
+    bomForDigest["components"].sort(byRefOrPurl)
   }
  
   const canonBom = canonicalize(bomForDigest)
@@ -3777,6 +3823,9 @@ function computeSha256Hash(obj: string): string {
 /**
  * Enriches a CycloneDX BOM using rearm-cli bomutils enrich command.
  * Credentials are passed as parameters — resolved by the caller from DB or env vars.
+ *
+ * The command reads the top level of a document only. A BOM that nests components is therefore handed to it as one
+ * flat list, and the answer goes back into the tree by position; an answer that is not that list fails the enrichment.
  * 
  * @param bom - CycloneDX BOM to enrich
  * @param bearUri - BEAR service URI
@@ -3801,7 +3850,8 @@ export async function enrichCycloneDxBom(
     // The key goes to the child in its environment only (REARM_BEARAPIKEY), never in its arguments.
     const childEnv = buildEnrichmentChildEnv(bearApiKey);
 
-    inputFile = await createTempFile(bom);
+    const flat = flatForEnrichment(bom);
+    inputFile = await createTempFile(flat ? flat.bom : bom);
     outputFile = await createTempFile({});
     logger.debug({ inputFile, outputFile }, 'Created temporary files for enrichment');
 
@@ -3826,7 +3876,8 @@ export async function enrichCycloneDxBom(
     logger.debug({ enrichmentOutputChars: result.length }, 'rearm-cli enrichment completed');
 
     const enrichedContent = await fs.promises.readFile(outputFile, 'utf8');
-    const enrichedBom = JSON.parse(enrichedContent);
+    const answer = JSON.parse(enrichedContent);
+    const enrichedBom = flat ? withEnrichedComponents(flat, answer) : answer;
     logger.info({
       componentCount: enrichedBom?.components?.length || 0,
       serialNumber: enrichedBom?.serialNumber,
@@ -3901,6 +3952,7 @@ export async function computeBomDigestOnly(format: string, bom: any): Promise<st
     }
     cdxBom = result.convertedBom;
   }
+  walkComponents(cdxBom, UPLOAD_NESTING_LEVELS);
   return computeBomDigest(cdxBom);
 }
 
@@ -3918,6 +3970,7 @@ export async function computeEnrichedBomContent(format: string, bom: any, org: s
     }
     cdxBom = convResult.convertedBom;
   }
+  walkComponents(cdxBom, UPLOAD_NESTING_LEVELS);
   const credentials = await getBearCredentials(org);
   if (!credentials) {
     return { status: EnrichmentStatus.SKIPPED };

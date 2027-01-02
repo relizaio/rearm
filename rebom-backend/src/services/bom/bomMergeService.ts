@@ -4,6 +4,8 @@ import type { BomOrigin } from './bomAddService';
 import { BomStorageError } from '../../types/errors';
 import { findBomObjectWithMetaById } from './bomCrudService';
 import { extractTldFromBom, dropExcludedAndDevComponents, assignMissingBomRefs, stripPurlCredentials, stripPersonalDataAndLocalPaths, linkOrphanComponents, recordMergeCounts, inheritedCountOf, MergeCounts, DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY, PERSONAL_DATA_STRIPPED_PROPERTY, LOCAL_PATHS_STRIPPED_PROPERTY, CREDENTIALS_STRIPPED_PROPERTY, ORPHAN_COMPONENTS_LINKED_PROPERTY, FILE_COMPONENTS_EXCLUDED_PROPERTY, extractFileFilteredBom, dedupeBomRefs, foldReleaseRoots, listedReleaseInputs, carryServices, dropDanglingRefs, placeholderBomObjects, declareUnknownCompositions, declareInferredCompositions, fillReleaseNode, fillAttachedRoots, markReleaseNode, linkUnfoldedRoots, establishPurl, rekeyUnlistedInputs, mergeRootKeyRecords, MergeRowMeta, recordRekeyedNodes, attachRebomToolToBom, normalizeLicensesInBom, settleLicenseFolds, logListedLicenseDrops, recordListedLicenseDrops } from './bomProcessingService';
+import { arrangeNestedComponents, dropRepeatedComponents, identityWithoutPurl, separateSharedBomRefs, withinNestingLevels } from './mergeNestedComponents';
+import { STORED_NESTING_LEVELS } from './bomComponentExtractor';
 import { mergeToolsFromInputs, mergeLifecyclesFromInputs } from './bomToolsMerge';
 import validateBom from '../../validateBom';
 import { createTmpFiles, deleteTmpFiles, shellExec } from '../../utils';
@@ -43,7 +45,9 @@ export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: Rebo
     // (SCORE-69 ADR-4, ADR-5), read from the rows' meta. Same length and order: the listed entries
     // are the original objects, so the fold below sees what it saw before.
     const rekeyed = rekeyUnlistedInputs(ids, found, rebomOptions, rowMeta)
-    const bomObjs = rekeyed.inputs
+    // After the re-key, which compares the bom-refs as they were uploaded, and before every pass that finds a node of an
+    // input by its bom-ref: one bom-ref in the merge is one package.
+    const bomObjs = separateSharedBomRefs(rekeyed.inputs)
     if (bomObjs && bomObjs.length)
       mergedBom = await mergeBomObjects(bomObjs, rebomOptions)
     if (mergedBom) mergedBom = recordRekeyedNodes(mergedBom, rekeyed.count)
@@ -55,6 +59,15 @@ export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: Rebo
     // Before the file filter: the filter keys what it drops by bom-ref and assumes one
     // component per ref, and a hoisted subtree can hold file components it has to see.
     if (mergedBom) mergedBom = dedupeBomRefs(mergedBom).bom
+    // The de-dup hangs what a folded copy holds below the copy it keeps, wherever that one lies, so the tree can get
+    // deeper than the readers of a stored document go. What lies deeper joins the top level.
+    if (mergedBom) {
+      const levelled = withinNestingLevels(mergedBom, STORED_NESTING_LEVELS)
+      if (levelled.moved > 0) {
+        logger.info({ moved: levelled.moved, maxLevel: STORED_NESTING_LEVELS }, 'components nested too deep moved to the top level of the merged BOM')
+      }
+      mergedBom = dropRepeatedComponents(levelled.bom)
+    }
     // FDAW-6 3.2 (B9): after the de-dup and before the fold, so what an uploaded root folds into the
     // release node is already clean and the declared facts written afterwards are never touched.
     let stripped = { personalData: 0, localPaths: 0, credentials: 0 }
@@ -213,8 +226,10 @@ export async function mergeBomObjects(bomObjects: any[], rebomOptions: RebomOpti
     // licence loss, a dropped keyless root, hash and property mismatches); its stderr is logged at
     // info (SCORE-68 ADR-4), and a failed merge still logs its exit code at error. rebom still predicts the drops from the inputs (SCORE-40 ADR-8)
     // to record them on the merged node (SCORE-44 ADR-2), and logs its own line beside the CLI's.
-    const drops = rebomOptions.structure !== BomStructure.HIERARCHICAL ? logListedLicenseDrops(bomObjects) : []
-    bomPaths = await createTmpFiles(bomObjects)
+    // merge-boms drops what a component holds in some places; the inputs are arranged so that it is kept.
+    const { inputs, addToTopLevel } = arrangeNestedComponents(bomObjects, rebomOptions.structure)
+    const drops = rebomOptions.structure !== BomStructure.HIERARCHICAL ? logListedLicenseDrops(inputs) : []
+    bomPaths = await createTmpFiles(inputs)
     const command = ['bomutils', 'merge-boms']
     
     if (rebomOptions.rootComponentMergeMode) {
@@ -248,6 +263,8 @@ export async function mergeBomObjects(bomObjects: any[], rebomOptions: RebomOpti
       jsonObj.bomFormat = 'CycloneDX';
     }
     
+    if (addToTopLevel.length > 0) jsonObj.components = (jsonObj.components ?? []).concat(addToTopLevel)
+
     // Fix metadata structure for CycloneDX 1.6+
     if (!jsonObj.metadata) {
       jsonObj.metadata = {};
@@ -372,6 +389,7 @@ async function processBomObj(bom: any): Promise<any> {
     }
   }
 
+  processedBom = dropRepeatedComponents(processedBom)
   await validateBom(processedBom)
   processedBom = deduplicateBom(processedBom)
   await validateBom(processedBom)
@@ -404,7 +422,10 @@ function deduplicateBom(bom: any): any {
   let out_components: any[] = []
   if (bom.components && Array.isArray(bom.components)) {
     bom.components.forEach((component: any) => {
-      if ('purl' in component) {
+      if (Array.isArray(component.components) && component.components.length > 0) {
+        // A copy that holds components is more than a copy: dropping it would drop them.
+        out_components.push(component)
+      } else if ('purl' in component) {
         if (!(component.purl in purl_dedup_map)) {
           out_components.push(component)
           purl_dedup_map[component.purl] = true
@@ -412,7 +433,7 @@ function deduplicateBom(bom: any): any {
           logger.info(`deduped comp by purl: ${component.purl}`)
         }
       } else if ('name' in component && 'version' in component) {
-        let nver: string = component.name + '_' + component.version
+        const nver = identityWithoutPurl(component)
         if (!(nver in name_dedup_map)) {
           out_components.push(component)
           name_dedup_map[nver] = true

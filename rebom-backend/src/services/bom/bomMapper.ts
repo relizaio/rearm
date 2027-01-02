@@ -73,6 +73,7 @@ export class BomMapper {
             keepPersonalData: record.meta.keepPersonalData,
             keepLocalPaths: record.meta.keepLocalPaths,
             mergeVersion: record.meta.mergeVersion,
+            componentRuleVersion: record.meta.componentRuleVersion,
             enrichmentStatus: record.meta.enrichmentStatus,
             enrichmentTimestamp: record.meta.enrichmentTimestamp,
             enrichmentError: typeof record.meta.enrichmentError === 'string' ? boundFailureText(record.meta.enrichmentError) : record.meta.enrichmentError,

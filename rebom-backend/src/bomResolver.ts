@@ -76,8 +76,7 @@ const resolvers = {
 		bomById: async (_:any, input: any): Promise<Object> => BomService.findBomObjectById(input.id, input.org),
 		rawBomId: async (_:any, input: any): Promise<Object> => BomService.findRawBomObjectById(input.id, input.org, input.format),
 		bomByIdCsv: async (_:any, input: any): Promise<string> => {
-			const bom = await BomService.findBomObjectById(input.id, input.org);
-			return bomToCsv(bom);
+			return BomService.readStoredBom(input.id, input.org, bomToCsv);
 		},
 		// Render a CycloneDX document ReARM sends (no database read, no org).
 		bomDocumentCsv: async (_:any, input: { bom: any }): Promise<string> => {
@@ -85,8 +84,7 @@ const resolvers = {
 			return bomToCsv(input.bom);
 		},
 		rawBomIdCsv: async (_:any, input: any): Promise<string> => {
-			const rawBom = await BomService.findRawBomObjectById(input.id, input.org, input.format);
-			return bomToCsv(rawBom);
+			return BomService.readRawStoredBom(input.id, input.org, input.format, bomToCsv);
 		},
 		bomBySerialNumberAndVersion: async (_:any, input: any): Promise<Object> => BomService.findBomBySerialNumberAndVersion(input.serialNumber, input.version, input.org, input.raw),
 		bomMetaBySerialNumber: async (_:any, input: any): Promise<Object> => BomService.findBomMetasBySerialNumber(input.serialNumber, input.org),
@@ -103,16 +101,14 @@ const resolvers = {
 		bomDiff: async (_:any, input: any): Promise<Object> => DiffService.bomDiff(input.fromIds, input.toIds, input.org),
 		// Excel endpoints
 		bomByIdExcel: async (_:any, input: any): Promise<string> => {
-			const bom = await BomService.findBomObjectById(input.id, input.org);
-			return await bomToExcel(bom);
+			return BomService.readStoredBom(input.id, input.org, (bom) => bomToExcel(bom));
 		},
 		bomDocumentExcel: async (_:any, input: { bom: any, notes?: string[] | null }): Promise<string> => {
 			requireBomDocument(input.bom);
 			return await bomToExcel(input.bom, input.notes ?? []);
 		},
 		rawBomIdExcel: async (_:any, input: any): Promise<string> => {
-			const rawBom = await BomService.findRawBomObjectById(input.id, input.org, input.format);
-			return await bomToExcel(rawBom);
+			return BomService.readRawStoredBom(input.id, input.org, input.format, (rawBom) => bomToExcel(rawBom));
 		},
 		parseSarifContent: async (_:any, input: { sarifContent: string }): Promise<WeaknessDto[]> => {
 			return SarifService.parseSarifContent(input.sarifContent);

@@ -1,4 +1,10 @@
 import ExcelJS from 'exceljs';
+import { walkComponents } from './bomComponentExtractor';
+
+/** The components a table has a row for: every one but the root, the top level first, then what is nested. */
+function tableComponents(bom: any): any[] {
+  return walkComponents(bom).filter((entry) => !entry.isRoot).map((entry) => entry.component);
+}
 
 /** The license cell: each entry's license.id, else license.name, else its expression, else a bare string; joined '; '. */
 export function licenseCellOf(licenses: any): string {
@@ -34,8 +40,8 @@ export async function bomToExcel(bom: any, notes: string[] = []): Promise<string
   if (boms.length !== 0) {
 
     boms.forEach(b => {
-      if (b && b.components && Array.isArray(b.components)) {
-        b.components.forEach((component: any) => {
+      if (b) {
+        tableComponents(b).forEach((component: any) => {
           const row = fields.map(field => {
             if (field === 'license') {
               return licenseCellOf(component.licenses);
@@ -83,8 +89,8 @@ export function bomToCsv(bom: any): string {
   if (boms.length === 0) return '';
 
   boms.forEach(b => {
-    if (b && b.components && Array.isArray(b.components)) {
-      b.components.forEach((component: any) => {
+    if (b) {
+      tableComponents(b).forEach((component: any) => {
         const row = fields.map(field => {
           if (field === 'license') {
             return licenseCellOf(component.licenses);

@@ -1,4 +1,4 @@
-import { runQuery } from './db';
+import { runQuery, TxClient } from './db';
 import { BomRecord } from './types';
 import { logger } from './logger';
 
@@ -90,4 +90,25 @@ export async function bomByOrgAndDigest(digest: string, org: string): Promise<Bo
         logger.error({ error, digest, org }, 'Error finding BOM by digest and organization');
         throw error;
     }
+}
+
+/**
+ * Replaces the digest of one row of an organization, and nothing else of the row, when the row still has the digest
+ * the caller read. In the database, so what another writer put into the meta meanwhile stays. Undefined when no row
+ * was changed.
+ */
+export async function replaceBomDigest(client: TxClient, uuid: string, org: string, oldDigest: string | undefined, newDigest: string): Promise<BomRecord | undefined> {
+    const queryRes = await client.query(
+        `UPDATE rebom.boms SET meta = jsonb_set(meta, '{bomDigest}', to_jsonb($4::text))
+         WHERE uuid = $1::uuid AND organization = $2::uuid AND meta->>'bomDigest' IS NOT DISTINCT FROM $3::text
+         RETURNING *`,
+        [uuid, org, oldDigest ?? null, newDigest]
+    );
+    return queryRes.rows[0] as BomRecord | undefined;
+}
+
+/** One row of an organization, read on the client of a transaction. */
+export async function bomOfOrg(client: TxClient, uuid: string, org: string): Promise<BomRecord | undefined> {
+    const queryRes = await client.query('SELECT * FROM rebom.boms WHERE uuid = $1::uuid AND organization = $2::uuid', [uuid, org]);
+    return queryRes.rows[0] as BomRecord | undefined;
 }
