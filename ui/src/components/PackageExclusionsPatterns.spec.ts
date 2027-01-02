@@ -5,7 +5,8 @@
 // propose. The texts, case by case, are in packagePatterns.spec.ts and packageExclusions.spec.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { NCheckbox, NInput, NSelect } from 'naive-ui'
+import { NCheckbox, NInput, NModal, NSelect } from 'naive-ui'
+import { nextTick } from 'vue'
 import PackageExclusionsSource from './PackageExclusions.vue?raw'
 
 const query = vi.fn()
@@ -301,6 +302,30 @@ describe('a refusal', () => {
         expect(textsOf('save-error')[0]).toContain(STALE)
         expect(sent('setPackageExclusions')).toEqual([])
         expect(isOpen()).toBe(true)
+    })
+
+    it('is brought into view, and the window does not build its content anew before the question', async () => {
+        const into = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => undefined)
+        const w = await open()
+        const modal = w.findComponent(NModal)
+        const traps: boolean[] = []
+        const look = (answer: () => any) => async () => { await nextTick(); traps.push(modal.props('trapFocus') as boolean); return answer() }
+        await typePattern(w, 1, '(')
+        answers.packagePatternPreview = look(() => new Error('Entry 2: The pattern is not valid.'))
+        await press('save-exclusions')
+        expect(traps).toEqual([true])
+        expect(into.mock.contexts.map((e: any) => e.dataset.testid)).toEqual(['pattern-refusal'])
+
+        // after the question the content opens anew, and the refusal is somewhere else than when it came
+        answers.packagePatternPreview = (v: any) => answeredPatterns(v.patterns)
+        fire.mockImplementation(look(() => ({ isConfirmed: true })))
+        answers.setPackagePatterns = look(() => new Error(STALE))
+        await press('save-exclusions')
+        expect(traps).toEqual([true, false, true])
+        into.mockClear()
+        modal.vm.$emit('after-enter')
+        await flushPromises()
+        expect(into.mock.contexts.map((e: any) => e.dataset.testid)).toEqual(['save-error'])
     })
 
     it('that leaves open what is stored offers to read the list again', async () => {

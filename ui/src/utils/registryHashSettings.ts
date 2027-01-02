@@ -34,11 +34,12 @@ export const SET_REGISTRY_HASH_SWITCH = gql`
 export const REGISTRY_HASH_LABEL = 'Package registry hashes'
 const REGISTRY_HASH_ON = 'When on, ReARM sends the name and version of each component without a hash to npm,'
     + ' PyPI or Maven Central (or this installation\'s mirrors) to read its published hash.'
-export const REGISTRY_HASH_HELP = REGISTRY_HASH_ON + ' Add an entry under Package exclusions for every private package'
-    + ' namespace, for example package URL contains @acme/, so its name is never sent to a public registry.'
+export const REGISTRY_HASH_HELP = REGISTRY_HASH_ON + ' Before you turn it on, add an entry under Package exclusions for every'
+    + ' private package namespace, for example package URL contains @acme/: these lookups then leave it out. An internal'
+    + ' Dependency-Track asks public registries too and needs an entry by namespace or name.'
 /** While the patterns are entered here. */
-export const REGISTRY_HASH_HELP_WITH_PATTERNS = REGISTRY_HASH_ON + ' Add a pattern for every'
-    + ' private package namespace, for example @acme/, so its name is never sent to a public registry.'
+export const REGISTRY_HASH_HELP_WITH_PATTERNS = REGISTRY_HASH_ON + ' Before you turn it on, add a pattern'
+    + ' for every private package namespace, for example @acme/: these lookups then leave it out.'
 /** The server's refusal text (RegistryHashTexts.NOT_AVAILABLE), shown while the installation does not offer it. */
 export const REGISTRY_HASH_NOT_AVAILABLE = 'Package registry lookups are not available on this installation'
 export const REGISTRY_HASH_PATTERNS_LABEL = 'Skip patterns (one per line)'

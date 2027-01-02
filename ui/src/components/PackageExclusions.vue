@@ -12,7 +12,7 @@
         </template>
         <!-- closed by its buttons only: a click beside it, or Escape in the confirmation, must not drop the edits -->
         <n-modal v-if="opened && view" show preset="card" title="Package exclusions" style="width: 820px; max-width: 95vw;"
-            :mask-closable="false" :close-on-esc="false" :closable="false" :trap-focus="!saving">
+            :mask-closable="false" :close-on-esc="false" :closable="false" :trap-focus="!asking" @after-enter="scrollToRefusal">
             <div ref="editor" class="exclusions-editor" data-testid="package-exclusions-editor">
                 <n-alert v-if="saveError" type="error" :show-icon="false" data-testid="save-error">
                     {{ saveError }}
@@ -131,6 +131,8 @@ const countedPatterns = shallowRef<PackagePatterns | null>(null)
 const editor = ref<HTMLElement | null>(null)
 const opener = ref<HTMLElement | null>(null)
 const saving = ref(false)
+/** While the question is open, which takes the focus. The window builds its content anew when this changes, so it is not the whole save. */
+const asking = ref(false)
 const saveError = ref('')
 /** Whether what is stored can differ from what the window started from. */
 const canReload = ref(false)
@@ -252,7 +254,8 @@ async function save () {
         if (patternsPreview.status === 'rejected' || namesPreview.status === 'rejected') return
         if (namesPreview.value) counted.value = namesPreview.value
         if (patternsPreview.value) countedPatterns.value = patternsPreview.value
-        // the window keeps the focus to itself until it has seen that a save is on its way
+        // the window keeps the focus to itself until it has seen that the question comes
+        asking.value = true
         await nextTick()
         const confirm = await Swal.fire({
             titleText: 'Save the package exclusions?',
@@ -266,11 +269,13 @@ async function save () {
             // Save is still switched off when the question closes, and gets the focus below
             returnFocus: false
         })
+        asking.value = false
         if (!confirm.isConfirmed) return
         if (patterns && !await storePatterns(patterns)) return
         if (names && !await storeNames(names, !!patterns)) return
         close()
     } finally {
+        asking.value = false
         saving.value = false
         if (opened.value) void nextTick(() => document.querySelector<HTMLElement>('[data-testid="save-exclusions"]')?.focus({ preventScroll: true }))
     }
@@ -331,7 +336,7 @@ function showAbove (text: string, isOutdated: boolean) {
     if (isOutdated) void load()
 }
 
-/** Save stands below a list that can be longer than the window. */
+/** Save stands below a list that can be longer than the window. Called again when the content has opened anew, which moves it. */
 function scrollToRefusal () {
     void nextTick(() => editor.value?.querySelector('[data-testid="save-error"], [data-testid="exclusion-refusal"], [data-testid="pattern-refusal"]')?.scrollIntoView({ block: 'center' }))
 }

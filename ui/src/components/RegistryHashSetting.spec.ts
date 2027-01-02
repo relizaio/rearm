@@ -22,10 +22,9 @@ const { REGISTRY_HASH_SETTINGS_QUERY, SET_REGISTRY_HASH_SETTINGS, SET_REGISTRY_H
 
 const ON = 'When on, ReARM sends the name and version of each component without a hash to npm, PyPI or Maven'
     + ' Central (or this installation\'s mirrors) to read its published hash.'
-const HELP = ON + ' Add an entry under Package exclusions for every private package namespace, for example package URL'
-    + ' contains @acme/, so its name is never sent to a public registry.'
-const OLDER_HELP = ON + ' Add a pattern for every private package'
-    + ' namespace, for example @acme/, so its name is never sent to a public registry.'
+const HELP = ON + ' Before you turn it on, add an entry under Package exclusions for every private package namespace, for example package URL'
+    + ' contains @acme/: these lookups then leave it out. An internal Dependency-Track asks public registries too and needs an entry by namespace or name.'
+const OLDER_HELP = ON + ' Before you turn it on, add a pattern for every private package namespace, for example @acme/: these lookups then leave it out.'
 const NOT_AVAILABLE = 'Package registry lookups are not available on this installation'
 const HOSTILE = '<img src=x onerror="window.__hit=1"><b>b</b>'
 const READ = (s: Record<string, any> = {}) =>

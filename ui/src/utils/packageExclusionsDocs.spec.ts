@@ -95,6 +95,13 @@ describe('the pages that described the patterns where they were edited before', 
             'Changing the address or the key of the integration leaves them as they are. Deleting the integration removes them.']) expect(bear).toContain(text)
     })
 
+    it('registry hashes: the entry comes before the switch, holds these lookups back only, and nobody is promised more', () => {
+        const page = read(DOCS + 'workflows/regulatory-packages.md')
+        for (const text of ['Before you turn it on, add an entry for every private package namespace', 'These lookups then leave its packages out.',
+            'A package that already waits for its lookup when the entry is saved can still be asked for.', 'if the organization uses one, add an entry by namespace or name as well.']) expect(page).toContain(text)
+        for (const name of PAGES) expect(read(DOCS + name), name).not.toMatch(/never sent to a public registry/)
+    })
+
     it('none still sends the reader to the old fields', () => {
         for (const name of PAGES) {
             const text = read(DOCS + name)
