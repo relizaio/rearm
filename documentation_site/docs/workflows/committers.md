@@ -48,7 +48,7 @@ Open the committer, then under **Signing keys** click **+ Enrol key**:
 - **SSH** — paste the single-line public key (`ssh-ed25519 AAAA… user@host`). The allowed-signers principal defaults to the committer's email.
 - **GPG** — paste the full ASCII-armoured block (`-----BEGIN PGP PUBLIC KEY BLOCK-----` … `-----END … -----`).
 
-A committer can hold several keys (e.g. an SSH and a GPG key, or a rotated pair). Revoking a key keeps it valid for **historical** verdicts but stops it binding **new** commits.
+A committer can hold several keys (e.g. an SSH and a GPG key, or a rotated pair). Revoking an enrolment leaves the verdicts that exist as they are, and commits checked after that are no longer verified with it. The same GPG key can be enrolled more than once with fingerprints of different length, for example once with its 16-character key id and once with its full fingerprint, for one owner or for a committer and an agent; it counts until every enrolment of it is revoked.
 
 ## Gating on signatures with CEL
 
@@ -57,6 +57,8 @@ Once committers and keys are enrolled, component-level or global rules can requi
 ```
 release.commits.exists(c, c.signature.state != "VERIFIED")
 ```
+
+Compare with `VERIFIED`, as here. A condition that names the states to block has to name `INVALID_SIGNATURE`, `UNKNOWN_KEY`, `KEY_REVOKED` and `ERRORED`, and `UNSIGNED` as well if commits without a signature are to be blocked.
 
 ## GitHub web-flow signing
 
