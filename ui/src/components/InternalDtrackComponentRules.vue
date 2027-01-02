@@ -17,7 +17,7 @@
                 <div v-if="common" data-testid="package-rules-state">
                     <n-tag size="small" :type="ruleStateTagType(common, view)">{{ common.syncState }}</n-tag>
                     {{ ruleStateText(common, view, isShared) }}
-                    <p v-if="isLongCheck(common, view)" class="package-rules-advice" data-testid="package-rules-advice">{{ LONG_CHECK_ADVICE }}</p>
+                    <p v-if="isLongCheck(common, view)" class="package-rules-advice" data-testid="package-rules-advice">{{ longCheckAdvice(view) }}</p>
                 </div>
                 <div class="text-muted" data-testid="package-rules-work">
                     {{ usedWorkText(view) }}
@@ -70,8 +70,8 @@ import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import DtrackRuleEditor from './DtrackRuleEditor.vue'
 import { readRulesByName, readRulesOfOrg, saveRules, type RulesAnswer } from '@/utils/dtrackRulesApi'
 import {
-    FURTHER_CPE_HINT, LONG_CHECK_ADVICE, NO_RULES_TEXT, OWN_RULES_HINT, REFUSED_NOT_COUNTED, RULES_NOT_USED_HINT, SHARED_RULES_HINTS,
-    STATUS_TEXT, UNREADABLE_TEXT, VIOLATION_TYPE_TEXT, deleteRuleText, hasRefusedRule, isLongCheck, isRuleSetSettling,
+    FURTHER_CPE_HINT, NO_RULES_TEXT, OWN_RULES_HINT, REFUSED_NOT_COUNTED, RULES_NOT_USED_HINT, SHARED_RULES_HINTS,
+    STATUS_TEXT, UNREADABLE_TEXT, VIOLATION_TYPE_TEXT, deleteRuleText, hasRefusedRule, isLongCheck, isRuleSetSettling, longCheckAdvice,
     missesFurtherCpes, ruleErrorText, ruleStateTagType, ruleStateText, rulesChangedText, stateRule, toInput, usedWorkText, workText,
     type DtrackComponentRuleSet
 } from '@/utils/dtrackRules'

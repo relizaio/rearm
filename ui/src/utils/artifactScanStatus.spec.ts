@@ -393,6 +393,15 @@ describe('a scanned SBOM with components that were not scanned', () => {
         expect(title).toContain('the scan status names each with its reason')
         expect(title).not.toMatch(/CPE|re-generate/)
     })
+
+    it('components that are not sent did not appear since; one more than those did', () => {
+        const left = { ...base, state: 'NO_MATCHABLE_COMPONENTS', noMatchableComponentsReason: 'ALL_LEFT_OUT', matchableComponentCount: 2 }
+        for (const inCandidateSet of [true, false]) {
+            expect(stateLine({ ...left, inCandidateSet, componentsNotScannedCount: 2 }).text).not.toMatch(/appeared since|clearing pass/)
+        }
+        expect(stateLine({ ...left, inCandidateSet: true, componentsNotScannedCount: 1 }).text)
+            .toMatch(/; a matchable component appeared since; qualifies for a clearing pass$/)
+    })
 })
 
 describe('stateLine of an incomplete scan', () => {

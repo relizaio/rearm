@@ -302,7 +302,8 @@ export function stateLine (status: ArtifactScanStatus, pendingReason: string | n
         if (typeof status.notScannableAt === 'string' && status.notScannableAt !== '') {
             text += `; marked not scannable at ${d(status.notScannableAt)}`
         }
-        if (status.matchableComponentCount > 0) {
+        // those that Dependency-Track is not sent are matchable too, and were there before
+        if (status.matchableComponentCount > (status.componentsNotScannedCount ?? 0)) {
             text += `; a matchable component appeared since; ${status.inCandidateSet ? 'qualifies for a clearing pass' : 'not a candidate for a clearing pass'}`
         }
         return { label: 'No scannable components', tone: 'warning', text }

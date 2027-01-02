@@ -165,13 +165,25 @@ function recheckText (packages: string): string {
         + 'that is scanned for the first time stays on Scan pending'
 }
 
+/** Whether this backend tries again what it does not send; an older one has nothing to try again. */
+const triesAgain = (set: DtrackComponentRuleSet): boolean => set.packagesNotSent !== undefined && set.packagesNotSent !== null
+/** packagesNotSent counts whole packages only, so it cannot say that nothing is tried again. */
+const TRIED_AGAIN = 'Packages that are not sent, or are sent without a CPE or their license, are tried again after a change of the '
+    + 'rules or Synchronize.'
+
 /** For the people who run the Dependency-Track, when a check takes long. */
-export const LONG_CHECK_ADVICE = 'Disabling or deleting a rule stops new evaluations of it. It does not end an evaluation that is '
-    + 'already running in Dependency-Track. After a change of rules the check of all groups can take hours on a large '
-    + 'installation; that is no fault while the number of groups still to be checked goes down. If that number has not gone down '
-    + 'for 30 minutes and no vulnerability data is being loaded, disable the rule that was added or changed last, wait until the '
-    + 'change is no longer pending, and restart Dependency-Track. A hanging evaluation ends only with a restart of '
-    + 'Dependency-Track. If this does not help, the cause is not a package rule.'
+export function longCheckAdvice (set: DtrackComponentRuleSet): string {
+    const again = triesAgain(set)
+    return 'Disabling or deleting a rule stops new evaluations of it. It does not end an evaluation that is '
+        + 'already running in Dependency-Track. After a change of rules the check of all groups can take hours on a large '
+        + 'installation; that is no fault while the number of groups still to be checked goes down. '
+        + (again ? `${TRIED_AGAIN} While that goes on the number can stand still for an hour or more, and it ends by itself. The scan `
+            + 'status of an SBOM says what is being tried again. ' : '')
+        + `If that number has not gone down for 30 minutes${again ? ',' : ' and'} no vulnerability data is being loaded`
+        + `${again ? ' and no such packages are being tried again' : ''}, disable the rule that was added or changed last, wait until the `
+        + 'change is no longer pending, and restart Dependency-Track. A hanging evaluation ends only with a restart of '
+        + 'Dependency-Track. If this does not help, the cause is not a package rule.'
+}
 const LONG_CHECK_MS = 30 * 60_000
 
 /** What a rule can and cannot say. */
@@ -309,8 +321,7 @@ function failingText (set: DtrackComponentRuleSet): string {
         + `more in a row (${number(set.groupsNotJudged)} are not checked since the rules were applied`
         + `${set.appliedAt ? ' ' + formatTime(set.appliedAt) : ''}). ReARM sends them again. Releases show the earlier result for `
         + 'those; rule violations, license violations and vulnerabilities of those packages are not updated. '
-        + (set.packagesNotSent ? 'After a change of the rules, or Synchronize, ReARM also tries the packages again that are not sent. This state can '
-            + 'come from that, and then it ends by itself. If it does not, and' : 'If')
+        + (triesAgain(set) ? `${TRIED_AGAIN} This state can come from that, and then it ends by itself. If it does not, and` : 'If')
         + ' a rule was added or changed shortly before this began, switch it off: a rule that needs much work can be the cause. '
         + (costliest ? `The active rule that needs the most work is "${costliest.name}": ${workText(costliest)}. ` : '')
         + 'Otherwise the logs of Dependency-Track and of ReARM have the reason.'
