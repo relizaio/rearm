@@ -297,6 +297,8 @@ Both are **internal signals** with no direct SCM call. They tell the PR aggregat
 
 The actual GitHub check-run is posted by the matching PR-aggregated `EXTERNAL_VALIDATION` trigger — that is, the [Global PR Validation rule](#external_validation--global-pr-validation-rule-recommended) (or a [per-VCS override](#external_validation--per-vcs-override-advanced) when one is configured) — when the aggregated verdict reaches a terminal state.
 
+The check run of a pull request appears some seconds after the verdict. When GitHub does not take it, ReARM tries again for about an hour, and then every 4 hours, as long as the pull request is open and the verdict is less than 7 days old. This is about the PR-aggregated check run, not about the check run of a single release.
+
 Configuration is the same as any other action (component-level or policy-wide). They take no `clientPayload` — they're pure signals. You typically wire:
 
 - `VALIDATE_PR` to your "approval granted" or "lifecycle = GENERAL_AVAILABILITY" rule.
@@ -507,6 +509,7 @@ The trigger form has a **Use template** button next to each field that pre-fills
 - **PR-level check-run conclusion stays PENDING and never dispatches.** PR aggregation is `PENDING` while at least one per-component-latest release has not been validated. See [PR aggregation verdicts](../workflows/pull-requests#aggregation-and-verdicts).
 - **There is no ReARM comment on the PR.** Check that a rule uses the `PR_COMMENT` action and that it has fired for a release of this PR, that the PR is open in ReARM, and that the action has an integration with the **PR Validate** capability and an Installation ID.
 - **The Release History says `PR_COMMENT failed`.** ReARM could not write the comment for about an hour. Most often the App's **Pull requests** permission is `Read` only (GitHub answers 403), or the App is not installed on the repository. Update the permission to `Read and write` and re-install on the affected repositories. The server log has the cause.
+- **The check run of a pull request does not appear.** When ReARM could not send it for about an hour, the history of each release of the verdict has the entry `PR check run failed`. Most often the App is not installed on the repository, the Installation ID is wrong, or the App's **Checks** permission is not `Read and write`. Once the cause is removed, ReARM sends the check run by itself within about 4 hours, if the pull request is open and the verdict is less than 7 days old. Later than that, or to have it at once, run the CI job of that commit again: the check run comes with the verdict of that run.
 - **Token errors on the ReARM side ("could not obtain installation token").** Most often the App is not installed on the repository, or the Installation ID in the trigger config is wrong. Double-check the Installation ID in the GitHub URL after install.
 - **`GITHUB_VALIDATE` integration shows up in the regular "External Integration" picker.** Upgrade to the UI release that filters integration pickers by type — `INTEGRATION_TRIGGER` excludes `GITHUB_VALIDATE`; `EXTERNAL_VALIDATION` and `PR_COMMENT` only list `GITHUB_VALIDATE`.
 
