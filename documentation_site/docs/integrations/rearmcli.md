@@ -434,7 +434,7 @@ the release's SBOM is indexed.
 
 ### Synchronize GitHub custom properties {#syncgithubproperties}
 
-`rearm syncgithubproperties` reads the custom property values of every repository of one GitHub organization and replaces each registered repository's `ORG_SYNC` property set in ReARM, which [Property Patterns](../workflows/bundling#property-patterns) read. Run it from one scheduled job per GitHub organization. It needs a ReARM CLI release that has the command, and a ReARM server that has the org-wide sync: against an older server it stops with `the ReARM server does not support the org-wide property sync (setRepositoryPropertiesBatch with clearedSets); upgrade ReARM; nothing was sent`.
+`rearm syncgithubproperties` reads the custom property values of every repository of one GitHub organization and replaces each registered repository's `ORG_SYNC` property set in ReARM, which [Property Patterns](../workflows/bundling#property-patterns) read. Run it from one scheduled job per GitHub organization. Each run lists, and counts for the guard, only the ORG_SYNC sets stored under its own host and organization, `<host>/<org>/` (any letter case, with or without `https://` or `http://`); the sets stored under another organization or host are left to that organization's job: a stderr line counts them and the JSON lists them in `otherUnlistedVcsUris`. It needs a ReARM CLI release that has the command, and a ReARM server that has the org-wide sync: against an older server it stops with `the ReARM server does not support the org-wide property sync (setRepositoryPropertiesBatch with clearedSets); upgrade ReARM; nothing was sent`.
 
 What it does, in order:
 1. reads every page of the organization's property values from GitHub; if any page fails, nothing is sent to ReARM;
@@ -442,7 +442,7 @@ What it does, in order:
 3. applies the mass-clear guard to the whole run (below);
 4. sends the same pages for real, unless `--dry-run` is given.
 
-A repository whose properties have no value is sent with none, which clears its `ORG_SYNC` set. A repository of the read that is not registered in ReARM is reported and nothing is created. A repository that holds an `ORG_SYNC` set in ReARM and is missing from the read (deleted, renamed, transferred, or not visible to the token) is never changed: it is listed, and an organization admin can clear its set in ReARM with the `clearRepositoryProperties` operation, which needs ADMIN on the organization in a signed-in session.
+A repository whose properties have no value is sent with none, which clears its `ORG_SYNC` set. A repository of the read that is not registered in ReARM is reported and nothing is created. A repository that holds an ORG_SYNC set in ReARM under `<host>/<org>/` and is missing from the read (deleted, renamed, transferred, or not visible to the token) is never changed: it is listed so an organization admin can clear it in ReARM. The admin clears it with the `clearRepositoryProperties` operation, which needs ADMIN on the organization in a signed-in session. A repository transferred to another organization keeps the uri ReARM stored, so the job of the organization it left lists it.
 
 ReARM finds a repository by the URI the command builds, `<GitHub host>/<organization>/<repository>`, for example `github.com/my-org/payments-api`. A repository registered in ReARM as `github.com/my-org/payments-api` or `https://github.com/my-org/payments-api` is found (on github.com also when only the letter case differs). One registered in another form, for example with a trailing `.git`, as `git@github.com:...`, with `ssh://`, a port or a trailing slash, is not found and is reported as not registered.
 
@@ -453,7 +453,7 @@ The token is read from the environment variable `GITHUB_TOKEN` only, never from 
 The ReARM credential needs organization-wide write: an ORGANIZATION_RW key, or a FREEFORM or USER key with READ_WRITE or ADMIN on the organization. A GitHub Actions identity (`--auth github-oidc`) is refused. Keep that key to this one sync job: anything that holds it writes the `ORG_SYNC` source that Property Patterns trust. Give the API key secret in the environment variable `REARM_APIKEY` (or `REARM_API_KEY`) or a config file, never with `-k`/`--apikey`: the command refuses a key secret on its command line with exit 2, before anything is read or sent.
 
 #### The mass-clear guard
-A run that would clear more than 10 `ORG_SYNC` sets, or more than 20% of the organization's, is refused before anything is written, and so is an `--include-key` that matches no property of the read. `--allow-mass-clear` sends it anyway. The guard counts the whole run; ReARM checks each page again.
+A run that would clear more than 10 ORG_SYNC sets, or more than 20% of those stored under `<host>/<org>/` (`githubOrgSets`: the organization's sets less those listed under another organization or host), is refused before anything is written, and so is an `--include-key` that matches no property of the read. `--allow-mass-clear` sends it anyway. The guard counts the whole run; ReARM checks each page again.
 
 #### Flags
 The flags of this command are read from the command line only, never from the environment or a config file.
@@ -470,10 +470,10 @@ The flags of this command are read from the command line only, never from the en
 The ReARM server, key id and key come from `-u` and `-i`, or the environment variables `REARM_URI`, `REARM_APIKEYID` and `REARM_APIKEY`.
 
 #### Output and exit codes
-stdout carries one JSON document: the organization, `observedAt`, the result (`OK`, `REFUSED_ENTRIES`, `MASS_CLEAR_REFUSED` or `FAILED`), the counts, `clearedSets`, `organizationSets`, one entry per repository with its properties and outcome (`CHANGED`, `UNCHANGED`, `SKIPPED_NOT_REGISTERED`, `REFUSED` or `NOT_SENT`), and `unlistedVcsUris`. Every other line goes to stderr, prefixed `syncgithubproperties: `.
+stdout carries one JSON document: the organization, `observedAt`, the result (`OK`, `REFUSED_ENTRIES`, `MASS_CLEAR_REFUSED` or `FAILED`), the counts, `clearedSets` (cleared by the pages ReARM answered), `clearedSetsUnknown` (the clears of a failed real page's dry run, which may or may not have happened), `organizationSets`, `githubOrgSets`, one entry per repository with its properties and outcome (`CHANGED`, `UNCHANGED`, `SKIPPED_NOT_REGISTERED`, `REFUSED`, `UNKNOWN` or `NOT_SENT`), `unlistedVcsUris` and `otherUnlistedVcsUris`. Every other line goes to stderr, prefixed `syncgithubproperties: `.
 
 - `0`: every repository was changed, unchanged or is not registered in ReARM.
-- `1`: a GitHub or ReARM error, or a repository was refused or not sent. A failed real page leaves the earlier pages written; running again is safe.
+- `1`: a GitHub or ReARM error, a ReARM server too old for the org-wide sync, or a repository refused, not sent or unknown (a real page that fails after it was sent may or may not have been written: its repositories are `UNKNOWN`, the pages before it are written and those after it are `NOT_SENT`; running again is safe).
 - `2`: the run was refused before anything was written (a flag, a key secret on the command line, the token, the auth mode, the guard or the `--include-key` check).
 
 #### What data leaves GitHub and ReARM

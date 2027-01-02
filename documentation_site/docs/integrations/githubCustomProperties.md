@@ -39,7 +39,7 @@ An organization-wide key, such as the one the org-wide sync uses, may also write
 
 ## Choosing a path {#paths}
 
-- The [org-wide sync](#org-wide-sync) is one scheduled job per GitHub organization that copies every repository's custom properties. It writes `ORG_SYNC`.
+- The [org-wide sync](#org-wide-sync) is one scheduled job per GitHub organization that copies every repository's custom properties. It writes `ORG_SYNC`. Each run lists, and counts for the guard, only the ORG_SYNC sets stored under its own host and organization, `<host>/<org>/` (any letter case, with or without `https://` or `http://`); the sets stored under another organization or host are left to that organization's job: a stderr line counts them and the JSON lists them in `otherUnlistedVcsUris`.
 - The [per-repository path](#per-repository) writes one repository's set from its own pipeline: on Azure DevOps, GitLab and Jenkins, or on GitHub when you prefer it to an org-wide job. It writes `CI_KEY` or `CI_FEDERATED`.
 
 ## Org-wide sync {#org-wide-sync}
