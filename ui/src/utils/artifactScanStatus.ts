@@ -192,7 +192,7 @@ const REASON_LABELS: Record<NoMatchableComponentsReason, string> = {
     ONLY_ROOT: "only the BOM's own root component",
     ALL_TERMINAL: 'every dependency is enrichment-terminal',
     NO_PURL_OR_CPE: 'components carry no purl or cpe',
-    ALL_LEFT_OUT: 'none of its components could be looked up, because each is known only by a CPE that names no product'
+    ALL_LEFT_OUT: 'none of its components could be looked up'
 }
 
 export function reasonLabel (reason: NoMatchableComponentsReason | string | null | undefined): string {
@@ -210,7 +210,7 @@ export function notScannableTitle (marker: ArtifactNotScannable): string {
     if (marker.reason === 'ONLY_ROOT' || marker.reason === 'NO_PURL_OR_CPE') {
         text += '; components without a purl or cpe are not inventoried, so re-generate the SBOM with package coordinates'
     }
-    if (marker.reason === 'ALL_LEFT_OUT') text += '; re-generate the SBOM with package URLs, or with CPEs that name the product'
+    if (marker.reason === 'ALL_LEFT_OUT') text += '; the scan status names each with its reason'
     if (marker.reason === 'NO_COMPONENTS') text += '; an empty SBOM, or one whose parse has not landed yet'
     const when = formatInstant(marker.at)
     if (when) text += `; evaluated ${when}`

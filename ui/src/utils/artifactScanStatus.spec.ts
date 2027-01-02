@@ -384,12 +384,14 @@ describe('a scanned SBOM with components that were not scanned', () => {
         }
     })
 
-    it('an SBOM none of whose components could be looked up says so and what to do', () => {
-        const none = 'none of its components could be looked up, because each is known only by a CPE that names no product'
+    // the value has several causes, and the entries of the scan status have them
+    it('an SBOM none of whose components could be looked up says so, and no cause', () => {
+        const none = 'none of its components could be looked up'
         expect(stateLine({ ...base, state: 'NO_MATCHABLE_COMPONENTS', noMatchableComponentsReason: 'ALL_LEFT_OUT' }).text).toContain(none)
         const title = notScannableTitle({ reason: 'ALL_LEFT_OUT', at: null, components: 2, root: 1, terminal: 0, unmatchable: 0 })
         expect(title).toContain(`Nothing to scan: ${none}`)
-        expect(title).toContain('re-generate the SBOM with package URLs, or with CPEs that name the product')
+        expect(title).toContain('the scan status names each with its reason')
+        expect(title).not.toMatch(/CPE|re-generate/)
     })
 })
 

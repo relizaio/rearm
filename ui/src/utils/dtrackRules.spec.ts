@@ -99,6 +99,15 @@ describe('what a state says', () => {
         expect(textOf('PENDING', { packagesNotSent: 2 })).not.toContain('not sent')
     })
 
+    it('a check that keeps failing can come from the packages that are not sent', () => {
+        const ends = 'This state can come from that, and then it ends by itself. If it does not, and a rule was added or changed shortly before this began, switch it off'
+        expect(textOf('EVALUATION_FAILING', { packagesNotSent: 2 })).toContain(ends)
+        for (const over of [{}, { packagesNotSent: 0 }]) {
+            expect(textOf('EVALUATION_FAILING', over)).toContain('are not updated. If a rule was added or changed shortly before this began, switch it off')
+            expect(textOf('EVALUATION_FAILING', over)).not.toContain('ends by itself')
+        }
+    })
+
     it('a state of a later backend by its name', () => expect(textOf('A_LATER_STATE')).toBe('A_LATER_STATE'))
 
     it('is green only when nothing is missing', () => {

@@ -150,10 +150,19 @@ export interface NotScannedList {
     cutOff: string | null
 }
 
-const TRIED_AGAIN = 'ReARM tries each of these one more time by itself, on a later day. After that they are tried again only after '
-    + 'an update of Dependency-Track, a move to another one, a change of the license policy or the package rules of an internal '
-    + 'Dependency-Track, or when an administrator of the organization uses Synchronize.'
-const CORRECTED_SBOM = 'For an SBOM it also ends when a new version of the SBOM no longer has the component, or has it under a '
+/** When these entries are tried again. An entry without a date never is; a list that is cut off can have both kinds. */
+function triedAgain (entries: ComponentNotScanned[], cut: boolean): string[] {
+    if (!entries.length) return []
+    const dated = cut || entries.some(e => e.since)
+    const undated = cut || entries.some(e => !e.since)
+    return [
+        ...(dated ? [`ReARM tries ${undated ? 'each entry with a date' : 'each of these'} one more time by itself, on a later day. After that `
+            + `${undated ? 'it is' : 'they are'} tried again only after an update of Dependency-Track, a move to another one, a change of the license `
+            + 'policy or the package rules of an internal Dependency-Track, or when an administrator of the organization uses Synchronize.'] : []),
+        ...(undated ? ['An entry without a date is not tried again.'] : [])
+    ]
+}
+const CORRECTED_SBOM = 'For an SBOM an entry ends when a new version of the SBOM no longer has the component, or has it under a '
     + 'corrected package URL or CPE.'
 
 function partlyIntro (entries: ComponentNotScanned[], countAlone: boolean): string[] {
@@ -167,11 +176,9 @@ function partlyIntro (entries: ComponentNotScanned[], countAlone: boolean): stri
     ]
 }
 
-function partlyOutro (entries: ComponentNotScanned[]): string[] {
-    const dated = entries.some(e => e.since)
+function partlyOutro (entries: ComponentNotScanned[], cut: boolean): string[] {
     return [
-        ...(dated ? [TRIED_AGAIN] : []),
-        ...(dated && entries.some(e => !e.since) ? ['An entry without a date is not tried again.'] : []),
+        ...triedAgain(entries, cut),
         ...(entries.some(e => e.part === 'CPE') ? ['A corrected SBOM does not end an entry about a CPE: ReARM keeps the CPEs it knows for a component.'] : [])
     ]
 }
@@ -191,7 +198,7 @@ export function notScannedLists (status: ComponentsNotScannedOfStatus): NotScann
             title: `Components not scanned by Dependency-Track: ${notScanned}`,
             intro: ['These components are not sent to Dependency-Track, so their vulnerabilities and policy violations can be missing.'],
             rows: whole.map(rowOf),
-            outro: [TRIED_AGAIN, CORRECTED_SBOM],
+            outro: [...triedAgain(whole, cut && whole.length < notScanned), CORRECTED_SBOM],
             cutOff: cut && whole.length < notScanned ? `Showing ${whole.length} of ${notScanned}.` : null
         })
     }
@@ -201,7 +208,7 @@ export function notScannedLists (status: ComponentsNotScannedOfStatus): NotScann
             title: `Components looked up without part of their data: ${partly}`,
             intro: partlyIntro(parts, !parts.length),
             rows: parts.map(rowOf),
-            outro: partlyOutro(parts),
+            outro: partlyOutro(parts, cut),
             // a component can have several entries, so the number of entries says nothing about what is left out
             cutOff: !cut ? null : parts.length ? 'This list is not complete.' : 'They are not listed, because the list above is long.'
         })

@@ -75,7 +75,7 @@ Each entry gives the reason, and the date since when the component or the part i
 - For a component that is not scanned at all, it also ends with a new version of the SBOM that no longer has the component, or has it under a corrected package URL or CPE.
 - An entry without a date is about data that ReARM does not send, for example a CPE that names no product. It is not tried again.
 
-An SBOM of which none of the components could be looked up shows `No scannable components`.
+An SBOM of which none of the components could be looked up shows `No scannable components`. Its scan status names each component with the reason.
 
 A ReARM rule can read both numbers: `release.componentsNotScanned` and `release.componentsPartlyLookedUp`. To approve a release only when all its components were scanned, add `release.componentsNotScanned == 0` beside `release.firstScanned == true`. Think twice before a rule requires `release.componentsPartlyLookedUp == 0`: any SBOM of the organization that adds a CPE to a package can raise this number for every release with the package, of every team.
 

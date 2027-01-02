@@ -99,6 +99,21 @@ describe('the lists of an SBOM', () => {
         expect(text).toContain('an update of Dependency-Track, a move to another one, a change of the license policy or the package rules of an internal '
             + 'Dependency-Track, or when an administrator of the organization uses Synchronize')
         expect(text).toContain('corrected package URL or CPE')
+        expect(text).not.toContain('without a date')
+    })
+
+    it('says that an entry without a date is not tried again', () => {
+        const noProduct = (i: number) => entry({ purl: `cpe:2.3:a:x${i}:*`, reason: 'CPE_WITHOUT_PRODUCT', since: null })
+        const textOf = (entries: ComponentNotScanned[], over = {}) => whole(entries, over)[0].outro.join(' ')
+        const alone = textOf([noProduct(1), noProduct(2)])
+        expect(alone).toContain('An entry without a date is not tried again.')
+        expect(alone).not.toMatch(/one more time|Synchronize/)
+        expect(alone).toContain('corrected package URL or CPE')
+        const both = textOf([entry(), noProduct(1)])
+        expect(both).toContain('ReARM tries each entry with a date one more time by itself, on a later day. After that it is tried again only after')
+        expect(both).toContain('An entry without a date is not tried again.')
+        // what is cut off can be of the other kind
+        expect(textOf([noProduct(1)], { componentsNotScannedCount: 60, componentsNotScannedTruncated: true })).toBe(both)
     })
 
     it('says of a part only what is true for it', () => {

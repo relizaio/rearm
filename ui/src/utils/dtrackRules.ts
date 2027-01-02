@@ -308,8 +308,10 @@ function failingText (set: DtrackComponentRuleSet): string {
     return `Dependency-Track gave no result for ${number(set.groupsFailing)} of ${number(set.groups)} groups of packages, twice or `
         + `more in a row (${number(set.groupsNotJudged)} are not checked since the rules were applied`
         + `${set.appliedAt ? ' ' + formatTime(set.appliedAt) : ''}). ReARM sends them again. Releases show the earlier result for `
-        + 'those; rule violations, license violations and vulnerabilities of those packages are not updated. If a rule was added or '
-        + 'changed shortly before this began, switch it off: a rule that needs much work can be the cause. '
+        + 'those; rule violations, license violations and vulnerabilities of those packages are not updated. '
+        + (set.packagesNotSent ? 'After a change of the rules, or Synchronize, ReARM also tries the packages again that are not sent. This state can '
+            + 'come from that, and then it ends by itself. If it does not, and' : 'If')
+        + ' a rule was added or changed shortly before this began, switch it off: a rule that needs much work can be the cause. '
         + (costliest ? `The active rule that needs the most work is "${costliest.name}": ${workText(costliest)}. ` : '')
         + 'Otherwise the logs of Dependency-Track and of ReARM have the reason.'
 }
